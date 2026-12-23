@@ -10,6 +10,7 @@ fluid/          the library, one namespace in six folders
   review/       diffs and the threads on them
   native/       two questions to macOS that the engine does not ask
 gallery/        the site of the system, an app like any other
+examples/       the smallest app
 tools/          the checks, and the scripts that write icons and sky
 docs/           foundations, this page, and what each part does
 ```
@@ -47,7 +48,7 @@ pictures of it. `tools/check.sh` runs every check:
 |---|---|
 | types, lint | what the compiler sees |
 | `drift.py lib fluid` | a value outside the scales, a helper left public, an engine type in a signature |
-| `drift.py app gallery` | an app that reaches past the library |
+| `drift.py app` on the gallery and the example | an app that reaches past the library |
 | `lock.py` | a way for an app to leave the system that compiles |
 | tests | behaviour, and gaps, corners, sizes and colours as drawn on every page |
 

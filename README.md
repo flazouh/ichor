@@ -28,27 +28,52 @@ it and when not, its keys, and the call that draws it. Cmd+K goes to any page.
 
 ## Use it
 
+Let your app use the engine that Fluid draws with, in its `package.blood`:
+
+```blood
+    ffi: Ffi { symbols: [] }
+    grants: [
+        Grant { via: ["fluid", "ui"], allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Grant { via: ["fluid", "ui.app"], allow_ffi: true }
+    ]
+```
+
+Then add the package:
+
 ```bash
 blood pkg add github:flazouh/fluid-blood@v0.2.0 --path fluid --allow-ffi
 ```
 
-An app depends on `fluid` and nothing else. It holds its state, says how each page looks and answers
-messages.
+An app holds its state, says how each page looks and answers messages. This is all of
+[examples/plans](examples/plans/plans.blood):
 
 ```blood
+const PLANS: [str; 3] = ["Free", "Team", "Company"]
+
+struct State { plan: u64 = 0, saved: bool = false }
+
+@derive(Eq)
+enum Msg { Plan(u64), Save }
+
 impl fluid.App<Msg> for State {
     fn draw(s: State, mut v: fluid.Page<Msg>) {
         fluid.scroll(mut v, "page") { mut v =>
             fluid.text(mut v, "title", "Plan", .Title, .Semibold)
             fluid.card(mut v, "plan", .Lg) { mut v =>
-                fluid.radio_group(mut v, "plan", PLANS, .Some(s.plan), { i => .Plan(i) })
-                fluid.button(mut v, "save", "Save", .Some(.Check), fluid.ButtonSpec { kind: .Primary }, .Save)
+                fluid.radio_group(mut v, "plans", PLANS, .Some(s.plan), { i => .Plan(i) })
+                fluid.button(mut v, "save", if s.saved { "Saved" } else { "Save" }, .Some(.Check), fluid.ButtonSpec { kind: .Primary }, .Save)
             }
         }
     }
 
-    fn on(mut s: State, msg: Msg, mut cmds: fluid.Cmds<Msg>) { ... }
-    fn writings(mut s: State, each: |mut fluid.Writing| -> ()) {}
+    fn on(mut s: State, msg: Msg, mut _cmds: fluid.Cmds<Msg>) {
+        match msg {
+            .Plan(i) => { s.plan = i; s.saved = false }
+            .Save => s.saved = true
+        }
+    }
+
+    fn writings(mut _s: State, _each: |mut fluid.Writing| -> ()) {}
 }
 
 pub fn main() -> u8 { provide { ui.WindowHost, fluid.SystemTheme } { fluid.run<State, Msg>("Plans", State {}) } }

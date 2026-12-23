@@ -1,1 +1,1 @@
-Workspace { members: ["fluid", "gallery"] }
+Workspace { members: ["fluid", "gallery", "examples/plans"] }

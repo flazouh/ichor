@@ -1,0 +1,7 @@
+Package {
+    name: "plans"
+    version: "0.2.0"
+    entry: "plans.main"
+    ffi: Ffi { symbols: [] }
+    deps: [Dep { name: "fluid", allow_ffi: true }]
+}

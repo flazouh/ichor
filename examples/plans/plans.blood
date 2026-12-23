@@ -1,0 +1,42 @@
+/// The smallest app on Fluid: a choice and a button.
+namespace plans
+
+const PLANS: [str; 3] = ["Free", "Team", "Company"]
+
+struct State { plan: u64 = 0, saved: bool = false }
+
+@derive(Eq)
+enum Msg { Plan(u64), Save }
+
+impl fluid.App<Msg> for State {
+    fn draw(s: State, mut v: fluid.Page<Msg>) {
+        fluid.scroll(mut v, "page") { mut v =>
+            fluid.text(mut v, "title", "Plan", .Title, .Semibold)
+            fluid.card(mut v, "plan", .Lg) { mut v =>
+                fluid.radio_group(mut v, "plans", PLANS, .Some(s.plan), { i => .Plan(i) })
+                fluid.button(mut v, "save", if s.saved { "Saved" } else { "Save" }, .Some(.Check), fluid.ButtonSpec { kind: .Primary }, .Save)
+            }
+        }
+    }
+
+    fn on(mut s: State, msg: Msg, mut _cmds: fluid.Cmds<Msg>) {
+        match msg {
+            .Plan(i) => { s.plan = i; s.saved = false }
+            .Save => s.saved = true
+        }
+    }
+
+    fn writings(mut _s: State, _each: |mut fluid.Writing| -> ()) {}
+}
+
+pub fn main() -> u8 { provide { ui.WindowHost, fluid.SystemTheme } { fluid.run<State, Msg>("Plans", State {}) } }
+
+test "a plan is picked and saved, and nothing on the page is off the scales" {
+    let r = fluid.Rig.new<State, Msg>(State {}, 480.0, 320.0)
+    r.settle()
+    assert r.strays([]).len() == 0
+    let card = fluid.scroll_body(fluid.root().child("page")).child("plan")
+    r.click(fluid.row_id(card.child("plans"), 2))
+    r.click(card.child("save").child("hit"))
+    assert r.app.state.plan == 2 && r.app.state.saved
+}
