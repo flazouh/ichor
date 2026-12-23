@@ -1,0 +1,117 @@
+/// The one surface everything that floats is drawn on, and the one way it arrives. Both follow
+/// Glaze: frosted glass that takes its colour from what it covers, opening in 220 ms and closing
+/// in 160 ms on one curve that starts fast and settles long.
+namespace ichor
+
+/// Menus, dialogs and tooltips opening and closing. The engine moves things on springs, so these
+/// are the springs that stay nearest to `cubic-bezier(0.22, 1, 0.36, 1)` over 220 and 160 ms.
+priv const REVEAL: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.105, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 0.077, bounce: 0.0 }
+}
+/// How far below its place a panel starts, whichever side it opens on.
+priv const RISE: f32 = XS
+/// How small the glass starts, about the corner nearest its trigger or a dialog's centre.
+priv const CLOSED: f32 = 0.9
+
+/// The look for what floats over `l`: a menu, a tooltip. On the page that is glass. Over glass it
+/// is solid, because the blur shows the page and would cut a hole in the panel between them.
+fn Look.float(l: Look) -> Look { Look { depth: l.depth + 1, ..l.raise(2) } }
+
+/// Frosted: it blurs the page under it.
+fn Look.is_frost(l: Look) -> bool { l.depth == 1 }
+
+/// See-through, so that whatever stands on it is thin ink too. Only glass is: the page is solid.
+fn Look.is_sheer(l: Look) -> bool { l.is_frost() }
+
+/// What a raised surface adds to the pane it stands on.
+fn Look.lift(l: Look) -> ui.Color {
+    match l.mode { .Dark => rgb(0xffffff).with_alpha(0.03), .Light => rgb(0xffffff).with_alpha(0.46) }
+}
+
+/// The light on the edge of a pane.
+fn Look.rim(l: Look) -> ui.Color { rgb(0xffffff).with_alpha(if l.mode is .Dark { 0.05 } else { 0.55 }) }
+
+/// Ink thin enough to let the glass through, that gives exactly `to` on `from`.
+priv fn thin(from: ui.Color, to: ui.Color, dark: bool) -> ui.Color {
+    if dark { ui.Color { a: (to.g - from.g) / std.num.max<f32>(1.0 - from.g, 0.001), ..rgb(0xffffff) } }
+    else { ui.Color { a: 1.0 - to.g / std.num.max<f32>(from.g, 0.001), ..rgb(0x000000) } }
+}
+
+/// The glass itself, or a solid raised surface where glass cannot be. Only the Mac host blurs.
+fn Look.glass(l: Look, radius: f32) -> ui.Style {
+    if !l.is_frost() || std.os.target_os() != 1u8 { return l.solid(radius) }
+    let dark = l.mode is .Dark
+    // Glaze's glass: white at 4% in the dark and at 60% in the light, in a hairline of ink at 12%.
+    // It mixes colours as they are written and the engine mixes light, so the shares differ here.
+    // In the dark the engine's own sheen is already that white.
+    let on = if dark { rgb(0x222222) } else { rgb(0xf6f6f6) }
+    let line = if dark { rgb(0x3c3c3c) } else { rgb(0xd8d8d8) }
+    let tint = rgb(0xffffff).with_alpha(if dark { 0.004 } else { 0.50 })
+    ui.Style {
+        frost: 1.0
+        bg: .Some(tint)
+        border_w: 0.5
+        border: .Some(thin(on, line, dark))
+        radius
+        // The engine draws a shadow under the pane too, and there it greys the glass. So it is weak.
+        shadow_blur: 16.0
+        shadow_dy: 8.0
+        shadow_alpha: if dark { 0.16 } else { 0.08 }
+    }
+}
+
+/// The fade and the rise. The engine only runs an entrance on a node whose parent was already
+/// there, so this goes on the outermost node that opens and not on the panel inside it. What leaves
+/// fades on the timing it was last drawn with, hence the change once `grow` has arrived.
+priv fn arriving(grow: f32) -> ui.Style {
+    ui.Style { fade_enter: true, fade_exit: true, enter_dy: RISE, transition: .Curve(if grow > 0.98 { REVEAL.exit } else { REVEAL.enter }) }
+}
+
+/// How far open something is, 0 to 1. Ask on every draw, open or not, so it starts from closed.
+priv fn opening<Msg>(mut v: Page<Msg>, name: str, open: bool) -> f32 { raw_spring(mut v, name, if open { 1.0 } else { 0.0 }, REVEAL) }
+
+@derive(Copy)
+priv struct FloatSpec {
+    /// The width of the panel, its padding included.
+    width: f32
+    pad: f32 = LIST_PAD
+    gap: f32 = 0.0
+    radius: f32
+    /// From [[opening]].
+    grow: f32
+    centred: bool = false
+    /// Grows from the top right, for what hangs from the right end of its trigger.
+    end: bool = false
+    /// How far inside its edges the glass starts, when it grows out of something it covers.
+    born: Option<ui.Insets> = .None
+    /// As tall as what it is in.
+    tall: bool = false
+}
+
+/// A floating panel, for the inside of [[open_beside]] or a dialog's centre. The glass grows on
+/// its own; what it opens in fades and rises by [[arriving]]. Closing fades it where it is.
+@inline
+priv fn floating<Msg>(mut v: Page<Msg>, spec: FloatSpec, up: Look, body: |mut Page<Msg>| -> ()) {
+    let st = raw_style(mut v, ui.Style { overlay: v.pose is .None })
+    let h: ui.Sizing = if spec.tall { .Fill } else { .Hug }
+    raw_stack(mut v, "float", ui.Box { w: .Fixed(spec.width), h, style: st }) { mut v =>
+        pane(mut v, spec, up)
+        raw_col(mut v, "panel", ui.Box { h, gap: spec.gap, pad: ui.Insets.all(spec.pad) }) { mut v =>
+            raw_standing(mut v, up, spec.width - spec.pad * 2.0) { mut v => body(mut v) }
+        }
+    }
+}
+
+priv fn pane<Msg>(mut v: Page<Msg>, spec: FloatSpec, up: Look) {
+    let short = std.num.min<f32>(spec.width * (1.0 - CLOSED), 40.0) * (1.0 - ui.clamp01(spec.grow))
+    let left = 1.0 - ui.clamp01(spec.grow)
+    let pad = if spec.born is .Some(b) { ui.Insets { left: b.left * left, top: b.top * left, right: b.right * left, bottom: b.bottom * left } } else if spec.centred { ui.Insets.all(short * 0.5) } else if spec.end { ui.Insets { left: short, bottom: short, ..ui.Insets.zero() } } else { ui.Insets { right: short, bottom: short, ..ui.Insets.zero() } }
+    raw_col(mut v, "under", ui.Box { h: .Fill, pad }) { mut v =>
+        raw_decorative(mut v)
+        // A picture of a state has no layer of its own, and glass blurs only what is under a layer.
+        let face = if v.pose is .None { up.glass(spec.radius) } else { up.solid(spec.radius) }
+        let st = raw_style(mut v, ui.Style { overlay: v.pose is .None, blocks_input: false, ..face })
+        raw_rect(mut v, "glass", ui.Box { h: .Fill, style: st })
+    }
+}

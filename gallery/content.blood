@@ -9,246 +9,246 @@ const THOUGHT: str = "The session expires while a slow request is still in fligh
 const REPLY: str = "Sessions drop because the store ends them **on time**, even while a request is running.\n\n- `Session.find` now makes a session new when less than five minutes are left\n- The tests cover a request that starts just before the end\n\n```blood\nif now + EARLY > s.expires {\n    return .Some(store.renew(s, now + TTL))\n}\n```\n\nThe five minutes come from the [notes on limits](https://blood-lang.org/docs)."
 /// A description of a change, with every shape there is.
 const PULL: str = "## Why\nA request that runs long **loses its session**, because the store ends it on time. See [the report](https://blood-lang.org/reports/12) and `auth/session.blood`.\n\n## What changed\n1. `find` makes a session new *before* it ends\n2. The limit moved out of ~~the store~~ the session\n   - so one place decides\n   - and a test can set it\n\n> Five minutes is longer than our longest request.\n\n| Limit | Before | After |\n|---|---|---|\n| Time to live | 60 s | 3600 s |\n| Made new | never | in the last `300 s`, by the first request that asks for it |\n\n```blood\nconst EARLY: u64 = 300\n```\n\n- [x] Tests\n- [ ] Notes for the release"
-const TEAM: [fluid.Person; 7] = [fluid.Person { name: "Dana Brooks", hue: .Some(.Purple), at: .Some(.Done) }, fluid.Person { name: "Émile Laurent" }, fluid.Person { name: "Mei Tanaka" }, fluid.Person { name: "Sam Okafor" }, fluid.Person { name: "Ines Costa" }, fluid.Person { name: "Noor Haddad" }, fluid.Person { name: "Leo Marin" }]
+const TEAM: [ichor.Person; 7] = [ichor.Person { name: "Dana Brooks", hue: .Some(.Purple), at: .Some(.Done) }, ichor.Person { name: "Émile Laurent" }, ichor.Person { name: "Mei Tanaka" }, ichor.Person { name: "Sam Okafor" }, ichor.Person { name: "Ines Costa" }, ichor.Person { name: "Noor Haddad" }, ichor.Person { name: "Leo Marin" }]
 
 const ANSWER: str = "Sessions drop because the store ends them on time even while a request is running. I now refresh each one thirty seconds early, and the tests cover a request that starts just before the end."
 const AIM: str = "Every test passes and the build takes less than ten seconds"
-const LONG: str = "resolving 14 packages\ncompiling ui.canvas\ncompiling ui.motion\ncompiling ui.slab\ncompiling ui.view\ncompiling fluid.page\ncompiling fluid.parts\ncompiling fluid.menus\ncompiling fluid.grid\ncompiling app.main\nlinking app\nbuilt app in 4.2 s"
+const LONG: str = "resolving 14 packages\ncompiling ui.canvas\ncompiling ui.motion\ncompiling ui.slab\ncompiling ui.view\ncompiling ichor.page\ncompiling ichor.parts\ncompiling ichor.menus\ncompiling ichor.grid\ncompiling app.main\nlinking app\nbuilt app in 4.2 s"
 const LEVELS: [f32; 16] = [0.1, 0.2, 0.5, 0.3, 0.7, 0.9, 0.6, 0.4, 0.8, 0.5, 0.2, 0.4, 0.9, 0.7, 0.3, 0.5]
 
-fn waiting() -> Vec<fluid.Queued> {
+fn waiting() -> Vec<ichor.Queued> {
     [
-        fluid.Queued { id: 1, text: "Then run the tests again" }
-        fluid.Queued { id: 2, text: "And update the changelog" }
-        fluid.Queued { id: 3, text: "Open a pull request when it is green" }
+        ichor.Queued { id: 1, text: "Then run the tests again" }
+        ichor.Queued { id: 2, text: "And update the changelog" }
+        ichor.Queued { id: 3, text: "Open a pull request when it is green" }
     ]
 }
 
-fn toolbox(on: [bool], first_off: bool) -> Vec<fluid.Tool> {
-    let tools: Vec<fluid.Tool> = []
-    for i in 0..6u64 { tools.push(fluid.Tool { label: TOOLS[i].clone(), icon: MARKS[i], combo: COMBOS[i].clone(), on: on[i], disabled: first_off && i == 3, apart: i == 3 || i == 4 }) }
+fn toolbox(on: [bool], first_off: bool) -> Vec<ichor.Tool> {
+    let tools: Vec<ichor.Tool> = []
+    for i in 0..6u64 { tools.push(ichor.Tool { label: TOOLS[i].clone(), icon: MARKS[i], combo: COMBOS[i].clone(), on: on[i], disabled: first_off && i == 3, apart: i == 3 || i == 4 }) }
     move tools
 }
 
-fn kinds() -> Vec<fluid.Tile> {
+fn kinds() -> Vec<ichor.Tile> {
     [
-        fluid.Tile { title: "Empty", detail: "Start from nothing", icon: .Some(.File), hue: .Some(.Blue) }
-        fluid.Tile { title: "Library", detail: "Parts for others", icon: .Some(.Library), hue: .Some(.Purple) }
-        fluid.Tile { title: "App", detail: "A window and a loop", icon: .Some(.Window), hue: .Some(.Teal) }
+        ichor.Tile { title: "Empty", detail: "Start from nothing", icon: .Some(.File), hue: .Some(.Blue) }
+        ichor.Tile { title: "Library", detail: "Parts for others", icon: .Some(.Library), hue: .Some(.Purple) }
+        ichor.Tile { title: "App", detail: "A window and a loop", icon: .Some(.Window), hue: .Some(.Teal) }
     ]
 }
 
-fn views() -> Vec<fluid.IconTab> { [fluid.IconTab { label: "Code", icon: .Code }, fluid.IconTab { label: "Chart", icon: .Chart }, fluid.IconTab { label: "Files", icon: .Folder }] }
+fn views() -> Vec<ichor.IconTab> { [ichor.IconTab { label: "Code", icon: .Code }, ichor.IconTab { label: "Chart", icon: .Chart }, ichor.IconTab { label: "Files", icon: .Folder }] }
 
-fn near() -> Vec<fluid.Preset> {
+fn near() -> Vec<ichor.Preset> {
     [
-        fluid.Preset { label: "Last 7 days", from: TODAY.plus(-6), to: TODAY }
-        fluid.Preset { label: "Last 30 days", from: TODAY.plus(-29), to: TODAY }
+        ichor.Preset { label: "Last 7 days", from: TODAY.plus(-6), to: TODAY }
+        ichor.Preset { label: "Last 30 days", from: TODAY.plus(-29), to: TODAY }
     ]
 }
 
-fn sections() -> Vec<fluid.Section> {
+fn sections() -> Vec<ichor.Section> {
     [
-        fluid.Section { title: "Does hover cost a redraw?", body: "Only when the pointer reaches another row. The travel itself runs on paint frames." }
-        fluid.Section { title: "Can I use my own colours?", body: "No. Every part reads the same few tokens, and an app cannot pass one of its own." }
-        fluid.Section { title: "What about reduced motion?", body: "Travel snaps and fades stay, as the engine already does for every node." }
+        ichor.Section { title: "Does hover cost a redraw?", body: "Only when the pointer reaches another row. The travel itself runs on paint frames." }
+        ichor.Section { title: "Can I use my own colours?", body: "No. Every part reads the same few tokens, and an app cannot pass one of its own." }
+        ichor.Section { title: "What about reduced motion?", body: "Travel snaps and fades stay, as the engine already does for every node." }
     ]
 }
 
-fn steps() -> Vec<fluid.Step> {
+fn steps() -> Vec<ichor.Step> {
     [
-        fluid.Step { label: "Read the test", detail: "search_test.blood, 48 lines", icon: .Some(.Document), hue: .Some(.Blue) }
-        fluid.Step { label: "Looked up the stemmer", icon: .Some(.Search), hue: .Some(.Purple), sources: ["index.blood", "stem.blood"] }
-        fluid.Step { label: "Running the test", state: .Active }
+        ichor.Step { label: "Read the test", detail: "search_test.blood, 48 lines", icon: .Some(.Document), hue: .Some(.Blue) }
+        ichor.Step { label: "Looked up the stemmer", icon: .Some(.Search), hue: .Some(.Purple), sources: ["index.blood", "stem.blood"] }
+        ichor.Step { label: "Running the test", state: .Active }
     ]
 }
 
-fn models() -> Vec<fluid.Model> {
+fn models() -> Vec<ichor.Model> {
     [
-        fluid.Model { name: "Large", word: "Smart", hue: .Some(.Purple), recent: true, about: "For work with many steps.", smart: 5, quick: 2, cost: 5, runs: "Your plan" }
-        fluid.Model { name: "Middle", word: "Balanced", hue: .Some(.Blue), recent: true, about: "For most of the day.", smart: 4, quick: 3, cost: 3, runs: "Your plan" }
-        fluid.Model { name: "Small", word: "Fast", hue: .Some(.Green), about: "For short questions.", smart: 2, quick: 5, cost: 1, runs: "This Mac" }
-        fluid.Model { name: "Harbour", word: "Busy", hue: .Some(.Amber), disabled: true, about: "Too many people use it now." }
+        ichor.Model { name: "Large", word: "Smart", hue: .Some(.Purple), recent: true, about: "For work with many steps.", smart: 5, quick: 2, cost: 5, runs: "Your plan" }
+        ichor.Model { name: "Middle", word: "Balanced", hue: .Some(.Blue), recent: true, about: "For most of the day.", smart: 4, quick: 3, cost: 3, runs: "Your plan" }
+        ichor.Model { name: "Small", word: "Fast", hue: .Some(.Green), about: "For short questions.", smart: 2, quick: 5, cost: 1, runs: "This Mac" }
+        ichor.Model { name: "Harbour", word: "Busy", hue: .Some(.Amber), disabled: true, about: "Too many people use it now." }
     ]
 }
 
-fn goal_of(at: fluid.GoalState) -> fluid.Goal {
+fn goal_of(at: ichor.GoalState) -> ichor.Goal {
     let over = at is .Complete
-    fluid.Goal {
+    ichor.Goal {
         aim: AIM, state: at, cost: "42k tokens, 18 min"
         why: match at { .Paused => "You paused it.", .Resting => "It goes on in 4 minutes.", .Complete => "The build takes 8.4 seconds.", _ => "" }
-        steps: [fluid.Step { label: "Find what is slow" }, fluid.Step { label: "Build the packages side by side", state: if over { .Done } else { .Active } }]
-        checks: [fluid.Step { label: "Tests pass" }, fluid.Step { label: "Under ten seconds", state: if over { .Done } else { .Upcoming } }]
+        steps: [ichor.Step { label: "Find what is slow" }, ichor.Step { label: "Build the packages side by side", state: if over { .Done } else { .Active } }]
+        checks: [ichor.Step { label: "Tests pass" }, ichor.Step { label: "Under ten seconds", state: if over { .Done } else { .Upcoming } }]
     }
 }
 
 /// Memory in use, `x` times what a middling conversation holds.
-fn holding(x: f32) -> Vec<fluid.Holding> {
-    [fluid.Holding { label: "Messages", size: 184.0 * x, hue: .Blue }, fluid.Holding { label: "Tools", size: 31.0 * x, hue: .Purple }, fluid.Holding { label: "Instructions", size: 9.4 * x, hue: .Teal }]
+fn holding(x: f32) -> Vec<ichor.Holding> {
+    [ichor.Holding { label: "Messages", size: 184.0 * x, hue: .Blue }, ichor.Holding { label: "Tools", size: 31.0 * x, hue: .Purple }, ichor.Holding { label: "Instructions", size: 9.4 * x, hue: .Teal }]
 }
 
-fn from_sessions() -> Vec<fluid.FromSession> {
+fn from_sessions() -> Vec<ichor.FromSession> {
     [
-        fluid.FromSession { who: "Fix the search", wants: .Reply, words: "May I rename the index file? Two other packages read it." }
-        fluid.FromSession { who: "Update the docs", wants: .Progress, words: "Six of nine pages are done." }
-        fluid.FromSession { who: "Speed up the build", wants: .Done, words: "It takes 8.4 seconds now. The packages build side by side, and nothing else changed." }
+        ichor.FromSession { who: "Fix the search", wants: .Reply, words: "May I rename the index file? Two other packages read it." }
+        ichor.FromSession { who: "Update the docs", wants: .Progress, words: "Six of nine pages are done." }
+        ichor.FromSession { who: "Speed up the build", wants: .Done, words: "It takes 8.4 seconds now. The packages build side by side, and nothing else changed." }
     ]
 }
 
-fn turns() -> Vec<fluid.Turn> {
+fn turns() -> Vec<ichor.Turn> {
     let said = ["Why do sessions drop?", "Show me the store", "Refresh it earlier", "Run the tests", "One of them fails", "Try thirty seconds", "Run them again", "Update the docs", "Shorten that part", "What changed?", "Open a pull request", "Is it green?"]
-    let out: Vec<fluid.Turn> = []
-    for i in 0..said.len() { out.push(fluid.Turn { words: said[i].clone(), time: "10:${10 + i * 3}", added: if i % 4 == 2 { 12 } else { 0 }, removed: if i % 4 == 2 { 3 } else { 0 } }) }
+    let out: Vec<ichor.Turn> = []
+    for i in 0..said.len() { out.push(ichor.Turn { words: said[i].clone(), time: "10:${10 + i * 3}", added: if i % 4 == 2 { 12 } else { 0 }, removed: if i % 4 == 2 { 3 } else { 0 } }) }
     move out
 }
 
-fn sources() -> Vec<fluid.Source> {
-    [fluid.Source { title: "Sessions and expiry", site: "blood-lang.org", hue: .Red }, fluid.Source { title: "Clocks in tests", site: "docs.fluid.dev" }]
+fn sources() -> Vec<ichor.Source> {
+    [ichor.Source { title: "Sessions and expiry", site: "blood-lang.org", hue: .Red }, ichor.Source { title: "Clocks in tests", site: "docs.ichor.dev" }]
 }
 
-fn server_list() -> Vec<fluid.ServerCall> {
+fn server_list() -> Vec<ichor.ServerCall> {
     [
-        fluid.ServerCall { said: "Listed your issues", with: "team: Interface", found: [fluid.Chip { kind: .Task, label: "FLU-12 Sessions drop" }, fluid.Chip { kind: .Task, label: "FLU-15 Slow build" }] }
-        fluid.ServerCall { said: "Read an issue", with: "FLU-12", text: "Sessions drop\nA request that runs long loses its session." }
+        ichor.ServerCall { said: "Listed your issues", with: "team: Interface", found: [ichor.Chip { kind: .Task, label: "FLU-12 Sessions drop" }, ichor.Chip { kind: .Task, label: "FLU-15 Slow build" }] }
+        ichor.ServerCall { said: "Read an issue", with: "FLU-12", text: "Sessions drop\nA request that runs long loses its session." }
     ]
 }
 
-fn lost_calls() -> Vec<fluid.ServerCall> { [fluid.ServerCall { said: "List your issues", failed: "The account is signed out." }] }
+fn lost_calls() -> Vec<ichor.ServerCall> { [ichor.ServerCall { said: "List your issues", failed: "The account is signed out." }] }
 
-fn ran() -> Vec<fluid.Command> {
+fn ran() -> Vec<ichor.Command> {
     [
-        fluid.Command { line: "blood build -o app", took: "4.2s", output: LONG }
-        fluid.Command { line: "blood test login", at: .Failed { code: 1 }, took: "2s", output: "test login.late ... FAILED\n5 passed, 1 failed" }
-        fluid.Command { line: "blood test session --watch", at: .Running, took: "14s", output: "test store.ttl ... ok\ntest store.refresh ... ok" }
+        ichor.Command { line: "blood build -o app", took: "4.2s", output: LONG }
+        ichor.Command { line: "blood test login", at: .Failed { code: 1 }, took: "2s", output: "test login.late ... FAILED\n5 passed, 1 failed" }
+        ichor.Command { line: "blood test session --watch", at: .Running, took: "14s", output: "test store.ttl ... ok\ntest store.refresh ... ok" }
     ]
 }
 
-fn scripts() -> Vec<fluid.Mention> {
+fn scripts() -> Vec<ichor.Mention> {
     [
-        fluid.Mention { label: "blood test", detail: "Run every test", icon: .Terminal, hue: .Some(.Green) }
-        fluid.Mention { label: "blood build", detail: "Build the app", icon: .Layers, hue: .Some(.Blue) }
-        fluid.Mention { label: "blood lint", detail: "Look for slips", icon: .Search, hue: .Some(.Purple) }
+        ichor.Mention { label: "blood test", detail: "Run every test", icon: .Terminal, hue: .Some(.Green) }
+        ichor.Mention { label: "blood build", detail: "Build the app", icon: .Layers, hue: .Some(.Blue) }
+        ichor.Mention { label: "blood lint", detail: "Look for slips", icon: .Search, hue: .Some(.Purple) }
     ]
 }
 
-fn helpers(over: bool) -> Vec<fluid.Helper> {
-    [fluid.Helper { name: "Explore", doing: "Read session.blood", calls: 12, took: "1m 04s", done: over }, fluid.Helper { name: "Plan", doing: "Search “expires”", calls: 5, took: "38s", done: true }]
+fn helpers(over: bool) -> Vec<ichor.Helper> {
+    [ichor.Helper { name: "Explore", doing: "Read session.blood", calls: 12, took: "1m 04s", done: over }, ichor.Helper { name: "Plan", doing: "Search “expires”", calls: 5, took: "38s", done: true }]
 }
 
-fn calls() -> Vec<fluid.Call> {
+fn calls() -> Vec<ichor.Call> {
     let out = "test store.ttl ... ok\ntest store.refresh ... ok\ntest store.expire ... ok\ntest login.basic ... ok\ntest login.twice ... ok\ntest login.late ... ok\n\n48 passed, 0 failed"
     [
-        fluid.Call { verb: "Edited", icon: .Edit, file: .Some(fluid.Chip { label: "session.blood", added: 12, removed: 3 }) }
-        fluid.Call { verb: "Running", target: "blood test session", note: "14s", state: .Running, share: .Some(.None) }
-        fluid.Call { verb: "Ran", target: "blood test session", note: "48 passed", output: out }
-        fluid.Call { verb: "Ran", target: "blood test login", note: "2 tests failed", state: .Failed }
-        fluid.Call { verb: "Run", target: "rm -rf build", state: .Waiting }
-        fluid.Call { verb: "Searched", icon: .Search, target: "expires", state: .Stopped }
+        ichor.Call { verb: "Edited", icon: .Edit, file: .Some(ichor.Chip { label: "session.blood", added: 12, removed: 3 }) }
+        ichor.Call { verb: "Running", target: "blood test session", note: "14s", state: .Running, share: .Some(.None) }
+        ichor.Call { verb: "Ran", target: "blood test session", note: "48 passed", output: out }
+        ichor.Call { verb: "Ran", target: "blood test login", note: "2 tests failed", state: .Failed }
+        ichor.Call { verb: "Run", target: "rm -rf build", state: .Waiting }
+        ichor.Call { verb: "Searched", icon: .Search, target: "expires", state: .Stopped }
     ]
 }
 
-fn plain_table(mut v: fluid.Page<Msg>) {
-    let cols = [fluid.Column { title: "Part" }, fluid.Column { title: "Used for", share: 2 }, fluid.Column { title: "Height", w: .Xxs, kind: .Number }]
-    let rows: Vec<fluid.Row> = [line("Button", "Something to do", "36"), line("Badge", "A short status", "24"), line("Key", "One cap of a shortcut", "20")]
-    fluid.table(mut v, "t", cols, rows)
+fn plain_table(mut v: ichor.Page<Msg>) {
+    let cols = [ichor.Column { title: "Part" }, ichor.Column { title: "Used for", share: 2 }, ichor.Column { title: "Height", w: .Xxs, kind: .Number }]
+    let rows: Vec<ichor.Row> = [line("Button", "Something to do", "36"), line("Badge", "A short status", "24"), line("Key", "One cap of a shortcut", "20")]
+    ichor.table(mut v, "t", cols, rows)
 }
 
-fn card_face(mut v: fluid.Page<Msg>) {
-    fluid.text(mut v, "a", "Invite your team", .Body, .Semibold)
-    fluid.prose(mut v, "b", "Work on it together.")
+fn card_face(mut v: ichor.Page<Msg>) {
+    ichor.text(mut v, "a", "Invite your team", .Body, .Semibold)
+    ichor.prose(mut v, "b", "Work on it together.")
 }
 
-fn drop_face(mut v: fluid.Page<Msg>) {
-    fluid.column(mut v, "in", fluid.Flow { h: .Xs, gap: .Md, main: .Center, cross: .Center }) { mut v => fluid.text(mut v, "t", "Files can be dropped here", .Body, .Normal, .Muted) }
+fn drop_face(mut v: ichor.Page<Msg>) {
+    ichor.column(mut v, "in", ichor.Flow { h: .Xs, gap: .Md, main: .Center, cross: .Center }) { mut v => ichor.text(mut v, "t", "Files can be dropped here", .Body, .Normal, .Muted) }
 }
 
-fn sheet_face(mut v: fluid.Page<Msg>) {
+fn sheet_face(mut v: ichor.Page<Msg>) {
     let d = Demos.new()
-    fluid.column(mut v, "main", fluid.Flow { gap: .Md }) { mut v =>
-        fluid.text(mut v, "t", "General", .Title, .Semibold)
+    ichor.column(mut v, "main", ichor.Flow { gap: .Md }) { mut v =>
+        ichor.text(mut v, "t", "General", .Title, .Semibold)
         setting(mut v, 0, "Open at login", "Start with the computer.", d)
         setting(mut v, 1, "Keep the window on top", "", d)
-        fluid.row(mut v, "foot", fluid.Flow { main: .End }) { mut v => fluid.button(mut v, "done", "Done", .None, fluid.ButtonSpec { kind: .Primary }, .Nothing) }
+        ichor.row(mut v, "foot", ichor.Flow { main: .End }) { mut v => ichor.button(mut v, "done", "Done", .None, ichor.ButtonSpec { kind: .Primary }, .Nothing) }
     }
 }
 
-fn row_menu() -> Vec<fluid.MenuItem> {
+fn row_menu() -> Vec<ichor.MenuItem> {
     [
-        fluid.MenuItem { label: "Deploy again", icon: .Some(.Refresh) }
-        fluid.MenuItem { label: "Copy link", icon: .Some(.Link) }
-        fluid.MenuItem { label: "Archive", icon: .Some(.Archive), danger: true }
+        ichor.MenuItem { label: "Deploy again", icon: .Some(.Refresh) }
+        ichor.MenuItem { label: "Copy link", icon: .Some(.Link) }
+        ichor.MenuItem { label: "Archive", icon: .Some(.Archive), danger: true }
     ]
 }
 
-fn row_acts(mut v: fluid.Page<Msg>) {
-    fluid.button(mut v, "again", "Deploy again", .Some(.Refresh), fluid.ButtonSpec { kind: .Ghost }, .Demo(.None))
-    fluid.button(mut v, "archive", "Archive", .Some(.Archive), fluid.ButtonSpec { kind: .Ghost }, .Demo(.None))
+fn row_acts(mut v: ichor.Page<Msg>) {
+    ichor.button(mut v, "again", "Deploy again", .Some(.Refresh), ichor.ButtonSpec { kind: .Ghost }, .Demo(.None))
+    ichor.button(mut v, "archive", "Archive", .Some(.Archive), ichor.ButtonSpec { kind: .Ghost }, .Demo(.None))
 }
 
-priv fn line(a: str, b: str, c: str) -> fluid.Row { fluid.Row { cells: [a.clone(), b.clone(), c.clone()] } }
+priv fn line(a: str, b: str, c: str) -> ichor.Row { ichor.Row { cells: [a.clone(), b.clone(), c.clone()] } }
 
-fn headings() -> Vec<fluid.Heading> {
+fn headings() -> Vec<ichor.Heading> {
     [
-        fluid.Heading { label: "Overview" }, fluid.Heading { label: "Install" }, fluid.Heading { label: "From a package", level: 2 }
-        fluid.Heading { label: "From source", level: 2 }, fluid.Heading { label: "Tokens" }, fluid.Heading { label: "Colour", level: 2 }, fluid.Heading { label: "Motion", level: 2 }
+        ichor.Heading { label: "Overview" }, ichor.Heading { label: "Install" }, ichor.Heading { label: "From a package", level: 2 }
+        ichor.Heading { label: "From source", level: 2 }, ichor.Heading { label: "Tokens" }, ichor.Heading { label: "Colour", level: 2 }, ichor.Heading { label: "Motion", level: 2 }
     ]
 }
 
-fn side_body(d: Demos, mut v: fluid.Page<Msg>) {
-    fluid.row(mut v, "who", fluid.Flow { pad: .Md }) { mut v => fluid.text(mut v, "t", "Fluid", .Subtitle, .Semibold) }
-    fluid.side_tree(mut v, "list", side_items(), d.side, d.branch, { i => .Demo(.Branch { i }) })
-    fluid.space(mut v)
-    fluid.person_row(mut v, "me", fluid.Person { name: "Dana Brooks", hue: .Some(.Purple) }, "Settings and account", .Demo(.Settings))
+fn side_body(d: Demos, mut v: ichor.Page<Msg>) {
+    ichor.row(mut v, "who", ichor.Flow { pad: .Md }) { mut v => ichor.text(mut v, "t", "Ichor", .Subtitle, .Semibold) }
+    ichor.side_tree(mut v, "list", side_items(), d.side, d.branch, { i => .Demo(.Branch { i }) })
+    ichor.space(mut v)
+    ichor.person_row(mut v, "me", ichor.Person { name: "Dana Brooks", hue: .Some(.Purple) }, "Settings and account", .Demo(.Settings))
 }
 
-fn context_face(did: str, mut v: fluid.Page<Msg>) {
-    fluid.column(mut v, "face", fluid.Flow { h: .Fill, gap: .Xs, main: .Center, cross: .Center }) { mut v =>
-        fluid.text(mut v, "a", "Control-click here")
-        fluid.text(mut v, "b", "Last action: ${did}", .Caption, .Normal, .Muted)
+fn context_face(did: str, mut v: ichor.Page<Msg>) {
+    ichor.column(mut v, "face", ichor.Flow { h: .Fill, gap: .Xs, main: .Center, cross: .Center }) { mut v =>
+        ichor.text(mut v, "a", "Control-click here")
+        ichor.text(mut v, "b", "Last action: ${did}", .Caption, .Normal, .Muted)
     }
 }
 
-fn app_main(d: Demos, mut v: fluid.Page<Msg>) {
-    fluid.column(mut v, "main", fluid.Flow { h: .Fill, gap: .Lg, pad: .Xl }) { mut v =>
-        fluid.row(mut v, "top", fluid.Flow { gap: .Md, cross: .Center }) { mut v =>
-            fluid.icon_button(mut v, "toggle", if d.rail.shut { "Open the sidebar" } else { "Close the sidebar" }, .Sidebar, fluid.ButtonSpec { kind: .Ghost }, .Demo(.Rail { ev: .Toggle }))
+fn app_main(d: Demos, mut v: ichor.Page<Msg>) {
+    ichor.column(mut v, "main", ichor.Flow { h: .Fill, gap: .Lg, pad: .Xl }) { mut v =>
+        ichor.row(mut v, "top", ichor.Flow { gap: .Md, cross: .Center }) { mut v =>
+            ichor.icon_button(mut v, "toggle", if d.rail.shut { "Open the sidebar" } else { "Close the sidebar" }, .Sidebar, ichor.ButtonSpec { kind: .Ghost }, .Demo(.Rail { ev: .Toggle }))
             let here = side_items()
-            fluid.emblem(mut v, "mark", here[d.side].icon ?? .Folder, here[d.side].hue ?? .Gray)
-            fluid.text(mut v, "t", here[d.side].label, .Title, .Semibold)
+            ichor.emblem(mut v, "mark", here[d.side].icon ?? .Folder, here[d.side].hue ?? .Gray)
+            ichor.text(mut v, "t", here[d.side].label, .Title, .Semibold)
         }
-        fluid.prose(mut v, "p", "Drag the edge of the sidebar to size it, or press [ to shut it. Shut, it comes out while the pointer rests on the edge.")
-        fluid.button(mut v, "offline", if d.alert { "Go back online" } else { "Go offline" }, .None, fluid.ButtonSpec {}, .Demo(.Alert))
+        ichor.prose(mut v, "p", "Drag the edge of the sidebar to size it, or press [ to shut it. Shut, it comes out while the pointer rests on the edge.")
+        ichor.button(mut v, "offline", if d.alert { "Go back online" } else { "Go offline" }, .None, ichor.ButtonSpec {}, .Demo(.Alert))
     }
 }
 
-fn settings_dialog(s: State, mut v: fluid.Page<Msg>) {
+fn settings_dialog(s: State, mut v: ichor.Page<Msg>) {
     let d: view Demos = s.d
-    fluid.sheet(mut v, "settings", d.settings, .Large, .Middle, .None, .Demo(.Settings)) { mut v => settings_body(d, mut v) }
+    ichor.sheet(mut v, "settings", d.settings, .Large, .Middle, .None, .Demo(.Settings)) { mut v => settings_body(d, mut v) }
 }
 
-fn settings_body(d: Demos, mut v: fluid.Page<Msg>) {
-    fluid.row(mut v, "two", fluid.Flow { h: .Lg }) { mut v =>
-        fluid.side(mut v, "side", .Md) { mut v =>
-            fluid.row(mut v, "t", fluid.Flow { pad: .Md }) { mut v => fluid.text(mut v, "t", "Settings", .Body, .Normal, .Muted) }
-            fluid.nav(mut v, "list", SETTINGS, d.settings_at, { i => .Demo(.Section { i }) })
+fn settings_body(d: Demos, mut v: ichor.Page<Msg>) {
+    ichor.row(mut v, "two", ichor.Flow { h: .Lg }) { mut v =>
+        ichor.side(mut v, "side", .Md) { mut v =>
+            ichor.row(mut v, "t", ichor.Flow { pad: .Md }) { mut v => ichor.text(mut v, "t", "Settings", .Body, .Normal, .Muted) }
+            ichor.nav(mut v, "list", SETTINGS, d.settings_at, { i => .Demo(.Section { i }) })
         }
-        fluid.column(mut v, "main", fluid.Flow { h: .Fill, gap: .Md, pad: .Xxl }) { mut v =>
-            fluid.text(mut v, "t", SETTINGS[d.settings_at], .Title, .Semibold)
+        ichor.column(mut v, "main", ichor.Flow { h: .Fill, gap: .Md, pad: .Xxl }) { mut v =>
+            ichor.text(mut v, "t", SETTINGS[d.settings_at], .Title, .Semibold)
             setting(mut v, 0, "Open at login", "Start with the computer.", d)
             setting(mut v, 1, "Keep the window on top", "", d)
             setting(mut v, 2, "Check for updates", "Once a day, while the app is open.", d)
             setting(mut v, 3, "Reduce motion", "Travel becomes a fade.", d)
-            fluid.space(mut v)
-            fluid.row(mut v, "foot", fluid.Flow { main: .End }) { mut v => fluid.button(mut v, "done", "Done", .None, fluid.ButtonSpec { kind: .Primary }, .Demo(.Settings)) }
+            ichor.space(mut v)
+            ichor.row(mut v, "foot", ichor.Flow { main: .End }) { mut v => ichor.button(mut v, "done", "Done", .None, ichor.ButtonSpec { kind: .Primary }, .Demo(.Settings)) }
         }
     }
 }
 
-priv fn setting(mut v: fluid.Page<Msg>, i: u64, label: str, detail: str, d: Demos) {
-    fluid.setting_row(mut v, "row-${i}", label, detail) { mut v => fluid.switch(mut v, "on", "", d.set[i], .Demo(.Setting { i })) }
+priv fn setting(mut v: ichor.Page<Msg>, i: u64, label: str, detail: str, d: Demos) {
+    ichor.setting_row(mut v, "row-${i}", label, detail) { mut v => ichor.switch(mut v, "on", "", d.set[i], .Demo(.Setting { i })) }
 }
 
-fn toast_words(s: fluid.Status) -> (str, str) {
+fn toast_words(s: ichor.Status) -> (str, str) {
     match s {
         .Success => ("Published", "Everyone with the link can see it.")
         .Warning => ("Two people are editing", "The last one to save wins.")
@@ -257,115 +257,115 @@ fn toast_words(s: fluid.Status) -> (str, str) {
     }
 }
 
-fn chip_list() -> Vec<fluid.Chip> {
+fn chip_list() -> Vec<ichor.Chip> {
     [
-        fluid.Chip { label: "main.blood", detail: "L8" }, fluid.Chip { label: "token.ts" }, fluid.Chip { kind: .Picture, label: "screenshot.png", detail: "1440 × 900" }
-        fluid.Chip { kind: .Folder, label: "auth" }, fluid.Chip { kind: .Text, label: "Pasted text", detail: "42 lines" }
-        fluid.Chip { kind: .Change, label: "Expire sessions after a week", detail: "4523", hue: .Some(.Green), added: 120, removed: 34 }
-        fluid.Chip { kind: .Task, label: "Desktop setup", tone: .Some(.Working) }, fluid.Chip { kind: .Change, label: "4524", known: .Loading }, fluid.Chip { kind: .Change, label: "4525", known: .Unread }
+        ichor.Chip { label: "main.blood", detail: "L8" }, ichor.Chip { label: "token.ts" }, ichor.Chip { kind: .Picture, label: "screenshot.png", detail: "1440 × 900" }
+        ichor.Chip { kind: .Folder, label: "auth" }, ichor.Chip { kind: .Text, label: "Pasted text", detail: "42 lines" }
+        ichor.Chip { kind: .Change, label: "Expire sessions after a week", detail: "4523", hue: .Some(.Green), added: 120, removed: 34 }
+        ichor.Chip { kind: .Task, label: "Desktop setup", tone: .Some(.Working) }, ichor.Chip { kind: .Change, label: "4524", known: .Loading }, ichor.Chip { kind: .Change, label: "4525", known: .Unread }
     ]
 }
 
-fn changed() -> Vec<fluid.Changed> {
+fn changed() -> Vec<ichor.Changed> {
     [
-        fluid.Changed { path: "auth/session.blood", added: 42, removed: 9 }, fluid.Changed { path: "auth/token.blood", added: 18, removed: 4 }
-        fluid.Changed { path: "auth/expiry_tests.blood", how: "Added", added: 61 }, fluid.Changed { path: "auth/expiry.blood", how: "Renamed" }
-        fluid.Changed { path: "docs/flow.png", how: "Binary" }, fluid.Changed { path: "docs/session.md", added: 12, removed: 2 }, fluid.Changed { path: "workspace.blood", added: 1 }
+        ichor.Changed { path: "auth/session.blood", added: 42, removed: 9 }, ichor.Changed { path: "auth/token.blood", added: 18, removed: 4 }
+        ichor.Changed { path: "auth/expiry_tests.blood", how: "Added", added: 61 }, ichor.Changed { path: "auth/expiry.blood", how: "Renamed" }
+        ichor.Changed { path: "docs/flow.png", how: "Binary" }, ichor.Changed { path: "docs/session.md", added: 12, removed: 2 }, ichor.Changed { path: "workspace.blood", added: 1 }
     ]
 }
 
-fn suggested() -> Vec<fluid.Suggestion> {
+fn suggested() -> Vec<ichor.Suggestion> {
     [
-        fluid.Suggestion { text: "Yes, refresh 30 seconds early", icon: .Play, hue: .Teal }, fluid.Suggestion { text: "Run the session tests", icon: .Success, hue: .Green }
-        fluid.Suggestion { text: "Also update the docs", icon: .Edit, hue: .Orange }, fluid.Suggestion { text: "Why does it expire at all?", icon: .Help, hue: .Purple }
+        ichor.Suggestion { text: "Yes, refresh 30 seconds early", icon: .Play, hue: .Teal }, ichor.Suggestion { text: "Run the session tests", icon: .Success, hue: .Green }
+        ichor.Suggestion { text: "Also update the docs", icon: .Edit, hue: .Orange }, ichor.Suggestion { text: "Why does it expire at all?", icon: .Help, hue: .Purple }
     ]
 }
 
-fn checks(d: Demos, mut v: fluid.Page<Msg>) {
-    fluid.column(mut v, "steps", fluid.Flow { w: .Hug }) { mut v =>
+fn checks(d: Demos, mut v: ichor.Page<Msg>) {
+    ichor.column(mut v, "steps", ichor.Flow { w: .Hug }) { mut v =>
         let n: u64 = 0
         for c in d.checks { if c { n += 1 } }
-        fluid.checkbox(mut v, "all", "Every step", if n == 0 { .Off } else if n == 3 { .On } else { .Mixed }, .Demo(.None))
-        fluid.indent(mut v, "each") { mut v =>
-            for i in 0..3u64 { fluid.checkbox(mut v, CHECKS[i], CHECKS[i], if d.checks[i] { .On } else { .Off }, .Demo(.Check { i })) }
+        ichor.checkbox(mut v, "all", "Every step", if n == 0 { .Off } else if n == 3 { .On } else { .Mixed }, .Demo(.None))
+        ichor.indent(mut v, "each") { mut v =>
+            for i in 0..3u64 { ichor.checkbox(mut v, CHECKS[i], CHECKS[i], if d.checks[i] { .On } else { .Off }, .Demo(.Check { i })) }
         }
     }
 }
 
-const MARKS: [fluid.Icon; 6] = [.Bold, .Italic, .Underline, .Link, .ListBullets, .ListNumbers]
+const MARKS: [ichor.Icon; 6] = [.Bold, .Italic, .Underline, .Link, .ListBullets, .ListNumbers]
 const COMBOS: [str; 6] = ["mod+b", "mod+i", "mod+u", "mod+l", "", ""]
 const SETTINGS: [str; 3] = ["General", "Notifications", "Privacy"]
 
 /// The picture of a file: a flow in three steps.
-fn picture(mut v: fluid.Page<Msg>) {
-    fluid.posed(mut v, "still", .Rest, .Fill) { mut v =>
-        fluid.row(mut v, "flow", fluid.Flow { h: .Fill, gap: .Lg, main: .Center, cross: .Center }) { mut v =>
-            fluid.emblem(mut v, "a", .Edit, .Blue)
-            fluid.icon(mut v, "to", .ArrowRight, .Muted)
-            fluid.emblem(mut v, "b", .Branch, .Purple)
-            fluid.icon(mut v, "then", .ArrowRight, .Muted)
-            fluid.emblem(mut v, "c", .Success, .Green)
+fn picture(mut v: ichor.Page<Msg>) {
+    ichor.posed(mut v, "still", .Rest, .Fill) { mut v =>
+        ichor.row(mut v, "flow", ichor.Flow { h: .Fill, gap: .Lg, main: .Center, cross: .Center }) { mut v =>
+            ichor.emblem(mut v, "a", .Edit, .Blue)
+            ichor.icon(mut v, "to", .ArrowRight, .Muted)
+            ichor.emblem(mut v, "b", .Branch, .Purple)
+            ichor.icon(mut v, "then", .ArrowRight, .Muted)
+            ichor.emblem(mut v, "c", .Success, .Green)
         }
     }
 }
 
 /// The page an assistant looks at: a list of things to do.
-fn web_page(mut v: fluid.Page<Msg>) {
-    fluid.posed(mut v, "still", .Rest, .Fill) { mut v =>
-        fluid.row(mut v, "mid", fluid.Flow { h: .Fill, main: .Center, cross: .Center }) { mut v =>
-            fluid.column(mut v, "todo", fluid.Flow { w: .Sm, gap: .Sm }) { mut v =>
-                fluid.text(mut v, "t", "Todo", .Title, .Semibold)
-                fluid.checkbox(mut v, "a", "Water the plants", .On, .Nothing)
-                fluid.checkbox(mut v, "b", "Book the train", .Off, .Nothing)
-                fluid.checkbox(mut v, "c", "Call the bank", .Off, .Nothing)
+fn web_page(mut v: ichor.Page<Msg>) {
+    ichor.posed(mut v, "still", .Rest, .Fill) { mut v =>
+        ichor.row(mut v, "mid", ichor.Flow { h: .Fill, main: .Center, cross: .Center }) { mut v =>
+            ichor.column(mut v, "todo", ichor.Flow { w: .Sm, gap: .Sm }) { mut v =>
+                ichor.text(mut v, "t", "Todo", .Title, .Semibold)
+                ichor.checkbox(mut v, "a", "Water the plants", .On, .Nothing)
+                ichor.checkbox(mut v, "b", "Book the train", .Off, .Nothing)
+                ichor.checkbox(mut v, "c", "Call the bank", .Off, .Nothing)
             }
         }
     }
 }
 
-fn news_pages() -> Vec<fluid.NewsPage> {
+fn news_pages() -> Vec<ichor.NewsPage> {
     [
-        fluid.NewsPage { title: "Watch it work", detail: "Every step an assistant takes now shows as it happens, with the files it touched. Open one to see exactly what changed." }
-        fluid.NewsPage { title: "Give it a goal", detail: "Say what done looks like, and it keeps going until the checks pass." }
-        fluid.NewsPage { title: "Pick the model", detail: "Each one says what it is good at, right beside its name." }
+        ichor.NewsPage { title: "Watch it work", detail: "Every step an assistant takes now shows as it happens, with the files it touched. Open one to see exactly what changed." }
+        ichor.NewsPage { title: "Give it a goal", detail: "Say what done looks like, and it keeps going until the checks pass." }
+        ichor.NewsPage { title: "Pick the model", detail: "Each one says what it is good at, right beside its name." }
     ]
 }
 
 /// The picture of page `i` of the news.
-fn news_picture(mut v: fluid.Page<Msg>, i: u64) {
+fn news_picture(mut v: ichor.Page<Msg>, i: u64) {
     match i {
-        0 => fluid.column(mut v, "steps", fluid.Flow { gap: .Sm }) { mut v =>
-            fluid.tool_call(mut v, "a", fluid.Call { verb: "Edited", icon: .Edit, file: .Some(fluid.Chip { label: "session.blood", added: 12, removed: 3 }) }, false, .Nothing, .Nothing)
-            fluid.tool_call(mut v, "b", fluid.Call { verb: "Ran", target: "blood test session", note: "48 passed" }, false, .Nothing, .Nothing)
-            fluid.thinking_indicator(mut v, "c", WORDS, 2)
+        0 => ichor.column(mut v, "steps", ichor.Flow { gap: .Sm }) { mut v =>
+            ichor.tool_call(mut v, "a", ichor.Call { verb: "Edited", icon: .Edit, file: .Some(ichor.Chip { label: "session.blood", added: 12, removed: 3 }) }, false, .Nothing, .Nothing)
+            ichor.tool_call(mut v, "b", ichor.Call { verb: "Ran", target: "blood test session", note: "48 passed" }, false, .Nothing, .Nothing)
+            ichor.thinking_indicator(mut v, "c", WORDS, 2)
         }
-        1 => fluid.column(mut v, "goal", fluid.Flow { gap: .Md }) { mut v =>
-            fluid.text(mut v, "t", "Every test passes", .Body, .Semibold)
-            fluid.tone(mut v, "a", .Done, "Find what is slow")
-            fluid.tone(mut v, "b", .Working, "Build side by side")
+        1 => ichor.column(mut v, "goal", ichor.Flow { gap: .Md }) { mut v =>
+            ichor.text(mut v, "t", "Every test passes", .Body, .Semibold)
+            ichor.tone(mut v, "a", .Done, "Find what is slow")
+            ichor.tone(mut v, "b", .Working, "Build side by side")
         }
-        _ => fluid.radio_group(mut v, "models", MODEL_NAMES, .Some(0), { _ => .Nothing })
+        _ => ichor.radio_group(mut v, "models", MODEL_NAMES, .Some(0), { _ => .Nothing })
     }
 }
 
 const MODEL_NAMES: [str; 3] = ["Large, the smartest", "Middle, for most of the day", "Small, the fastest"]
 
 /// `fresh` marks the newest as not seen yet.
-fn releases(fresh: bool) -> Vec<fluid.Release> {
+fn releases(fresh: bool) -> Vec<ichor.Release> {
     [
-        fluid.Release { version: "1.4", date: "12 October", fresh, changes: [
-            fluid.Change { kind: .New, text: "Watch every step an assistant takes, with the files it touched." }
-            fluid.Change { kind: .New, text: "Give an assistant a goal, and it works until the checks pass." }
-            fluid.Change { kind: .Better, text: "Menus open without a pause, even on a page with a long table." }
-            fluid.Change { kind: .Fixed, text: "Reply puts the caret in the field, so you can type at once." }
+        ichor.Release { version: "1.4", date: "12 October", fresh, changes: [
+            ichor.Change { kind: .New, text: "Watch every step an assistant takes, with the files it touched." }
+            ichor.Change { kind: .New, text: "Give an assistant a goal, and it works until the checks pass." }
+            ichor.Change { kind: .Better, text: "Menus open without a pause, even on a page with a long table." }
+            ichor.Change { kind: .Fixed, text: "Reply puts the caret in the field, so you can type at once." }
         ] }
-        fluid.Release { version: "1.3", date: "28 September", changes: [
-            fluid.Change { kind: .New, text: "Dictate a message in place of typing it." }
-            fluid.Change { kind: .Fixed, text: "A paused goal no longer looks busy." }
+        ichor.Release { version: "1.3", date: "28 September", changes: [
+            ichor.Change { kind: .New, text: "Dictate a message in place of typing it." }
+            ichor.Change { kind: .Fixed, text: "A paused goal no longer looks busy." }
         ] }
-        fluid.Release { version: "1.2", date: "9 September", changes: [
-            fluid.Change { kind: .Better, text: "The sidebar remembers how wide you made it." }
-            fluid.Change { kind: .Fixed, text: "Dates typed by hand are read the way your Mac writes them." }
+        ichor.Release { version: "1.2", date: "9 September", changes: [
+            ichor.Change { kind: .Better, text: "The sidebar remembers how wide you made it." }
+            ichor.Change { kind: .Fixed, text: "Dates typed by hand are read the way your Mac writes them." }
         ] }
     ]
 }
@@ -375,8 +375,8 @@ priv const DIFF: str = "diff --git a/auth/session.blood b/auth/session.blood\nin
 /// The first file as it is now.
 priv const SESSION: str = "/// Who is signed in, and until when.\nnamespace auth\n\nuse std.time\n\nconst TTL: u64 = 3600\n/// How long before the end a session is made new.\nconst EARLY: u64 = 300\n\npub struct Session {\n    user: str\n    token: str\n    expires: u64\n}\n\n/// A new session for someone who just signed in.\npub fn Session.start(user: str, now: u64) -> Session {\n    Session { user, token: new_token(), expires: now + TTL }\n}\n\n/// Whether the token can still be used.\npub fn Session.alive(s: Session, now: u64) -> bool {\n    now < s.expires\n}\n\npriv fn new_token() -> str {\n    let bytes = std.random.bytes(32)\n    std.hex.encode(bytes)\n}\n\n/// Asks the store for the session of a token.\npub fn find(store: Store, token: str, now: u64) -> Option<Session> {\n    let s = store.get(\"session:$${token}\") ?? return .None\n    if !s.alive(now) { return .None }\n    // A request that runs long must not lose its session on the way, so it is made new a little before it ends.\n    if now + EARLY > s.expires { return .Some(store.renew(s, now + TTL)) }\n    .Some(s)\n}\n\n/// Lets go of a session at once.\npub fn end(mut store: Store, token: str) {\n    store.remove(\"session:$${token}\")\n}\n"
 
-fn patches() -> Vec<fluid.Patch> {
-    let all = fluid.read_patch(DIFF)
+fn patches() -> Vec<ichor.Patch> {
+    let all = ichor.read_patch(DIFF)
     all[0].fill(SESSION)
     move all
 }
@@ -385,20 +385,20 @@ fn patches() -> Vec<fluid.Patch> {
 priv const SMALL: str = "--- a/auth/limits.blood\n+++ b/auth/limits.blood\n@@ -3,6 +3,7 @@\n /// How often someone may try.\n pub struct Limits {\n     tries: u64\n-    wait: u64 = 30\n+    wait: u64 = 60\n+    kind: str = \"a word\"\n }\n \n"
 priv const LIMITS: str = "namespace auth\n\n/// How often someone may try.\npub struct Limits {\n    tries: u64\n    wait: u64 = 60\n    kind: str = \"a word\"\n}\n\nfn Limits.left(l: Limits, n: u64) -> u64 {\n    if n > l.tries { 0 } else { l.tries - n }\n}\n\nfn Limits.over(l: Limits, n: u64) -> bool {\n    l.left(n) == 0\n}\n"
 
-fn small_patch(whole: bool) -> fluid.Patch {
-    let p = fluid.read_patch(SMALL)[0].clone()
+fn small_patch(whole: bool) -> ichor.Patch {
+    let p = ichor.read_patch(SMALL)[0].clone()
     if whole { p.fill(LIMITS) }
     move p
 }
 
 /// A thread of a review as `k` names it.
-fn thread_of(k: str) -> fluid.Thread {
-    let ask = fluid.Comment { who: TEAM[1], body: "Why **five** minutes? Our longest request takes about forty seconds.", time: "09:41" }
-    let reply = fluid.Comment { who: TEAM[0], body: "The export can take four. I will say so above the constant:\n\n```blood\n/// Longer than the slowest export.\nconst EARLY: u64 = 300\n```", time: "09:52" }
-    let t = fluid.Thread { spot: fluid.LineSpot { from: 9, to: 9 }, said: [move ask, move reply] }
+fn thread_of(k: str) -> ichor.Thread {
+    let ask = ichor.Comment { who: TEAM[1], body: "Why **five** minutes? Our longest request takes about forty seconds.", time: "09:41" }
+    let reply = ichor.Comment { who: TEAM[0], body: "The export can take four. I will say so above the constant:\n\n```blood\n/// Longer than the slowest export.\nconst EARLY: u64 = 300\n```", time: "09:52" }
+    let t = ichor.Thread { spot: ichor.LineSpot { from: 9, to: 9 }, said: [move ask, move reply] }
     match k {
         "Started" => t.said = []
-        "Replying" => { t.replying = true; t.note = fluid.Writing.of("Good, that settles it.") }
+        "Replying" => { t.replying = true; t.note = ichor.Writing.of("Good, that settles it.") }
         "Sending" => t.said[1].at = .Sending
         "Not sent" => t.said[1].at = .Lost
         "Resolved" => t.resolved = true
@@ -411,7 +411,7 @@ fn thread_of(k: str) -> fluid.Thread {
     move t
 }
 
-fn threads() -> Vec<fluid.Thread> {
-    let done = fluid.Thread { spot: fluid.LineSpot { from: 35, to: 35 }, resolved: true, said: [fluid.Comment { who: TEAM[2], body: "Say here why it is made new early.", time: "Yesterday" }, fluid.Comment { who: TEAM[0], body: "Done.", time: "Yesterday" }] }
+fn threads() -> Vec<ichor.Thread> {
+    let done = ichor.Thread { spot: ichor.LineSpot { from: 35, to: 35 }, resolved: true, said: [ichor.Comment { who: TEAM[2], body: "Say here why it is made new early.", time: "Yesterday" }, ichor.Comment { who: TEAM[0], body: "Done.", time: "Yesterday" }] }
     [thread_of(""), move done]
 }

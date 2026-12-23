@@ -4,7 +4,7 @@ namespace gallery
 /// Whether the example draws its own surface instead of standing in a card.
 fn Part.bare(p: Part) -> bool { p is .Sidebar | .Tip | .Changed | .Diff | .Review | .Helpers | .Server | .Browser | .Terminal | .Goal | .Suggestions }
 
-fn live(s: State, p: Part, mut v: fluid.Page<Msg>) {
+fn live(s: State, p: Part, mut v: ichor.Page<Msg>) {
     let d: view Demos = s.d
     match p.family() {
         .Some(0) | .Some(1) => live_fields(s, p, mut v)
@@ -22,293 +22,293 @@ fn live(s: State, p: Part, mut v: fluid.Page<Msg>) {
     }
 }
 
-fn live_fields(s: State, p: Part, mut v: fluid.Page<Msg>) {
+fn live_fields(s: State, p: Part, mut v: ichor.Page<Msg>) {
     let d: view Demos = s.d
     match p {
-        .Button => fluid.row(mut v, "acts", fluid.Flow { w: .Hug, gap: .Md }) { mut v =>
-            fluid.button_keys(mut v, "go", "Publish", .Some(.Upload), "mod+enter", fluid.ButtonSpec { kind: .Primary, loading: d.sending[0] }, .Demo(.Begin { i: 0 }))
-            fluid.button(mut v, "draft", "Save draft", .None, fluid.ButtonSpec { loading: d.sending[1] }, .Demo(.Begin { i: 1 }))
-            fluid.button(mut v, "skip", "Not now", .None, fluid.ButtonSpec { kind: .Ghost }, .Nothing)
+        .Button => ichor.row(mut v, "acts", ichor.Flow { w: .Hug, gap: .Md }) { mut v =>
+            ichor.button_keys(mut v, "go", "Publish", .Some(.Upload), "mod+enter", ichor.ButtonSpec { kind: .Primary, loading: d.sending[0] }, .Demo(.Begin { i: 0 }))
+            ichor.button(mut v, "draft", "Save draft", .None, ichor.ButtonSpec { loading: d.sending[1] }, .Demo(.Begin { i: 1 }))
+            ichor.button(mut v, "skip", "Not now", .None, ichor.ButtonSpec { kind: .Ghost }, .Nothing)
         }
-        .IconButton => fluid.row(mut v, "acts", fluid.Flow { w: .Hug, gap: .Md }) { mut v =>
-            fluid.tooltip(mut v, "a", "Copy link", "mod+l", .Bottom) { mut v => fluid.icon_button(mut v, "b", "Copy link", .Link, fluid.ButtonSpec {}, .Nothing) }
-            fluid.tooltip(mut v, "b", "More", "", .Bottom) { mut v => fluid.icon_button(mut v, "b", "More", .More, fluid.ButtonSpec { kind: .Ghost }, .Nothing) }
+        .IconButton => ichor.row(mut v, "acts", ichor.Flow { w: .Hug, gap: .Md }) { mut v =>
+            ichor.tooltip(mut v, "a", "Copy link", "mod+l", .Bottom) { mut v => ichor.icon_button(mut v, "b", "Copy link", .Link, ichor.ButtonSpec {}, .Nothing) }
+            ichor.tooltip(mut v, "b", "More", "", .Bottom) { mut v => ichor.icon_button(mut v, "b", "More", .More, ichor.ButtonSpec { kind: .Ghost }, .Nothing) }
         }
-        .Toolbar => fluid.toolbar(mut v, "tools", toolbox(d.tools, false), { i => .Demo(.Tool { i }) }, { i => .Demo(.ToolFocus { i }) })
-        .Input => fluid.input(mut v, "email", "Email", "you@example.com", s.email, .Hint { text: "We only write about releases." }, { move t => .Email(move t) })
+        .Toolbar => ichor.toolbar(mut v, "tools", toolbox(d.tools, false), { i => .Demo(.Tool { i }) }, { i => .Demo(.ToolFocus { i }) })
+        .Input => ichor.input(mut v, "email", "Email", "you@example.com", s.email, .Hint { text: "We only write about releases." }, { move t => .Email(move t) })
         .InputGroup => {
-            let fields = [fluid.GroupField { label: "Name", example: "Your name", value: d.name.clone() }, fluid.GroupField { label: "Team", example: "Optional", value: d.team.clone() }]
-            fluid.input_group(mut v, "who", fields, { move ev => .Demo(.Group { ev: move ev }) })
+            let fields = [ichor.GroupField { label: "Name", example: "Your name", value: d.name.clone() }, ichor.GroupField { label: "Team", example: "Optional", value: d.team.clone() }]
+            ichor.input_group(mut v, "who", fields, { move ev => .Demo(.Group { ev: move ev }) })
         }
-        .Secret => fluid.input_secret(mut v, "pass", "Passphrase", "Four words", d.secret, d.unmasked, .None, .Demo(.Unmask), { move ev => .Demo(.Secret { ev: move ev }) })
-        .Search => fluid.input_search(mut v, "find", "Projects", .Search, "Find a project", d.find, { move t => .Demo(.Find { text: move t }) })
-        .CopyField => fluid.input_copy(mut v, "add", "Command", "blood add fluid", d.copied == .Some(0), .Demo(.Copy { what: 0 }))
-        .TextArea => fluid.text_area(mut v, "bio", "About", "Say something", d.bio, fluid.AreaSpec { min_lines: 4 }, { move ev => .Demo(.Bio { ev: move ev }) })
+        .Secret => ichor.input_secret(mut v, "pass", "Passphrase", "Four words", d.secret, d.unmasked, .None, .Demo(.Unmask), { move ev => .Demo(.Secret { ev: move ev }) })
+        .Search => ichor.input_search(mut v, "find", "Projects", .Search, "Find a project", d.find, { move t => .Demo(.Find { text: move t }) })
+        .CopyField => ichor.input_copy(mut v, "add", "Command", "blood add ichor", d.copied == .Some(0), .Demo(.Copy { what: 0 }))
+        .TextArea => ichor.text_area(mut v, "bio", "About", "Say something", d.bio, ichor.AreaSpec { min_lines: 4 }, { move ev => .Demo(.Bio { ev: move ev }) })
         _ => {
-            fluid.number_field(mut v, "seats", "Seats", d.seats, seats_spec(), { move ev => .Demo(.Seats { ev: move ev }) })
-            fluid.number_unit(mut v, "size", "Font size", d.size, "pt", size_spec(), { move ev => .Demo(.Size { ev: move ev }) })
+            ichor.number_field(mut v, "seats", "Seats", d.seats, seats_spec(), { move ev => .Demo(.Seats { ev: move ev }) })
+            ichor.number_unit(mut v, "size", "Font size", d.size, "pt", size_spec(), { move ev => .Demo(.Size { ev: move ev }) })
         }
     }
 }
 
-fn live_choices(s: State, p: Part, mut v: fluid.Page<Msg>) {
+fn live_choices(s: State, p: Part, mut v: ichor.Page<Msg>) {
     let d: view Demos = s.d
     match p {
         .Checkbox => checks(d, mut v)
-        .CheckboxGroup => fluid.checkbox_group(mut v, "notes", NOTES, s.notify, { i => .Notify(i) })
-        .Radio => fluid.radio_group(mut v, "plan", PLANS, .Some(s.plan), { i => .Plan(i) })
-        .ChoiceCard => fluid.column(mut v, "both", fluid.Flow { gap: .Sm }) { mut v =>
-            fluid.choice_card(mut v, "a", "Keep a backup", "A copy every night, for thirty days", d.extra[0], .Demo(.Extra { i: 0 }))
-            fluid.choice_card(mut v, "b", "Share usage", "Only counts, never what you wrote", d.extra[1], .Demo(.Extra { i: 1 }))
+        .CheckboxGroup => ichor.checkbox_group(mut v, "notes", NOTES, s.notify, { i => .Notify(i) })
+        .Radio => ichor.radio_group(mut v, "plan", PLANS, .Some(s.plan), { i => .Plan(i) })
+        .ChoiceCard => ichor.column(mut v, "both", ichor.Flow { gap: .Sm }) { mut v =>
+            ichor.choice_card(mut v, "a", "Keep a backup", "A copy every night, for thirty days", d.extra[0], .Demo(.Extra { i: 0 }))
+            ichor.choice_card(mut v, "b", "Share usage", "Only counts, never what you wrote", d.extra[1], .Demo(.Extra { i: 1 }))
         }
-        .Tiles => fluid.tile_grid(mut v, "kinds", kinds(), 3, .Some(d.tile), { i => .Demo(.Tile { i }) })
+        .Tiles => ichor.tile_grid(mut v, "kinds", kinds(), 3, .Some(d.tile), { i => .Demo(.Tile { i }) })
         .Switch => {
-            fluid.switch(mut v, "sound", "Sound effects", s.sound, .Sound)
-            fluid.switch(mut v, "quiet", "Quiet hours", s.quiet, .Quiet)
+            ichor.switch(mut v, "sound", "Sound effects", s.sound, .Sound)
+            ichor.switch(mut v, "quiet", "Quiet hours", s.quiet, .Quiet)
         }
-        .Slider => fluid.slider(mut v, "radius", "Text size", "${s.radius.to_u64()} pt", s.radius, fluid.Steps { max: 24.0 }, { r => .Radius(r) })
+        .Slider => ichor.slider(mut v, "radius", "Text size", "${s.radius.to_u64()} pt", s.radius, ichor.Steps { max: 24.0 }, { r => .Radius(r) })
         _ => {
-            fluid.text(mut v, "t", "From ${d.low.to_u64()} to ${d.high.to_u64()}", .Body, .Normal, .Muted)
-            fluid.range(mut v, "span", "Price", .Some(d.low), d.high, fluid.Steps {}, { a, b => .Demo(.Span { a, b }) })
+            ichor.text(mut v, "t", "From ${d.low.to_u64()} to ${d.high.to_u64()}", .Body, .Normal, .Muted)
+            ichor.range(mut v, "span", "Price", .Some(d.low), d.high, ichor.Steps {}, { a, b => .Demo(.Span { a, b }) })
         }
     }
 }
 
-fn live_pickers(s: State, p: Part, mut v: fluid.Page<Msg>) {
+fn live_pickers(s: State, p: Part, mut v: ichor.Page<Msg>) {
     let d: view Demos = s.d
     match p {
-        .Select => fluid.select(mut v, "region", "Choose a region", REGIONS, s.place, s.menu_open, .ToggleRegion, { i => .Region(i) })
+        .Select => ichor.select(mut v, "region", "Choose a region", REGIONS, s.place, s.menu_open, .ToggleRegion, { i => .Region(i) })
         .Combobox => {
-            fluid.combobox(mut v, "country", "Choose a country", named_items(COUNTRIES), d.country, d.combo, fluid.ComboSpec {}, { move ev => .Demo(.Combo { ev: move ev }) }, { i => .Demo(.ComboPick { i }) })
-            fluid.combobox(mut v, "tags", "Add a tag", d.tag_items, d.tagged, d.tags, fluid.ComboSpec { many: true, create: true }, { move ev => .Demo(.Tags { ev: move ev }) }, { i => .Demo(.TagsPick { i }) })
+            ichor.combobox(mut v, "country", "Choose a country", named_items(COUNTRIES), d.country, d.combo, ichor.ComboSpec {}, { move ev => .Demo(.Combo { ev: move ev }) }, { i => .Demo(.ComboPick { i }) })
+            ichor.combobox(mut v, "tags", "Add a tag", d.tag_items, d.tagged, d.tags, ichor.ComboSpec { many: true, create: true }, { move ev => .Demo(.Tags { ev: move ev }) }, { i => .Demo(.TagsPick { i }) })
         }
-        .Autocomplete => fluid.autocomplete(mut v, "city", "City", "Type a city", d.city, named_items(CITIES), d.auto, d.looking, { move ev => .Demo(.Auto { ev: move ev }) }, { i => .Demo(.AutoPick { i }) })
-        .Calendar => fluid.calendar(mut v, "cal", d.cal, cal_spec(), { day => day.weekday() == 6 }, { ev => .Demo(.Cal { ev }) })
+        .Autocomplete => ichor.autocomplete(mut v, "city", "City", "Type a city", d.city, named_items(CITIES), d.auto, d.looking, { move ev => .Demo(.Auto { ev: move ev }) }, { i => .Demo(.AutoPick { i }) })
+        .Calendar => ichor.calendar(mut v, "cal", d.cal, cal_spec(), { day => day.weekday() == 6 }, { ev => .Demo(.Cal { ev }) })
         .DatePicker => {
-            fluid.date_picker(mut v, "one", "Pick a day", d.one, one_spec(), [], { _d => false }, { move ev => .Demo(.One { ev: move ev }) })
-            fluid.date_picker(mut v, "stay", "Pick a range", d.stay, stay_spec(), near(), { _d => false }, { move ev => .Demo(.Stay { ev: move ev }) })
+            ichor.date_picker(mut v, "one", "Pick a day", d.one, one_spec(), [], { _d => false }, { move ev => .Demo(.One { ev: move ev }) })
+            ichor.date_picker(mut v, "stay", "Pick a range", d.stay, stay_spec(), near(), { _d => false }, { move ev => .Demo(.Stay { ev: move ev }) })
         }
         _ => {
-            fluid.color_panel(mut v, "tint", d.tint, swatches(), { move ev => .Demo(.Tint { ev: move ev }) })
-            fluid.color_picker(mut v, "ink", "Accent", d.ink, swatches(), { move ev => .Demo(.Ink { ev: move ev }) })
+            ichor.color_panel(mut v, "tint", d.tint, swatches(), { move ev => .Demo(.Tint { ev: move ev }) })
+            ichor.color_picker(mut v, "ink", "Accent", d.ink, swatches(), { move ev => .Demo(.Ink { ev: move ev }) })
         }
     }
 }
 
-fn live_menus(s: State, p: Part, mut v: fluid.Page<Msg>) {
+fn live_menus(s: State, p: Part, mut v: ichor.Page<Msg>) {
     let d: view Demos = s.d
     match p {
-        .Dropdown => fluid.dropdown(mut v, "shown", SHOWN[d.shown], .Some(.Filter), named_items(SHOWN), d.drop, fluid.MenuSpec {}, { i => i == d.shown }, { move ev => .Demo(.Drop { ev: move ev }) }, { i => .Demo(.DropPick { i }) })
-        .ContextMenu => fluid.column(mut v, "room", fluid.Flow { h: .Xs }) { mut v => fluid.context_area(mut v, "area", actions(), d.context, .Fill, { move ev => .Demo(.Context { ev: move ev }) }, { i => .Demo(.ContextPick { i }) }) { mut v => context_face(d.did, mut v) } }
-        .CommandMenu => fluid.row(mut v, "acts", fluid.Flow { gap: .Md, main: .Center, cross: .Center }) { mut v =>
-            fluid.button(mut v, "open", "Go to a page", .None, fluid.ButtonSpec {}, .Demo(.Command { ev: .Toggle }))
-            fluid.keys(mut v, "keys", "mod+k")
+        .Dropdown => ichor.dropdown(mut v, "shown", SHOWN[d.shown], .Some(.Filter), named_items(SHOWN), d.drop, ichor.MenuSpec {}, { i => i == d.shown }, { move ev => .Demo(.Drop { ev: move ev }) }, { i => .Demo(.DropPick { i }) })
+        .ContextMenu => ichor.column(mut v, "room", ichor.Flow { h: .Xs }) { mut v => ichor.context_area(mut v, "area", actions(), d.context, .Fill, { move ev => .Demo(.Context { ev: move ev }) }, { i => .Demo(.ContextPick { i }) }) { mut v => context_face(d.did, mut v) } }
+        .CommandMenu => ichor.row(mut v, "acts", ichor.Flow { gap: .Md, main: .Center, cross: .Center }) { mut v =>
+            ichor.button(mut v, "open", "Go to a page", .None, ichor.ButtonSpec {}, .Demo(.Command { ev: .Toggle }))
+            ichor.keys(mut v, "keys", "mod+k")
         }
-        .Tooltip => fluid.row(mut v, "acts", fluid.Flow { w: .Hug, gap: .Md }) { mut v =>
-            fluid.tooltip(mut v, "tip", "Copy link", "mod+l", .Bottom) { mut v => fluid.icon_button(mut v, "copy", "Copy link", .Link, fluid.ButtonSpec {}, .Nothing) }
-            fluid.tooltip(mut v, "share", "Share", "", .Bottom) { mut v => fluid.icon_button(mut v, "b", "Share", .Share, fluid.ButtonSpec {}, .Nothing) }
+        .Tooltip => ichor.row(mut v, "acts", ichor.Flow { w: .Hug, gap: .Md }) { mut v =>
+            ichor.tooltip(mut v, "tip", "Copy link", "mod+l", .Bottom) { mut v => ichor.icon_button(mut v, "copy", "Copy link", .Link, ichor.ButtonSpec {}, .Nothing) }
+            ichor.tooltip(mut v, "share", "Share", "", .Bottom) { mut v => ichor.icon_button(mut v, "b", "Share", .Share, ichor.ButtonSpec {}, .Nothing) }
         }
-        .Dialog => fluid.row(mut v, "acts", fluid.Flow { main: .Center }) { mut v => fluid.button(mut v, "delete", "Delete project", .None, fluid.ButtonSpec { kind: .Danger }, .Ask) }
-        .News => fluid.row(mut v, "acts", fluid.Flow { main: .Center }) { mut v => fluid.button(mut v, "open", "See what is new", .Some(.Magic), fluid.ButtonSpec {}, .Demo(.OpenNews)) }
-        .Changelog => fluid.row(mut v, "acts", fluid.Flow { main: .Center }) { mut v => fluid.button(mut v, "open", "Open the changelog", .Some(.ListBullets), fluid.ButtonSpec {}, .Demo(.OpenLog)) }
-        _ => fluid.row(mut v, "acts", fluid.Flow { main: .Center }) { mut v => fluid.button(mut v, "open", "Open settings", .Some(.Settings), fluid.ButtonSpec {}, .Demo(.Settings)) }
+        .Dialog => ichor.row(mut v, "acts", ichor.Flow { main: .Center }) { mut v => ichor.button(mut v, "delete", "Delete project", .None, ichor.ButtonSpec { kind: .Danger }, .Ask) }
+        .News => ichor.row(mut v, "acts", ichor.Flow { main: .Center }) { mut v => ichor.button(mut v, "open", "See what is new", .Some(.Magic), ichor.ButtonSpec {}, .Demo(.OpenNews)) }
+        .Changelog => ichor.row(mut v, "acts", ichor.Flow { main: .Center }) { mut v => ichor.button(mut v, "open", "Open the changelog", .Some(.ListBullets), ichor.ButtonSpec {}, .Demo(.OpenLog)) }
+        _ => ichor.row(mut v, "acts", ichor.Flow { main: .Center }) { mut v => ichor.button(mut v, "open", "Open settings", .Some(.Settings), ichor.ButtonSpec {}, .Demo(.Settings)) }
     }
 }
 
-fn live_ways(s: State, p: Part, mut v: fluid.Page<Msg>) {
+fn live_ways(s: State, p: Part, mut v: ichor.Page<Msg>) {
     let d: view Demos = s.d
     match p {
-        .Tabs => fluid.tabs(mut v, "views", VIEWS, s.view_ix, { i => .View(i) })
-        .IconTabs => fluid.icon_tabs(mut v, "zone", views(), d.zone, { i => .Demo(.Zone { i }) })
-        .Breadcrumb => fluid.row(mut v, "mid", fluid.Flow { w: .Md }) { mut v => fluid.breadcrumb(mut v, "way", crumbs(), d.crumbs, { move ev => .Demo(.Crumbs { ev: move ev }) }, { _i => .Demo(.Away) }) }
-        .NavList => fluid.nav(mut v, "list", SETTINGS, d.settings_at, { i => .Demo(.Section { i }) })
-        .Sidebar => fluid.frame(mut v, "app", .Xl) { mut v =>
-            fluid.sidebar(mut v, "bar", d.rail, { ev => .Demo(.Rail { ev }) }) { mut v => side_body(d, mut v) }
-            fluid.column(mut v, "right", fluid.Flow { h: .Fill }) { mut v => app_main(d, mut v) }
+        .Tabs => ichor.tabs(mut v, "views", VIEWS, s.view_ix, { i => .View(i) })
+        .IconTabs => ichor.icon_tabs(mut v, "zone", views(), d.zone, { i => .Demo(.Zone { i }) })
+        .Breadcrumb => ichor.row(mut v, "mid", ichor.Flow { w: .Md }) { mut v => ichor.breadcrumb(mut v, "way", crumbs(), d.crumbs, { move ev => .Demo(.Crumbs { ev: move ev }) }, { _i => .Demo(.Away) }) }
+        .NavList => ichor.nav(mut v, "list", SETTINGS, d.settings_at, { i => .Demo(.Section { i }) })
+        .Sidebar => ichor.frame(mut v, "app", .Xl) { mut v =>
+            ichor.sidebar(mut v, "bar", d.rail, { ev => .Demo(.Rail { ev }) }) { mut v => side_body(d, mut v) }
+            ichor.column(mut v, "right", ichor.Flow { h: .Fill }) { mut v => app_main(d, mut v) }
         }
-        .Contents => fluid.table_of_contents(mut v, "toc", headings(), d.section, { i => .Demo(.Contents { i }) })
+        .Contents => ichor.table_of_contents(mut v, "toc", headings(), d.section, { i => .Demo(.Contents { i }) })
         _ => {
-            fluid.text(mut v, "t", "Page ${d.slide + 1}", .Title, .Semibold)
-            fluid.carousel_dots(mut v, "dots", 5, d.slide, 1.0, { i => .Demo(.Slide { i }) })
+            ichor.text(mut v, "t", "Page ${d.slide + 1}", .Title, .Semibold)
+            ichor.carousel_dots(mut v, "dots", 5, d.slide, 1.0, { i => .Demo(.Slide { i }) })
         }
     }
 }
 
-fn live_content(s: State, p: Part, mut v: fluid.Page<Msg>) {
+fn live_content(s: State, p: Part, mut v: ichor.Page<Msg>) {
     let d: view Demos = s.d
     match p {
         .Card => {
-            if d.carded { fluid.card_off(mut v, "tip", .Xs, "Put this away", .Demo(.Card)) { mut v => card_face(mut v) } }
-            else { fluid.button(mut v, "again", "Bring it back", .None, fluid.ButtonSpec {}, .Demo(.Card)) }
+            if d.carded { ichor.card_off(mut v, "tip", .Xs, "Put this away", .Demo(.Card)) { mut v => card_face(mut v) } }
+            else { ichor.button(mut v, "again", "Bring it back", .None, ichor.ButtonSpec {}, .Demo(.Card)) }
         }
-        .Accordion => fluid.accordion(mut v, "list", sections(), s.fold, { i => .Fold(i) })
+        .Accordion => ichor.accordion(mut v, "list", sections(), s.fold, { i => .Fold(i) })
         .Table => plain_table(mut v)
-        .DataTable => fluid.data_table(mut v, "grid", "Deployments", columns(), d.rows, d.grid, grid_spec(), row_menu(), { move ev => .Demo(.Table { ev: move ev }) }) { mut v => row_acts(mut v) }
+        .DataTable => ichor.data_table(mut v, "grid", "Deployments", columns(), d.rows, d.grid, grid_spec(), row_menu(), { move ev => .Demo(.Table { ev: move ev }) }) { mut v => row_acts(mut v) }
         .SettingRow => {
             setting(mut v, 0, "Open at login", "Start with the computer.", d)
             setting(mut v, 1, "Keep the window on top", "", d)
             setting(mut v, 2, "Check for updates", "Once a day, while the app is open.", d)
         }
-        .Badge => fluid.row(mut v, "all", fluid.Flow { w: .Hug, gap: .Md }) { mut v =>
-            fluid.badge(mut v, "a", "Deployed", .Dot, .Green)
-            fluid.badge(mut v, "b", "Queued", .Dot, .Amber)
-            fluid.badge(mut v, "c", "Beta", .Solid, .Purple)
-            fluid.badge(mut v, "d", "Draft", .Solid, .Gray)
+        .Badge => ichor.row(mut v, "all", ichor.Flow { w: .Hug, gap: .Md }) { mut v =>
+            ichor.badge(mut v, "a", "Deployed", .Dot, .Green)
+            ichor.badge(mut v, "b", "Queued", .Dot, .Amber)
+            ichor.badge(mut v, "c", "Beta", .Solid, .Purple)
+            ichor.badge(mut v, "d", "Draft", .Solid, .Gray)
         }
-        .Keys => fluid.row(mut v, "all", fluid.Flow { w: .Hug, gap: .Md, cross: .Center }) { mut v =>
-            fluid.text(mut v, "t", "Go to a page", .Body, .Normal, .Muted)
-            fluid.keys(mut v, "k", "mod+k")
+        .Keys => ichor.row(mut v, "all", ichor.Flow { w: .Hug, gap: .Md, cross: .Center }) { mut v =>
+            ichor.text(mut v, "t", "Go to a page", .Body, .Normal, .Muted)
+            ichor.keys(mut v, "k", "mod+k")
         }
-        .Chip => fluid.column(mut v, "narrow", fluid.Flow { w: .Xl }) { mut v => fluid.chips(mut v, "all", chip_list()) }
-        .Code => fluid.code_block(mut v, "c", "main.blood", CODE, true, d.copied == .Some(1), .Demo(.Copy { what: 1 }))
-        .Formatted => fluid.column(mut v, "all", fluid.Flow { gap: .Md }) { mut v =>
-            fluid.formatted(mut v, "text", PULL, d.took, { ev => .Demo(.Read { ev }) })
-            if d.went != "" { fluid.text(mut v, "went", "Opens ${d.went}", .Caption, .Normal, .Muted) }
+        .Chip => ichor.column(mut v, "narrow", ichor.Flow { w: .Xl }) { mut v => ichor.chips(mut v, "all", chip_list()) }
+        .Code => ichor.code_block(mut v, "c", "main.blood", CODE, true, d.copied == .Some(1), .Demo(.Copy { what: 1 }))
+        .Formatted => ichor.column(mut v, "all", ichor.Flow { gap: .Md }) { mut v =>
+            ichor.formatted(mut v, "text", PULL, d.took, { ev => .Demo(.Read { ev }) })
+            if d.went != "" { ichor.text(mut v, "went", "Opens ${d.went}", .Caption, .Normal, .Muted) }
         }
-        .Avatar => fluid.row(mut v, "all", fluid.Flow { w: .Hug, gap: .Xl, cross: .Center }) { mut v =>
-            fluid.avatar(mut v, "one", TEAM[0], .Lg)
-            fluid.avatar_stack(mut v, "team", TEAM, 4)
+        .Avatar => ichor.row(mut v, "all", ichor.Flow { w: .Hug, gap: .Xl, cross: .Center }) { mut v =>
+            ichor.avatar(mut v, "one", TEAM[0], .Lg)
+            ichor.avatar_stack(mut v, "team", TEAM, 4)
         }
-        _ => fluid.output_block(mut v, "log", LOG, d.copied == .Some(2), .Demo(.Copy { what: 2 }))
+        _ => ichor.output_block(mut v, "log", LOG, d.copied == .Some(2), .Demo(.Copy { what: 2 }))
     }
 }
 
-fn live_feedback(d: Demos, p: Part, mut v: fluid.Page<Msg>) {
+fn live_feedback(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
     match p {
-        .Banner => fluid.banner(mut v, "bad", .Error, "The build failed", "One test did not pass.") { mut v => fluid.button(mut v, "log", "Open the log", .None, fluid.ButtonSpec {}, .Nothing) }
+        .Banner => ichor.banner(mut v, "bad", .Error, "The build failed", "One test did not pass.") { mut v => ichor.button(mut v, "log", "Open the log", .None, ichor.ButtonSpec {}, .Nothing) }
         .Notice => {
-            fluid.column(mut v, "room", fluid.Flow {}) { mut v => fluid.notice(mut v, "info", d.banner, .Block, .Info, "A new version is ready", "It installs when you restart.", ["Later", "Restart"], { _i => .Demo(.Banner) }) }
-            fluid.button(mut v, "again", if d.banner { "Hide it" } else { "Show it" }, .None, fluid.ButtonSpec {}, .Demo(.Banner))
+            ichor.column(mut v, "room", ichor.Flow {}) { mut v => ichor.notice(mut v, "info", d.banner, .Block, .Info, "A new version is ready", "It installs when you restart.", ["Later", "Restart"], { _i => .Demo(.Banner) }) }
+            ichor.button(mut v, "again", if d.banner { "Hide it" } else { "Show it" }, .None, ichor.ButtonSpec {}, .Demo(.Banner))
         }
-        .Toast => fluid.row(mut v, "acts", fluid.Flow { gap: .Md, main: .Center }) { mut v =>
-            fluid.button(mut v, "info", "Info", .None, fluid.ButtonSpec {}, .Demo(.Toast { status: .Info }))
-            fluid.button(mut v, "good", "Success", .None, fluid.ButtonSpec {}, .Demo(.Toast { status: .Success }))
-            fluid.button(mut v, "care", "Warning", .None, fluid.ButtonSpec {}, .Demo(.Toast { status: .Warning }))
-            fluid.button(mut v, "bad", "Error", .None, fluid.ButtonSpec {}, .Demo(.Toast { status: .Error }))
+        .Toast => ichor.row(mut v, "acts", ichor.Flow { gap: .Md, main: .Center }) { mut v =>
+            ichor.button(mut v, "info", "Info", .None, ichor.ButtonSpec {}, .Demo(.Toast { status: .Info }))
+            ichor.button(mut v, "good", "Success", .None, ichor.ButtonSpec {}, .Demo(.Toast { status: .Success }))
+            ichor.button(mut v, "care", "Warning", .None, ichor.ButtonSpec {}, .Demo(.Toast { status: .Warning }))
+            ichor.button(mut v, "bad", "Error", .None, ichor.ButtonSpec {}, .Demo(.Toast { status: .Error }))
         }
-        .Tip => fluid.tip(mut v, "tip", fluid.TipSpec { title: "Try the command menu", detail: "Every page here is one search away. Press Command and K anywhere.", mark: .Some(.Magic), action: "Open it", sky: true }, .Demo(.Command { ev: .Toggle }), .Nothing)
+        .Tip => ichor.tip(mut v, "tip", ichor.TipSpec { title: "Try the command menu", detail: "Every page here is one search away. Press Command and K anywhere.", mark: .Some(.Magic), action: "Open it", sky: true }, .Demo(.Command { ev: .Toggle }), .Nothing)
         .Progress | .Ring => {
-            if p is .Ring { fluid.progress_ring(mut v, "ring", "Uploading", .Some(d.share)) } else { fluid.progress(mut v, "up", "Uploading 8 files", .Some(d.share)) }
-            fluid.button(mut v, "go", "Move it on", .None, fluid.ButtonSpec {}, .Demo(.Advance))
+            if p is .Ring { ichor.progress_ring(mut v, "ring", "Uploading", .Some(d.share)) } else { ichor.progress(mut v, "up", "Uploading 8 files", .Some(d.share)) }
+            ichor.button(mut v, "go", "Move it on", .None, ichor.ButtonSpec {}, .Demo(.Advance))
         }
-        _ => fluid.row(mut v, "all", fluid.Flow { w: .Hug, gap: .Xl }) { mut v =>
-            fluid.tone(mut v, "a", .Working, "Working")
-            fluid.tone(mut v, "b", .Warning, "Warning")
-            fluid.tone(mut v, "c", .Error, "Error")
-            fluid.tone(mut v, "d", .Done, "Done")
-            fluid.tone(mut v, "e", .Stopped, "Stopped")
+        _ => ichor.row(mut v, "all", ichor.Flow { w: .Hug, gap: .Xl }) { mut v =>
+            ichor.tone(mut v, "a", .Working, "Working")
+            ichor.tone(mut v, "b", .Warning, "Warning")
+            ichor.tone(mut v, "c", .Error, "Error")
+            ichor.tone(mut v, "d", .Done, "Done")
+            ichor.tone(mut v, "e", .Stopped, "Stopped")
         }
     }
 }
 
-fn live_agent(d: Demos, p: Part, mut v: fluid.Page<Msg>) {
+fn live_agent(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
     match p {
         .Mark => {
             let names = ["At rest", "Thinking", "Working", "Waiting for helpers"]
             let at = d.beat % 4
-            fluid.agent_mark(mut v, "mark", fluid.WORKINGS[at], .Large)
-            fluid.tabs(mut v, "which", names, at, { i => .Demo(.Mark { i }) })
+            ichor.agent_mark(mut v, "mark", ichor.WORKINGS[at], .Large)
+            ichor.tabs(mut v, "which", names, at, { i => .Demo(.Mark { i }) })
         }
-        .Thinking => fluid.thinking_indicator(mut v, "think", WORDS, d.beat)
+        .Thinking => ichor.thinking_indicator(mut v, "think", WORDS, d.beat)
         .ThinkingRow => {
-            fluid.thinking_row(mut v, "live", THOUGHT, "11s", .Thinking, false, .Nothing)
-            fluid.thinking_row(mut v, "over", THOUGHT, "12s", .Over, d.folds[0], .Demo(.Chat { i: 0 }))
+            ichor.thinking_row(mut v, "live", THOUGHT, "11s", .Thinking, false, .Nothing)
+            ichor.thinking_row(mut v, "over", THOUGHT, "12s", .Over, d.folds[0], .Demo(.Chat { i: 0 }))
         }
-        .ThinkingSteps => fluid.thinking_steps(mut v, "steps", "Looking into it", "3 steps", steps(), d.steps, true, .Demo(.Fold))
+        .ThinkingSteps => ichor.thinking_steps(mut v, "steps", "Looking into it", "3 steps", steps(), d.steps, true, .Demo(.Fold))
         _ => {
             let xs: [f32; 5] = [0.15, 0.5, 0.3, 0.7, 0.5]
             let ys: [f32; 5] = [0.3, 0.55, 0.3, 0.2, 0.55]
-            let at: [fluid.Pointing; 5] = [.Moving, .Pressing, .Typing, .Lost, .Done]
+            let at: [ichor.Pointing; 5] = [.Moving, .Pressing, .Typing, .Lost, .Done]
             let on = ["", "Add", "a title", "", ""]
-            fluid.posed(mut v, "room", .Rest, .Sm) { mut v => fluid.agent_pointer(mut v, "ace", "Ace", at[d.point], on[d.point], xs[d.point], ys[d.point], .Sm) }
-            fluid.button(mut v, "next", "Next step", .None, fluid.ButtonSpec {}, .Demo(.Point))
+            ichor.posed(mut v, "room", .Rest, .Sm) { mut v => ichor.agent_pointer(mut v, "ace", "Ace", at[d.point], on[d.point], xs[d.point], ys[d.point], .Sm) }
+            ichor.button(mut v, "next", "Next step", .None, ichor.ButtonSpec {}, .Demo(.Point))
         }
     }
 }
 
-fn live_composer(d: Demos, p: Part, mut v: fluid.Page<Msg>) {
+fn live_composer(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
     match p {
-        .Composer => fluid.input_message(mut v, "say", "Ask for a change", d.say, d.files, mentions(), ["Explain the failing test", "Write the changelog"], fluid.ComposerSpec {}, .Nothing, { i => .Demo(.Unfile { i }) }, { move ev => .Demo(.Say { ev: move ev }) }) { mut v =>
-            fluid.icon_button(mut v, "clip", "Attach a file", .Attach, fluid.ButtonSpec { kind: .Ghost }, .Nothing)
+        .Composer => ichor.input_message(mut v, "say", "Ask for a change", d.say, d.files, mentions(), ["Explain the failing test", "Write the changelog"], ichor.ComposerSpec {}, .Nothing, { i => .Demo(.Unfile { i }) }, { move ev => .Demo(.Say { ev: move ev }) }) { mut v =>
+            ichor.icon_button(mut v, "clip", "Attach a file", .Attach, ichor.ButtonSpec { kind: .Ghost }, .Nothing)
         }
         .Dictation => {
             let bars: Vec<f32> = []
             for i in 0..LEVELS.len() { bars.push(LEVELS[(i + d.heard) % LEVELS.len()]) }
-            fluid.dictation(mut v, "mic", d.dictation, bars, { ev => .Demo(.Dictate { ev }) })
+            ichor.dictation(mut v, "mic", d.dictation, bars, { ev => .Demo(.Dictate { ev }) })
         }
         .Attachment => {
-            fluid.attachment(mut v, "f", "quarterly-report.pdf", if d.share >= 1.0 { "PDF, 2.4 MB" } else { "" }, if d.share >= 1.0 { .Done } else { .Uploading { share: d.share } }, .Nothing)
-            fluid.button(mut v, "go", "Move it on", .None, fluid.ButtonSpec {}, .Demo(.Advance))
+            ichor.attachment(mut v, "f", "quarterly-report.pdf", if d.share >= 1.0 { "PDF, 2.4 MB" } else { "" }, if d.share >= 1.0 { .Done } else { .Uploading { share: d.share } }, .Nothing)
+            ichor.button(mut v, "go", "Move it on", .None, ichor.ButtonSpec {}, .Demo(.Advance))
         }
-        .Models => fluid.model_picker(mut v, "model", models(), d.model, d.models, .Bottom, { move ev => .Demo(.Models { ev: move ev }) }, { i => .Demo(.ModelPick { i }) })
+        .Models => ichor.model_picker(mut v, "model", models(), d.model, d.models, .Bottom, { move ev => .Demo(.Models { ev: move ev }) }, { i => .Demo(.ModelPick { i }) })
         .DropTarget => {
-            fluid.drop_target(mut v, "drop", if d.held { .Some("2 pictures") } else { .None }) { mut v => drop_face(mut v) }
-            fluid.button(mut v, "hold", if d.held { "Let go" } else { "Hold files over it" }, .None, fluid.ButtonSpec {}, .Demo(.Held))
+            ichor.drop_target(mut v, "drop", if d.held { .Some("2 pictures") } else { .None }) { mut v => drop_face(mut v) }
+            ichor.button(mut v, "hold", if d.held { "Let go" } else { "Hold files over it" }, .None, ichor.ButtonSpec {}, .Demo(.Held))
         }
-        .Suggestions => fluid.suggestions(mut v, "next", suggested(), d.suggested, { i => .Demo(.Suggest { i }) }, { i => .Demo(.Send { i }) }, .Nothing)
-        .Meter => fluid.context_meter(mut v, "meter", holding(1.0), 400.0, d.meter, .Demo(.Meter))
+        .Suggestions => ichor.suggestions(mut v, "next", suggested(), d.suggested, { i => .Demo(.Suggest { i }) }, { i => .Demo(.Send { i }) }, .Nothing)
+        .Meter => ichor.context_meter(mut v, "meter", holding(1.0), 400.0, d.meter, .Demo(.Meter))
         .Queue => {
-            fluid.queued_stack(mut v, "queue", d.queue, { ev => .Demo(.Queue { ev }) })
-            fluid.button(mut v, "add", "Queue another", .None, fluid.ButtonSpec {}, .Demo(.Wait))
+            ichor.queued_stack(mut v, "queue", d.queue, { ev => .Demo(.Queue { ev }) })
+            ichor.button(mut v, "add", "Queue another", .None, ichor.ButtonSpec {}, .Demo(.Wait))
         }
-        _ => fluid.goal_card(mut v, "goal", d.goal, d.draft, d.aiming, { move ev => .Demo(.Goal { ev: move ev }) })
+        _ => ichor.goal_card(mut v, "goal", d.goal, d.draft, d.aiming, { move ev => .Demo(.Goal { ev: move ev }) })
     }
 }
 
-fn live_talk(d: Demos, p: Part, mut v: fluid.Page<Msg>) {
+fn live_talk(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
     match p {
         .Chat => {
-            fluid.conversation(mut v, "said", d.said, d.talk, { move ev => .Demo(.Talk { ev: move ev }) })
-            fluid.button(mut v, "more", "Say something", .None, fluid.ButtonSpec {}, .Demo(.Speak))
+            ichor.conversation(mut v, "said", d.said, d.talk, { move ev => .Demo(.Talk { ev: move ev }) })
+            ichor.button(mut v, "more", "Say something", .None, ichor.ButtonSpec {}, .Demo(.Speak))
         }
-        .Sent => fluid.chat_message(mut v, "own", d.mail[0], d.mailbox, { move ev => .Demo(.Mail { ev: move ev }) })
-        .FromSession => fluid.session_message(mut v, "m", from_sessions()[0], d.box, { move ev => .Demo(.Session { ev: move ev }) })
+        .Sent => ichor.chat_message(mut v, "own", d.mail[0], d.mailbox, { move ev => .Demo(.Mail { ev: move ev }) })
+        .FromSession => ichor.session_message(mut v, "m", from_sessions()[0], d.box, { move ev => .Demo(.Session { ev: move ev }) })
         .Quote => {
-            fluid.quotable(mut v, "text", ANSWER, d.quote, ["Explain", "Why?"], { move ev => .Demo(.Quote { ev: move ev }) })
-            fluid.text(mut v, "t", if d.quoted == "" { "Drag over a few words." } else { "Replied to “${d.quoted}”" }, .Caption, .Normal, .Muted)
+            ichor.quotable(mut v, "text", ANSWER, d.quote, ["Explain", "Why?"], { move ev => .Demo(.Quote { ev: move ev }) })
+            ichor.text(mut v, "t", if d.quoted == "" { "Drag over a few words." } else { "Replied to “${d.quoted}”" }, .Caption, .Normal, .Muted)
         }
-        .Finder => fluid.message_finder(mut v, "find", turns(), d.finder, .Sm, { ev => .Demo(.Turns { ev }) })
-        .Answer => fluid.answer(mut v, "a-${d.told}", REPLY[0..d.out], d.reply, sources(), d.cited, d.rated, d.took, "09:42", { ev => .Demo(.Answer { ev }) })
+        .Finder => ichor.message_finder(mut v, "find", turns(), d.finder, .Sm, { ev => .Demo(.Turns { ev }) })
+        .Answer => ichor.answer(mut v, "a-${d.told}", REPLY[0..d.out], d.reply, sources(), d.cited, d.rated, d.took, "09:42", { ev => .Demo(.Answer { ev }) })
         .Questions => {
             if d.ask.done {
-                fluid.text(mut v, "t", "Thanks, that is all.")
-                fluid.button(mut v, "again", "Ask again", .None, fluid.ButtonSpec {}, .Demo(.AskAgain))
-            } else { fluid.ask_questions(mut v, "qs", questions(), d.ask, { move ev => .Demo(.Ask { ev: move ev }) }) }
+                ichor.text(mut v, "t", "Thanks, that is all.")
+                ichor.button(mut v, "again", "Ask again", .None, ichor.ButtonSpec {}, .Demo(.AskAgain))
+            } else { ichor.ask_questions(mut v, "qs", questions(), d.ask, { move ev => .Demo(.Ask { ev: move ev }) }) }
         }
-        .Asked => fluid.asked(mut v, "asked", [
-            fluid.Answered { question: "Where should sessions live?", answer: "Redis", note: "We already run it for the job queue." }
-            fluid.Answered { question: "How long should one last?" }
+        .Asked => ichor.asked(mut v, "asked", [
+            ichor.Answered { question: "Where should sessions live?", answer: "Redis", note: "We already run it for the job queue." }
+            ichor.Answered { question: "How long should one last?" }
         ])
         _ => {
-            fluid.confirmation(mut v, "may", "Run the tests?", "", d.answer, { yes => .Demo(.Decide { yes }) })
-            if d.answer is .Some(_) { fluid.button(mut v, "again", "Ask again", .None, fluid.ButtonSpec {}, .Demo(.Undecide)) }
+            ichor.confirmation(mut v, "may", "Run the tests?", "", d.answer, { yes => .Demo(.Decide { yes }) })
+            if d.answer is .Some(_) { ichor.button(mut v, "again", "Ask again", .None, ichor.ButtonSpec {}, .Demo(.Undecide)) }
         }
     }
 }
 
-fn live_work(d: Demos, p: Part, mut v: fluid.Page<Msg>) {
+fn live_work(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
     match p {
         .ToolCall => {
             let list = calls()
-            fluid.column(mut v, "calls", fluid.Flow {}) { mut v =>
-                for i in 0..list.len() { fluid.tool_call(mut v, "call-${i}", list[i], i == 2 && d.folds[2], .Demo(.Chat { i: 2 }), .Nothing) }
+            ichor.column(mut v, "calls", ichor.Flow {}) { mut v =>
+                for i in 0..list.len() { ichor.tool_call(mut v, "call-${i}", list[i], i == 2 && d.folds[2], .Demo(.Chat { i: 2 }), .Nothing) }
             }
         }
-        .Changed => fluid.changed_files(mut v, "changed", changed(), d.folds[3], .Demo(.Chat { i: 3 }), .Nothing)
-        .Review => fluid.column(mut v, "threads", fluid.Flow { gap: .Lg }) { mut v =>
-            for i in 0..d.reviews.len() { fluid.review_thread(mut v, "thread-${i}", i, d.reviews[i], { move ev => .Demo(.Reviewed { ev: move ev }) }) }
+        .Changed => ichor.changed_files(mut v, "changed", changed(), d.folds[3], .Demo(.Chat { i: 3 }), .Nothing)
+        .Review => ichor.column(mut v, "threads", ichor.Flow { gap: .Lg }) { mut v =>
+            for i in 0..d.reviews.len() { ichor.review_thread(mut v, "thread-${i}", i, d.reviews[i], { move ev => .Demo(.Reviewed { ev: move ev }) }) }
         }
-        .Diff => fluid.column(mut v, "files", fluid.Flow { gap: .Md }) { mut v =>
-            fluid.tabs(mut v, "sides", ["One column", "Side by side"], if d.diffs[0].split { 1 } else { 0 }, { i => .Demo(.Sides { i }) })
-            for i in 0..2u64 { fluid.file_diff(mut v, "file-${i}", d.patches[i], d.diffs[i], d.threads[i], { move ev => .Demo(.Diff { i, ev: move ev }) }) }
+        .Diff => ichor.column(mut v, "files", ichor.Flow { gap: .Md }) { mut v =>
+            ichor.tabs(mut v, "sides", ["One column", "Side by side"], if d.diffs[0].split { 1 } else { 0 }, { i => .Demo(.Sides { i }) })
+            for i in 0..2u64 { ichor.file_diff(mut v, "file-${i}", d.patches[i], d.diffs[i], d.threads[i], { move ev => .Demo(.Diff { i, ev: move ev }) }) }
         }
-        .ShownFile => fluid.shown_file(mut v, "file", "flow.png", "The new flow. Press it to see it large.", .Sm, .Ready, .Demo(.Stage { at: .Some(0) })) { mut v => picture(mut v) }
-        .Server => fluid.server_calls(mut v, "calls", "Linear", .Database, "Acme", server_list(), true, d.folds[5], "", .Demo(.Chat { i: 5 }), .Nothing)
-        .Browser => fluid.browser_view(mut v, "web", "Todo", "localhost:3000", 4, "Typing the test account", true, .Md, .Demo(.Stage { at: .Some(3) })) { mut v => web_page(mut v) }
+        .ShownFile => ichor.shown_file(mut v, "file", "flow.png", "The new flow. Press it to see it large.", .Sm, .Ready, .Demo(.Stage { at: .Some(0) })) { mut v => picture(mut v) }
+        .Server => ichor.server_calls(mut v, "calls", "Linear", .Database, "Acme", server_list(), true, d.folds[5], "", .Demo(.Chat { i: 5 }), .Nothing)
+        .Browser => ichor.browser_view(mut v, "web", "Todo", "localhost:3000", 4, "Typing the test account", true, .Md, .Demo(.Stage { at: .Some(3) })) { mut v => web_page(mut v) }
         .Terminal => {
             let lines = if d.shell == 0 { d.ran.clone() } else { [] }
-            fluid.terminal(mut v, "term", SHELLS, d.shell, "~/fluid · main", lines, d.lines, d.line, scripts(), { move ev => .Demo(.Shell { ev: move ev }) })
+            ichor.terminal(mut v, "term", SHELLS, d.shell, "~/ichor · main", lines, d.lines, d.line, scripts(), { move ev => .Demo(.Shell { ev: move ev }) })
         }
-        _ => fluid.helpers(mut v, "helpers", helpers(false), d.folds[4], .Demo(.Chat { i: 4 }))
+        _ => ichor.helpers(mut v, "helpers", helpers(false), d.folds[4], .Demo(.Chat { i: 4 }))
     }
 }

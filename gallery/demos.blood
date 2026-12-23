@@ -4,40 +4,40 @@ namespace gallery
 @derive(Eq)
 pub enum Demo {
     Check { i: u64 }
-    Secret { ev: fluid.Stroke }
+    Secret { ev: ichor.Stroke }
     Unmask
     Find { text: str }
-    Size { ev: fluid.NumberEdit }
+    Size { ev: ichor.NumberEdit }
     Zone { i: u64 }
     Branch { i: u64 }
     Card
     Alert
     Found { turn: u64 }
     Extra { i: u64 }
-    Group { ev: fluid.GroupEdit }
-    Seats { ev: fluid.NumberEdit }
-    Bio { ev: fluid.Stroke }
+    Group { ev: ichor.GroupEdit }
+    Seats { ev: ichor.NumberEdit }
+    Bio { ev: ichor.Stroke }
     Span { a: f32, b: f32 }
     Copy { what: u64 }
     Uncopy { turn: u64 }
-    Drop { ev: fluid.PopupEvent }
+    Drop { ev: ichor.PopupEvent }
     DropPick { i: u64 }
-    Context { ev: fluid.PopupEvent }
+    Context { ev: ichor.PopupEvent }
     ContextPick { i: u64 }
-    Combo { ev: fluid.PopupEvent }
+    Combo { ev: ichor.PopupEvent }
     ComboPick { i: u64 }
-    Tags { ev: fluid.PopupEvent }
+    Tags { ev: ichor.PopupEvent }
     TagsPick { i: u64 }
-    Auto { ev: fluid.PopupEvent }
+    Auto { ev: ichor.PopupEvent }
     AutoPick { i: u64 }
-    Command { ev: fluid.PopupEvent }
-    Cal { ev: fluid.CalEvent }
-    One { ev: fluid.DateEvent }
-    Stay { ev: fluid.DateEvent }
-    Tint { ev: fluid.ColorEvent }
-    Ink { ev: fluid.ColorEvent }
-    Table { ev: fluid.GridEvent }
-    Crumbs { ev: fluid.PopupEvent }
+    Command { ev: ichor.PopupEvent }
+    Cal { ev: ichor.CalEvent }
+    One { ev: ichor.DateEvent }
+    Stay { ev: ichor.DateEvent }
+    Tint { ev: ichor.ColorEvent }
+    Ink { ev: ichor.ColorEvent }
+    Table { ev: ichor.GridEvent }
+    Crumbs { ev: ichor.PopupEvent }
     Tool { i: u64 }
     ToolFocus { i: u64 }
     Contents { i: u64 }
@@ -46,21 +46,21 @@ pub enum Demo {
     Tile { i: u64 }
     Banner
     Decide { yes: bool }
-    Say { ev: fluid.Stroke }
+    Say { ev: ichor.Stroke }
     Unfile { i: u64 }
     Fold
-    Ask { ev: fluid.AskEvent }
+    Ask { ev: ichor.AskEvent }
     AskAgain
-    Queue { ev: fluid.QueueEvent }
-    Rail { ev: fluid.RailEvent }
+    Queue { ev: ichor.QueueEvent }
+    Rail { ev: ichor.RailEvent }
     Settings
-    News { ev: fluid.NewsEvent }
+    News { ev: ichor.NewsEvent }
     OpenNews
-    Log { ev: fluid.LogEvent }
+    Log { ev: ichor.LogEvent }
     OpenLog
     Setting { i: u64 }
     Section { i: u64 }
-    Toast { status: fluid.Status }
+    Toast { status: ichor.Status }
     Untoast { id: u64 }
     Advance
     Held
@@ -68,29 +68,29 @@ pub enum Demo {
     Suggest { i: u64 }
     Send { i: u64 }
     Meter
-    Models { ev: fluid.PopupEvent }
+    Models { ev: ichor.PopupEvent }
     ModelPick { i: u64 }
-    Dictate { ev: fluid.DictationEvent }
+    Dictate { ev: ichor.DictationEvent }
     Heard { turn: u64 }
-    Goal { ev: fluid.GoalEvent }
-    Talk { ev: fluid.TalkEvent }
+    Goal { ev: ichor.GoalEvent }
+    Talk { ev: ichor.TalkEvent }
     Answered
-    Mail { ev: fluid.TalkEvent }
+    Mail { ev: ichor.TalkEvent }
     Mailed
-    Diff { i: u64, ev: fluid.DiffEvent }
+    Diff { i: u64, ev: ichor.DiffEvent }
     Posted { i: u64 }
-    Reviewed { ev: fluid.DiffEvent }
+    Reviewed { ev: ichor.DiffEvent }
     /// A press in a formatted text: the description, or the answer.
-    Read { ev: fluid.TextEvent }
+    Read { ev: ichor.TextEvent }
     Unread
     Sides { i: u64 }
-    Answer { ev: fluid.AnswerEvent }
+    Answer { ev: ichor.AnswerEvent }
     Told { turn: u64 }
-    Session { ev: fluid.SessionEvent }
-    Quote { ev: fluid.QuoteEvent }
-    Turns { ev: fluid.FinderEvent }
+    Session { ev: ichor.SessionEvent }
+    Quote { ev: ichor.QuoteEvent }
+    Turns { ev: ichor.FinderEvent }
     Stage { at: Option<u64> }
-    Shell { ev: fluid.TerminalEvent }
+    Shell { ev: ichor.TerminalEvent }
     Point
     Begin { i: u64 }
     Ended { i: u64 }
@@ -104,10 +104,10 @@ pub enum Demo {
 
 pub struct Demos {
     checks: [bool; 3] = [true, false, false]
-    secret: fluid.Writing = fluid.Writing {}
+    secret: ichor.Writing = ichor.Writing {}
     unmasked: bool = false
     find: str = "claude"
-    size: fluid.Number = fluid.Number { value: 18.0 }
+    size: ichor.Number = ichor.Number { value: 18.0 }
     zone: u64 = 0
     branch: [bool; 5] = [false, false, true, false, false]
     carded: bool = true
@@ -115,66 +115,66 @@ pub struct Demos {
     extra: [bool; 2] = [true, false]
     name: str = ""
     team: str = ""
-    seats: fluid.Number = fluid.Number { value: 4.0 }
-    bio: fluid.Writing = fluid.Writing {}
+    seats: ichor.Number = ichor.Number { value: 4.0 }
+    bio: ichor.Writing = ichor.Writing {}
     low: f32 = 20.0
     high: f32 = 70.0
     copied: Option<u64> = .None
     copy_turn: u64 = 0
-    drop: fluid.Popup = fluid.Popup {}
+    drop: ichor.Popup = ichor.Popup {}
     shown: u64 = 0
-    context: fluid.Popup = fluid.Popup {}
+    context: ichor.Popup = ichor.Popup {}
     did: str = "Nothing yet"
-    combo: fluid.Popup = fluid.Popup {}
+    combo: ichor.Popup = ichor.Popup {}
     country: Vec<u64> = []
-    tags: fluid.Popup = fluid.Popup {}
-    tag_items: Vec<fluid.MenuItem> = []
+    tags: ichor.Popup = ichor.Popup {}
+    tag_items: Vec<ichor.MenuItem> = []
     tagged: Vec<u64> = [0, 2]
-    auto: fluid.Popup = fluid.Popup {}
+    auto: ichor.Popup = ichor.Popup {}
     city: str = ""
     looking: bool = false
     looked: u64 = 0
-    command: fluid.Popup = fluid.Popup {}
-    cal: fluid.Cal = fluid.Cal { month: 24321 }
-    one: fluid.Dates = fluid.Dates { cal: fluid.Cal { month: 24321 } }
-    stay: fluid.Dates = fluid.Dates { cal: fluid.Cal { month: 24321 } }
-    tint: fluid.Picking = fluid.Picking { color: fluid.Hsv { h: 212.75, s: 1.0, v: 0.941 } }
-    ink: fluid.Picking = fluid.Picking { color: fluid.Hsv { h: 160.0, s: 0.91, v: 0.725 } }
-    rows: Vec<fluid.Row> = []
-    grid: fluid.Grid = fluid.Grid {}
-    still: fluid.Grid = fluid.Grid {}
-    crumbs: fluid.Popup = fluid.Popup {}
+    command: ichor.Popup = ichor.Popup {}
+    cal: ichor.Cal = ichor.Cal { month: 24321 }
+    one: ichor.Dates = ichor.Dates { cal: ichor.Cal { month: 24321 } }
+    stay: ichor.Dates = ichor.Dates { cal: ichor.Cal { month: 24321 } }
+    tint: ichor.Picking = ichor.Picking { color: ichor.Hsv { h: 212.75, s: 1.0, v: 0.941 } }
+    ink: ichor.Picking = ichor.Picking { color: ichor.Hsv { h: 160.0, s: 0.91, v: 0.725 } }
+    rows: Vec<ichor.Row> = []
+    grid: ichor.Grid = ichor.Grid {}
+    still: ichor.Grid = ichor.Grid {}
+    crumbs: ichor.Popup = ichor.Popup {}
     tools: [bool; 6] = [true, false, false, false, false, false]
     section: u64 = 1
     slide: u64 = 0
     beat: u64 = 0
-    said: Vec<fluid.Said> = [
-        fluid.Said { mine: true, body: "Why does the search test fail?", time: "09:41", files: [fluid.Chip { label: "search.blood" }, fluid.Chip { label: "Failure.png", kind: .Picture }] }
-        fluid.Said { body: "The stemmer drops the last letter of words that end in a double consonant, so “full” becomes “ful” and finds nothing.", time: "09:41" }
-        fluid.Said { mine: true, body: "Can you fix it?", time: "09:42" }
-        fluid.Said { body: "Done. The stemmer keeps both letters now.", time: "09:42" }
+    said: Vec<ichor.Said> = [
+        ichor.Said { mine: true, body: "Why does the search test fail?", time: "09:41", files: [ichor.Chip { label: "search.blood" }, ichor.Chip { label: "Failure.png", kind: .Picture }] }
+        ichor.Said { body: "The stemmer drops the last letter of words that end in a double consonant, so “full” becomes “ful” and finds nothing.", time: "09:41" }
+        ichor.Said { mine: true, body: "Can you fix it?", time: "09:42" }
+        ichor.Said { body: "Done. The stemmer keeps both letters now.", time: "09:42" }
     ]
-    talk: fluid.Talk = fluid.Talk {}
-    mail: Vec<fluid.Said> = [fluid.Said { mine: true, body: "Refresh the session a little earlier then.", time: "10:04", at: .Lost }]
-    mailbox: fluid.Talk = fluid.Talk {}
-    patches: Vec<fluid.Patch> = patches()
+    talk: ichor.Talk = ichor.Talk {}
+    mail: Vec<ichor.Said> = [ichor.Said { mine: true, body: "Refresh the session a little earlier then.", time: "10:04", at: .Lost }]
+    mailbox: ichor.Talk = ichor.Talk {}
+    patches: Vec<ichor.Patch> = patches()
     /// The code that was just copied, and where the last link goes.
     took: Option<u64> = .None
     went: str = ""
-    diffs: [fluid.DiffView; 2] = [fluid.DiffView { comments: true }, fluid.DiffView { comments: true }]
-    reviews: Vec<fluid.Thread> = [thread_of(""), thread_of("Outdated")]
-    threads: Vec<Vec<fluid.Thread>> = [threads(), []]
+    diffs: [ichor.DiffView; 2] = [ichor.DiffView { comments: true }, ichor.DiffView { comments: true }]
+    reviews: Vec<ichor.Thread> = [thread_of(""), thread_of("Outdated")]
+    threads: Vec<Vec<ichor.Thread>> = [threads(), []]
     tile: u64 = 0
     banner: bool = true
     answer: Option<bool> = .None
-    say: fluid.Writing = fluid.Writing {}
+    say: ichor.Writing = ichor.Writing {}
     files: Vec<str> = ["brief.pdf"]
     sent: Vec<str> = []
     steps: bool = true
-    ask: fluid.Asking = fluid.Asking {}
-    queue: Vec<fluid.Queued> = []
+    ask: ichor.Asking = ichor.Asking {}
+    queue: Vec<ichor.Queued> = []
     next_id: u64 = 10
-    rail: fluid.Rail = fluid.Rail.new()
+    rail: ichor.Rail = ichor.Rail.new()
     side: u64 = 1
     settings: bool = false
     /// The page of the news that is open.
@@ -184,33 +184,33 @@ pub struct Demos {
     read: bool = false
     set: [bool; 4] = [true, false, true, false]
     settings_at: u64 = 0
-    toasts: fluid.Toasts = fluid.Toasts.new()
+    toasts: ichor.Toasts = ichor.Toasts.new()
     share: f32 = 0.4
     held: bool = false
     folds: [bool; 7] = [false, false, true, false, true, true, false]
     suggested: Option<u64> = .Some(0)
     meter: bool = false
-    models: fluid.Popup = fluid.Popup {}
+    models: ichor.Popup = ichor.Popup {}
     model: u64 = 0
-    dictation: fluid.Dictation = .Ready
+    dictation: ichor.Dictation = .Ready
     heard: u64 = 0
-    goal: fluid.Goal = goal_of(.Active)
-    draft: fluid.Writing = fluid.Writing {}
+    goal: ichor.Goal = goal_of(.Active)
+    draft: ichor.Writing = ichor.Writing {}
     aiming: bool = false
-    reply: fluid.Reply = .Streaming
+    reply: ichor.Reply = .Streaming
     told: u64 = 0
     /// How many letters of the answer have come in.
     out: u64 = 0
     cited: bool = false
     rated: Option<bool> = .None
-    box: fluid.SessionBox = fluid.SessionBox {}
-    quote: fluid.Quote = fluid.Quote {}
+    box: ichor.SessionBox = ichor.SessionBox {}
+    quote: ichor.Quote = ichor.Quote {}
     quoted: str = ""
-    finder: fluid.Finder = fluid.Finder { at: 11 }
+    finder: ichor.Finder = ichor.Finder { at: 11 }
     stage: Option<u64> = .None
     shell: u64 = 0
-    line: fluid.Writing = fluid.Writing {}
-    ran: Vec<fluid.Command> = []
+    line: ichor.Writing = ichor.Writing {}
+    ran: Vec<ichor.Command> = []
     lines: Vec<bool> = [false, false, false]
     point: u64 = 0
     /// The buttons that are at work.
@@ -222,26 +222,26 @@ const SHOWN: [str; 4] = ["All changes", "Mine", "Waiting for review", "Merged"]
 const COUNTRIES: [str; 12] = ["Austria", "Belgium", "Denmark", "Finland", "France", "Germany", "Ireland", "Italy", "Netherlands", "Portugal", "Spain", "Sweden"]
 const CITIES: [str; 8] = ["Amsterdam", "Antwerp", "Athens", "Barcelona", "Berlin", "Bruges", "Brussels", "Budapest"]
 const TOOLS: [str; 6] = ["Bold", "Italic", "Underline", "Link", "Bulleted list", "Numbered list"]
-const CODE: str = "fn main() {\n    let name = \"Fluid\"\n    print(\"Hello from $${name}\")\n}"
-const LOG: str = "warning: 3 packages can be updated\nbuilt gallery.main in 4.2 s and wrote it to /Users/dana/fluid/build/gallery-release-aarch64\n52 passed, 0 failed"
+const CODE: str = "fn main() {\n    let name = \"Ichor\"\n    print(\"Hello from $${name}\")\n}"
+const LOG: str = "warning: 3 packages can be updated\nbuilt gallery.main in 4.2 s and wrote it to /Users/dana/ichor/build/gallery-release-aarch64\n52 passed, 0 failed"
 const WORDS: [str; 4] = ["Thinking", "Reading", "Planning", "Refining"]
-const TODAY: fluid.Day = fluid.Day { y: 2026, m: 10, d: 21 }
+const TODAY: ichor.Day = ichor.Day { y: 2026, m: 10, d: 21 }
 
 pub fn Demos.new() -> Demos {
     let d = Demos { out: REPLY.len() }
-    d.bio = fluid.Writing.of("Fluid is a set of interface parts for Blood.\nEach one is drawn from the same few tokens.")
+    d.bio = ichor.Writing.of("Ichor is a set of interface parts for Blood.\nEach one is drawn from the same few tokens.")
     d.tag_items = [
-        fluid.MenuItem { label: "Design" }, fluid.MenuItem { label: "Docs" }, fluid.MenuItem { label: "Engine" }, fluid.MenuItem { label: "Motion" }
+        ichor.MenuItem { label: "Design" }, ichor.MenuItem { label: "Docs" }, ichor.MenuItem { label: "Engine" }, ichor.MenuItem { label: "Motion" }
     ]
-    d.ask = fluid.Asking.of(2)
-    d.secret = fluid.Writing.of("blue whale")
+    d.ask = ichor.Asking.of(2)
+    d.secret = ichor.Writing.of("blue whale")
     d.rows = deploys()
     d.ran = ran()
     d.queue = waiting()
     d
 }
 
-fn deploys() -> Vec<fluid.Row> {
+fn deploys() -> Vec<ichor.Row> {
     [
         deploy("web", "main", "Ready", .Green, "42"), deploy("api", "main", "Ready", .Green, "118")
         deploy("docs", "typography", "Building", .Amber, "9"), deploy("worker", "retry-queue", "Failed", .Red, "64")
@@ -252,92 +252,92 @@ fn deploys() -> Vec<fluid.Row> {
     ]
 }
 
-priv fn deploy(name: str, branch: str, state: str, hue: fluid.Hue, secs: str) -> fluid.Row {
-    fluid.Row { cells: [name.clone(), branch.clone(), state.clone(), secs.clone(), if secs.len() == 2 { "Frankfurt" } else { "Virginia" }, "a${secs}f${name.len()}c${branch.len()}"], hue }
+priv fn deploy(name: str, branch: str, state: str, hue: ichor.Hue, secs: str) -> ichor.Row {
+    ichor.Row { cells: [name.clone(), branch.clone(), state.clone(), secs.clone(), if secs.len() == 2 { "Frankfurt" } else { "Virginia" }, "a${secs}f${name.len()}c${branch.len()}"], hue }
 }
 
-priv fn under(name: str, branch: str, state: str, hue: fluid.Hue, secs: str) -> fluid.Row { fluid.Row { level: 1, ..deploy(name, branch, state, hue, secs) } }
+priv fn under(name: str, branch: str, state: str, hue: ichor.Hue, secs: str) -> ichor.Row { ichor.Row { level: 1, ..deploy(name, branch, state, hue, secs) } }
 
-fn columns() -> Vec<fluid.Column> {
+fn columns() -> Vec<ichor.Column> {
     [
-        fluid.Column { title: "Service", edits: true }
-        fluid.Column { title: "Branch", edits: true }
-        fluid.Column { title: "State", kind: .Status }
-        fluid.Column { title: "Seconds", w: .Xxs, kind: .Number }
-        fluid.Column { title: "Region", w: .Xxs }
-        fluid.Column { title: "Commit", w: .Xxs }
+        ichor.Column { title: "Service", edits: true }
+        ichor.Column { title: "Branch", edits: true }
+        ichor.Column { title: "State", kind: .Status }
+        ichor.Column { title: "Seconds", w: .Xxs, kind: .Number }
+        ichor.Column { title: "Region", w: .Xxs }
+        ichor.Column { title: "Commit", w: .Xxs }
     ]
 }
 
-priv fn named_items(names: [str]) -> Vec<fluid.MenuItem> {
-    let out: Vec<fluid.MenuItem> = []
-    for n in names { out.push(fluid.MenuItem { label: n.clone() }) }
+priv fn named_items(names: [str]) -> Vec<ichor.MenuItem> {
+    let out: Vec<ichor.MenuItem> = []
+    for n in names { out.push(ichor.MenuItem { label: n.clone() }) }
     out
 }
 
-fn actions() -> Vec<fluid.MenuItem> {
+fn actions() -> Vec<ichor.MenuItem> {
     [
-        fluid.MenuItem { label: "Rename", icon: .Some(.Edit), hue: .Some(.Blue), combo: "mod+r" }
-        fluid.MenuItem { label: "Duplicate", icon: .Some(.Duplicate), hue: .Some(.Purple), combo: "mod+d" }
-        fluid.MenuItem { label: "Move to", icon: .Some(.Folder), disabled: true }
-        fluid.MenuItem { label: "Send to", icon: .Some(.Send), hue: .Some(.Green) }
-        fluid.MenuItem { label: "Delete", icon: .Some(.Delete), danger: true }
-        fluid.MenuItem { label: "Bo Lindqvist", icon: .Some(.User), inside: "Send to" }
-        fluid.MenuItem { label: "Everyone here", icon: .Some(.Users), inside: "Send to" }
+        ichor.MenuItem { label: "Rename", icon: .Some(.Edit), hue: .Some(.Blue), combo: "mod+r" }
+        ichor.MenuItem { label: "Duplicate", icon: .Some(.Duplicate), hue: .Some(.Purple), combo: "mod+d" }
+        ichor.MenuItem { label: "Move to", icon: .Some(.Folder), disabled: true }
+        ichor.MenuItem { label: "Send to", icon: .Some(.Send), hue: .Some(.Green) }
+        ichor.MenuItem { label: "Delete", icon: .Some(.Delete), danger: true }
+        ichor.MenuItem { label: "Bo Lindqvist", icon: .Some(.User), inside: "Send to" }
+        ichor.MenuItem { label: "Everyone here", icon: .Some(.Users), inside: "Send to" }
     ]
 }
 
-fn commands() -> Vec<fluid.MenuItem> {
+fn commands() -> Vec<ichor.MenuItem> {
     [
-        fluid.MenuItem { label: "New project", icon: .Some(.Add), hue: .Some(.Blue), combo: "mod+n", group: "Projects", suggested: true }
-        fluid.MenuItem { label: "Open project", icon: .Some(.Folder), hue: .Some(.Amber), combo: "mod+o", group: "Projects" }
-        fluid.MenuItem { label: "Archive project", icon: .Some(.Archive), hue: .Some(.Orange), group: "Projects" }
-        fluid.MenuItem { label: "Invite someone", icon: .Some(.UserAdd), hue: .Some(.Green), group: "People" }
-        fluid.MenuItem { label: "Change a role", icon: .Some(.Users), hue: .Some(.Teal), group: "People" }
-        fluid.MenuItem { label: "Switch theme", icon: .Some(.Moon), hue: .Some(.Purple), group: "View", suggested: true }
-        fluid.MenuItem { label: "Hide sidebar", icon: .Some(.Sidebar), hue: .Some(.Cyan), group: "View" }
+        ichor.MenuItem { label: "New project", icon: .Some(.Add), hue: .Some(.Blue), combo: "mod+n", group: "Projects", suggested: true }
+        ichor.MenuItem { label: "Open project", icon: .Some(.Folder), hue: .Some(.Amber), combo: "mod+o", group: "Projects" }
+        ichor.MenuItem { label: "Archive project", icon: .Some(.Archive), hue: .Some(.Orange), group: "Projects" }
+        ichor.MenuItem { label: "Invite someone", icon: .Some(.UserAdd), hue: .Some(.Green), group: "People" }
+        ichor.MenuItem { label: "Change a role", icon: .Some(.Users), hue: .Some(.Teal), group: "People" }
+        ichor.MenuItem { label: "Switch theme", icon: .Some(.Moon), hue: .Some(.Purple), group: "View", suggested: true }
+        ichor.MenuItem { label: "Hide sidebar", icon: .Some(.Sidebar), hue: .Some(.Cyan), group: "View" }
     ]
 }
 
-fn crumbs() -> Vec<fluid.Crumb> {
+fn crumbs() -> Vec<ichor.Crumb> {
     [
-        fluid.Crumb { label: "Home", icon: .Some(.Home) }, fluid.Crumb { label: "Projects" }, fluid.Crumb { label: "Interface" }
-        fluid.Crumb { label: "Components" }, fluid.Crumb { label: "Breadcrumb" }
+        ichor.Crumb { label: "Home", icon: .Some(.Home) }, ichor.Crumb { label: "Projects" }, ichor.Crumb { label: "Interface" }
+        ichor.Crumb { label: "Components" }, ichor.Crumb { label: "Breadcrumb" }
     ]
 }
 
-fn mentions() -> Vec<fluid.Mention> {
+fn mentions() -> Vec<ichor.Mention> {
     [
-        fluid.Mention { label: "Bo Lindqvist", detail: "Backend", hue: .Some(.Blue), group: "People" }
-        fluid.Mention { label: "Dana Brooks", detail: "Product", hue: .Some(.Purple), group: "People" }
-        fluid.Mention { label: "session.blood", detail: "server", icon: .Code, hue: .Some(.Orange), group: "Files" }
-        fluid.Mention { label: "review", detail: "Review the changes on this branch", icon: .Terminal, command: true }
-        fluid.Mention { label: "test", detail: "Run the tests", icon: .Terminal, command: true }
-        fluid.Mention { label: "compact", detail: "Shorten the conversation", icon: .Terminal, command: true }
+        ichor.Mention { label: "Bo Lindqvist", detail: "Backend", hue: .Some(.Blue), group: "People" }
+        ichor.Mention { label: "Dana Brooks", detail: "Product", hue: .Some(.Purple), group: "People" }
+        ichor.Mention { label: "session.blood", detail: "server", icon: .Code, hue: .Some(.Orange), group: "Files" }
+        ichor.Mention { label: "review", detail: "Review the changes on this branch", icon: .Terminal, command: true }
+        ichor.Mention { label: "test", detail: "Run the tests", icon: .Terminal, command: true }
+        ichor.Mention { label: "compact", detail: "Shorten the conversation", icon: .Terminal, command: true }
     ]
 }
 
-fn questions() -> Vec<fluid.Question> {
+fn questions() -> Vec<ichor.Question> {
     [
-        fluid.Question { title: "Where should this run?", options: ["On this Mac", "In a container", "On the build server"] }
-        fluid.Question { title: "What should it check?", options: ["Types", "Tests", "Pictures"], many: true }
+        ichor.Question { title: "Where should this run?", options: ["On this Mac", "In a container", "On the build server"] }
+        ichor.Question { title: "What should it check?", options: ["Types", "Tests", "Pictures"], many: true }
     ]
 }
 
-fn side_items() -> Vec<fluid.SideItem> {
+fn side_items() -> Vec<ichor.SideItem> {
     [
-        fluid.SideItem { label: "Search", icon: .Some(.Search), combo: "mod+k" }
-        fluid.SideItem { label: "Inbox", icon: .Some(.Inbox), hue: .Some(.Blue), count: 3 }
-        fluid.SideItem { label: "Interface", icon: .Some(.Layers), hue: .Some(.Purple), group: "Projects" }
-        fluid.SideItem { label: "Website", icon: .Some(.Globe), hue: .Some(.Green), group: "Projects", level: 1 }
-        fluid.SideItem { label: "Archive", icon: .Some(.Archive), hue: .Some(.Orange), group: "Projects" }
+        ichor.SideItem { label: "Search", icon: .Some(.Search), combo: "mod+k" }
+        ichor.SideItem { label: "Inbox", icon: .Some(.Inbox), hue: .Some(.Blue), count: 3 }
+        ichor.SideItem { label: "Interface", icon: .Some(.Layers), hue: .Some(.Purple), group: "Projects" }
+        ichor.SideItem { label: "Website", icon: .Some(.Globe), hue: .Some(.Green), group: "Projects", level: 1 }
+        ichor.SideItem { label: "Archive", icon: .Some(.Archive), hue: .Some(.Orange), group: "Projects" }
     ]
 }
 
-fn swatches() -> Vec<fluid.Hsv> {
+fn swatches() -> Vec<ichor.Hsv> {
     // The primary first, then the palette.
-    let out: Vec<fluid.Hsv> = [fluid.Hsv { h: 212.75, s: 1.0, v: 0.941 }]
-    for h in fluid.HUES { if !(h is .Gray) { out.push(h.swatch()) } }
+    let out: Vec<ichor.Hsv> = [ichor.Hsv { h: 212.75, s: 1.0, v: 0.941 }]
+    for h in ichor.HUES { if !(h is .Gray) { out.push(h.swatch()) } }
     move out
 }
 
@@ -364,14 +364,14 @@ fn Demos.shut(mut d: Demos) {
     let _ = d.stay.apply(.Close, stay_spec())
 }
 
-fn cal_spec() -> fluid.CalSpec { fluid.CalSpec { span: true, months: 2, today: .Some(TODAY) } }
-fn one_spec() -> fluid.DateSpec { fluid.DateSpec { cal: fluid.CalSpec { today: .Some(TODAY) }, time: true } }
-fn stay_spec() -> fluid.DateSpec { fluid.DateSpec { end: true, cal: fluid.CalSpec { span: true, today: .Some(TODAY) } } }
-fn seats_spec() -> fluid.NumberSpec { fluid.NumberSpec { min: 1.0, max: 50.0 } }
-fn size_spec() -> fluid.NumberSpec { fluid.NumberSpec { min: 8.0, max: 24.0 } }
-fn grid_spec() -> fluid.GridSpec { fluid.GridSpec { page: 8, carry: true } }
+fn cal_spec() -> ichor.CalSpec { ichor.CalSpec { span: true, months: 2, today: .Some(TODAY) } }
+fn one_spec() -> ichor.DateSpec { ichor.DateSpec { cal: ichor.CalSpec { today: .Some(TODAY) }, time: true } }
+fn stay_spec() -> ichor.DateSpec { ichor.DateSpec { end: true, cal: ichor.CalSpec { span: true, today: .Some(TODAY) } } }
+fn seats_spec() -> ichor.NumberSpec { ichor.NumberSpec { min: 1.0, max: 50.0 } }
+fn size_spec() -> ichor.NumberSpec { ichor.NumberSpec { min: 8.0, max: 24.0 } }
+fn grid_spec() -> ichor.GridSpec { ichor.GridSpec { page: 8, carry: true } }
 
-fn Demos.on(mut d: Demos, msg: Demo, mut cmds: fluid.Cmds<Msg>) {
+fn Demos.on(mut d: Demos, msg: Demo, mut cmds: ichor.Cmds<Msg>) {
     match msg {
         .Check { i } => d.checks[i] = !d.checks[i]
         .Secret { ev } => d.secret.apply(ev)
@@ -379,7 +379,7 @@ fn Demos.on(mut d: Demos, msg: Demo, mut cmds: fluid.Cmds<Msg>) {
         .Find { text: t } => d.find = t.clone()
         .Size { ev } => d.size.apply(ev, size_spec())
         .Zone { i } => d.zone = i
-        .Branch { i } => if i == 2 { d.branch[2] = !d.branch[2] } else { d.side = i; cmds.focus(fluid.side_id(fluid.rail_body(rail_at()).child("list"), i)) }
+        .Branch { i } => if i == 2 { d.branch[2] = !d.branch[2] } else { d.side = i; cmds.focus(ichor.side_id(ichor.rail_body(rail_at()).child("list"), i)) }
         .Card => d.carded = !d.carded
         .Alert => d.alert = !d.alert
         .Found { turn } => if turn == d.looked { d.looking = false }
@@ -391,7 +391,7 @@ fn Demos.on(mut d: Demos, msg: Demo, mut cmds: fluid.Cmds<Msg>) {
         .Copy { what } => {
             d.copied = .Some(what)
             d.copy_turn += 1
-            cmds.clipboard(if what == 0 { "blood add fluid" } else if what == 1 { CODE.clone() } else if what == 2 { LOG.clone() } else { PARTS[std.num.min<u64>(what - 3, PARTS.len() - 1)].info().code })
+            cmds.clipboard(if what == 0 { "blood add ichor" } else if what == 1 { CODE.clone() } else if what == 2 { LOG.clone() } else { PARTS[std.num.min<u64>(what - 3, PARTS.len() - 1)].info().code })
             cmds.after(std.time.seconds(2), .Demo(.Uncopy { turn: d.copy_turn }))
         }
         .Uncopy { turn } => if turn == d.copy_turn { d.copied = .None }
@@ -399,17 +399,17 @@ fn Demos.on(mut d: Demos, msg: Demo, mut cmds: fluid.Cmds<Msg>) {
         .DropPick { i } => { d.shown = i; d.drop.open = false }
         .Context { ev } => d.context.apply(ev)
         .ContextPick { i } => { d.did = actions()[i].label.clone(); d.context.open = false }
-        .Combo { ev } => { let opens = ev is .Toggle; d.combo.apply(ev); if opens { cmds.focus(fluid.combobox_field(demo(.Combobox).child("country"))) } }
+        .Combo { ev } => { let opens = ev is .Toggle; d.combo.apply(ev); if opens { cmds.focus(ichor.combobox_field(demo(.Combobox).child("country"))) } }
         .ComboPick { i } => { d.country = [i]; d.combo.apply(.Close) }
         .Tags { ev } => {
             if ev is .Create {
                 let name = d.tags.query.trim().clone()
-                if name != "" { d.tagged.push(d.tag_items.len()); d.tag_items.push(fluid.MenuItem { label: name }) }
+                if name != "" { d.tagged.push(d.tag_items.len()); d.tag_items.push(ichor.MenuItem { label: name }) }
                 d.tags.apply(.Type { text: "" })
             } else {
                 let opens = ev is .Toggle
                 d.tags.apply(ev)
-                if opens { cmds.focus(fluid.combobox_field(demo(.Combobox).child("tags"))) }
+                if opens { cmds.focus(ichor.combobox_field(demo(.Combobox).child("tags"))) }
             }
         }
         .TagsPick { i } => {
@@ -424,22 +424,22 @@ fn Demos.on(mut d: Demos, msg: Demo, mut cmds: fluid.Cmds<Msg>) {
         .Command { ev } => {
             let was = d.command.open
             d.command.apply(ev)
-            if d.command.open && !was { cmds.focus(fluid.command_field(fluid.root().child("command"))) }
+            if d.command.open && !was { cmds.focus(ichor.command_field(ichor.root().child("command"))) }
         }
-        .Cal { ev } => if d.cal.apply(ev, cal_spec()) is .Some(day) { cmds.focus(fluid.day_id(cal_id(), day)) }
-        .One { ev } => if d.one.apply(ev, one_spec()) is .Some(day) { cmds.focus(fluid.day_id(fluid.picker_calendar(demo(.DatePicker).child("one")), day)) }
-        .Stay { ev } => if d.stay.apply(ev, stay_spec()) is .Some(day) { cmds.focus(fluid.day_id(fluid.picker_calendar(demo(.DatePicker).child("stay")), day)) }
+        .Cal { ev } => if d.cal.apply(ev, cal_spec()) is .Some(day) { cmds.focus(ichor.day_id(cal_id(), day)) }
+        .One { ev } => if d.one.apply(ev, one_spec()) is .Some(day) { cmds.focus(ichor.day_id(ichor.picker_calendar(demo(.DatePicker).child("one")), day)) }
+        .Stay { ev } => if d.stay.apply(ev, stay_spec()) is .Some(day) { cmds.focus(ichor.day_id(ichor.picker_calendar(demo(.DatePicker).child("stay")), day)) }
         .Tint { ev } => d.tint.apply(ev)
         .Ink { ev } => d.ink.apply(ev)
         .Table { ev } => {
             let at = ev is .Edit { .. }
-            if ev is .Walk { row, .. } { cmds.focus(fluid.grid_row(grid_id(), row)) }
+            if ev is .Walk { row, .. } { cmds.focus(ichor.grid_row(grid_id(), row)) }
             if d.grid.apply(ev, grid_spec(), columns(), d.rows) is .Some(e) { d.rows[e.row].cells[e.col] = e.text.clone() }
-            if at && d.grid.editing is .Some(e) { cmds.focus(fluid.grid_editor(grid_id(), d.grid, e.0, e.1)) }
+            if at && d.grid.editing is .Some(e) { cmds.focus(ichor.grid_editor(grid_id(), d.grid, e.0, e.1)) }
         }
         .Crumbs { ev } => d.crumbs.apply(ev)
         .Tool { i } => d.tools[i] = !d.tools[i]
-        .ToolFocus { i } => cmds.focus(fluid.tool_id(demo(.Toolbar).child("tools"), i))
+        .ToolFocus { i } => cmds.focus(ichor.tool_id(demo(.Toolbar).child("tools"), i))
         .Contents { i } => d.section = i
         .Slide { i } => d.slide = i
         .Beat { turn } => if turn == d.beat + 1 { d.beat = turn; cmds.after(std.time.seconds(4), .Demo(.Beat { turn: turn + 1 })) }
@@ -449,14 +449,14 @@ fn Demos.on(mut d: Demos, msg: Demo, mut cmds: fluid.Cmds<Msg>) {
         .Say { ev } => {
             if ev is .Submit {
                 let t = d.say.sent()
-                if t != "" { d.queue.push(fluid.Queued { id: d.next_id, text: t }); d.next_id += 1 }
+                if t != "" { d.queue.push(ichor.Queued { id: d.next_id, text: t }); d.next_id += 1 }
             } else { d.say.apply(ev) }
         }
         .Unfile { .. } => d.files = []
         .Fold => d.steps = !d.steps
         .Ask { ev } => d.ask.apply(ev, questions())
-        .AskAgain => d.ask = fluid.Asking.of(2)
-        .Queue { ev } => fluid.queue_apply(mut d.queue, ev)
+        .AskAgain => d.ask = ichor.Asking.of(2)
+        .Queue { ev } => ichor.queue_apply(mut d.queue, ev)
         .Rail { ev } => d.rail.apply(ev)
         .Settings => d.settings = !d.settings
         .OpenNews => d.news = .Some(0)
@@ -482,7 +482,7 @@ fn Demos.on(mut d: Demos, msg: Demo, mut cmds: fluid.Cmds<Msg>) {
         .Suggest { i } => d.suggested = .Some(i)
         .Send { i } => d.suggested = .Some(i)
         .Meter => d.meter = !d.meter
-        .Models { ev } => { let opens = ev is .Toggle && !d.models.open; d.models.apply(ev); if opens { cmds.focus(fluid.dropdown_field(demo(.Models).child("model"))) } }
+        .Models { ev } => { let opens = ev is .Toggle && !d.models.open; d.models.apply(ev); if opens { cmds.focus(ichor.dropdown_field(demo(.Models).child("model"))) } }
         .ModelPick { i } => { d.model = i; d.models.apply(.Close) }
         .Dictate { ev } => {
             d.dictation = match ev { .Start | .Retry => .Listening, .Stop => .Transcribing, .Cancel | .Settings => .Ready }
@@ -497,7 +497,7 @@ fn Demos.on(mut d: Demos, msg: Demo, mut cmds: fluid.Cmds<Msg>) {
         }
         .Goal { ev } => match ev {
             .Act => d.goal.state = if d.goal.state is .Paused { .Active } else { .Paused }
-            .Edit => { d.aiming = true; d.draft = fluid.Writing.of(d.goal.aim.clone()) }
+            .Edit => { d.aiming = true; d.draft = ichor.Writing.of(d.goal.aim.clone()) }
             .Cancel => d.aiming = false
             .Write { ev: k } => if k is .Submit { d.goal.aim = d.draft.sent(); d.aiming = false } else { d.draft.apply(k) }
         }
@@ -507,7 +507,7 @@ fn Demos.on(mut d: Demos, msg: Demo, mut cmds: fluid.Cmds<Msg>) {
             d.talk.apply(ev, mut d.said)
             if sends { cmds.after(std.time.millis(900), .Demo(.Answered)) }
         }
-        .Answered => if d.said[d.said.len() - 1].mine { d.said.push(fluid.Said { body: "I will take it from there, then.", time: "09:43" }) }
+        .Answered => if d.said[d.said.len() - 1].mine { d.said.push(ichor.Said { body: "I will take it from there, then.", time: "09:43" }) }
         .Mail { ev } => {
             if ev is .Resend { .. } { d.mail[0].at = .Sending; cmds.after(std.time.millis(2500), .Demo(.Mailed)) }
             if ev is .Copy { i } { cmds.clipboard(d.mail[i].body); cmds.after(std.time.seconds(2), .Demo(.Mail { ev: .Uncopy { turn: d.mailbox.turn + 1 } })) }
@@ -521,14 +521,14 @@ fn Demos.on(mut d: Demos, msg: Demo, mut cmds: fluid.Cmds<Msg>) {
                 if on is .Copy { .. } { cmds.after(std.time.seconds(2), .Demo(.Diff { i, ev: .Thread { i: k, ev: .Uncopy { turn: d.threads[i][k].turn + 1 } } })) }
             }
             let sends = ev is .Thread { ev: .Write { ev: .Submit } | .Resend { .. }, .. }
-            let at = fluid.review(mut d.threads[i], ev, d.diffs[i], d.patches[i], TEAM[0], "Now")
-            if at is .Some(k) { cmds.focus(fluid.thread_field(fluid.diff_thread(body_id(.Diff).child("files").child("file-${i}"), k))) }
+            let at = ichor.review(mut d.threads[i], ev, d.diffs[i], d.patches[i], TEAM[0], "Now")
+            if at is .Some(k) { cmds.focus(ichor.thread_field(ichor.diff_thread(body_id(.Diff).child("files").child("file-${i}"), k))) }
             d.diffs[i].apply(ev, d.patches[i])
             if sends { cmds.after(std.time.millis(900), .Demo(.Posted { i })) }
         }
         .Reviewed { ev } => {
-            let at = fluid.review(mut d.reviews, ev, fluid.DiffView {}, d.patches[0], TEAM[0], "Now")
-            if at is .Some(k) { cmds.focus(fluid.thread_field(body_id(.Review).child("threads").child("thread-${k}"))) }
+            let at = ichor.review(mut d.reviews, ev, ichor.DiffView {}, d.patches[0], TEAM[0], "Now")
+            if at is .Some(k) { cmds.focus(ichor.thread_field(body_id(.Review).child("threads").child("thread-${k}"))) }
             for t in 0..d.reviews.len() { for c in 0..d.reviews[t].said.len() { if d.reviews[t].said[c].at is .Sending { d.reviews[t].said[c].at = .Sent } } }
         }
         .Posted { i } => for t in 0..d.threads[i].len() {
@@ -554,14 +554,14 @@ fn Demos.on(mut d: Demos, msg: Demo, mut cmds: fluid.Cmds<Msg>) {
             let sends = ev is .Write { ev: .Submit }
             let asks = ev is .Reply
             d.box.apply(ev)
-            if sends { d.box = fluid.SessionBox {} }
-            if asks { cmds.focus(fluid.session_field(demo(.FromSession).child("m"))) }
+            if sends { d.box = ichor.SessionBox {} }
+            if asks { cmds.focus(ichor.session_field(demo(.FromSession).child("m"))) }
         }
         .Quote { ev } => {
-            if ev is .Add | .Preset { .. } | .Note { ev: .Submit } { d.quoted = d.quote.words(ANSWER); d.quote = fluid.Quote {} } else {
+            if ev is .Add | .Preset { .. } | .Note { ev: .Submit } { d.quoted = d.quote.words(ANSWER); d.quote = ichor.Quote {} } else {
                 let up = ev is .Release
                 d.quote.apply(ev)
-                if up && d.quote.ready() { cmds.focus(fluid.quote_field(demo(.Quote).child("text"))) }
+                if up && d.quote.ready() { cmds.focus(ichor.quote_field(demo(.Quote).child("text"))) }
             }
         }
         .Turns { ev } => d.finder.apply(ev)
@@ -572,34 +572,34 @@ fn Demos.on(mut d: Demos, msg: Demo, mut cmds: fluid.Cmds<Msg>) {
             .Earlier { i } => d.lines[i] = !d.lines[i]
             .Write { ev: k } => if k is .Submit {
                 let t = d.line.sent()
-                if t != "" { d.ran.push(fluid.Command { line: t, took: "0.1s", output: "This is only an example, so nothing ran." }); d.lines.push(false) }
+                if t != "" { d.ran.push(ichor.Command { line: t, took: "0.1s", output: "This is only an example, so nothing ran." }); d.lines.push(false) }
             } else { d.line.apply(k) }
         }
         .Point => d.point = (d.point + 1) % 5
         .Begin { i } => { d.sending[i] = true; cmds.after(std.time.millis(2500), .Demo(.Ended { i })) }
         .Ended { i } => d.sending[i] = false
-        .Mark { i } => { d.beat = i; cmds.focus(fluid.row_id(demo(.Mark).child("which"), i)) }
-        .Wait => { d.queue.push(fluid.Queued { id: d.next_id, text: "And one more thing" }); d.next_id += 1 }
-        .Speak => { let mine = !d.said[d.said.len() - 1].mine; d.said.push(fluid.Said { mine, body: if mine { "Can you fix it?" } else { "Done. The stemmer keeps both letters now." }, time: "09:44" }) }
+        .Mark { i } => { d.beat = i; cmds.focus(ichor.row_id(demo(.Mark).child("which"), i)) }
+        .Wait => { d.queue.push(ichor.Queued { id: d.next_id, text: "And one more thing" }); d.next_id += 1 }
+        .Speak => { let mine = !d.said[d.said.len() - 1].mine; d.said.push(ichor.Said { mine, body: if mine { "Can you fix it?" } else { "Done. The stemmer keeps both letters now." }, time: "09:44" }) }
         .Undecide => d.answer = .None
         .Away => d.shut()
         .None => {}
     }
 }
 
-fn cal_id() -> fluid.Id { demo(.Calendar).child("cal") }
-fn grid_id() -> fluid.Id { demo(.DataTable).child("grid") }
-fn rail_at() -> fluid.Id { body_id(.Sidebar).child("app").child("bar") }
+fn cal_id() -> ichor.Id { demo(.Calendar).child("cal") }
+fn grid_id() -> ichor.Id { demo(.DataTable).child("grid") }
+fn rail_at() -> ichor.Id { body_id(.Sidebar).child("app").child("bar") }
 
 /// Has the answer come in from the start, a few letters at a time.
-fn Demos.press(mut d: Demos, ev: fluid.TextEvent, text: str, mut cmds: fluid.Cmds<Msg>) {
+fn Demos.press(mut d: Demos, ev: ichor.TextEvent, text: str, mut cmds: ichor.Cmds<Msg>) {
     match ev {
-        .Open { link } => d.went = fluid.text_link(text, link)
-        .Copy { code } => { cmds.clipboard(fluid.text_code(text, code)); d.took = .Some(code); cmds.after(std.time.seconds(2), .Demo(.Unread)) }
+        .Open { link } => d.went = ichor.text_link(text, link)
+        .Copy { code } => { cmds.clipboard(ichor.text_code(text, code)); d.took = .Some(code); cmds.after(std.time.seconds(2), .Demo(.Unread)) }
     }
 }
 
-fn Demos.tell(mut d: Demos, mut cmds: fluid.Cmds<Msg>) {
+fn Demos.tell(mut d: Demos, mut cmds: ichor.Cmds<Msg>) {
     d.told += 1
     d.out = 0
     d.reply = .Streaming

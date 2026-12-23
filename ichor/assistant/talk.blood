@@ -1,0 +1,526 @@
+/// The messages of a conversation that do more than stand there: an
+/// answer coming in, words from another session, a reply to a few words, and the strip that finds
+/// a message again.
+namespace ichor
+
+/// How many letters of `n` are out, at a steady pace. What is there when it is first drawn is out.
+priv fn paced<Msg>(mut v: Page<Msg>, name: str, n: f32) -> f32 {
+    let now = raw_spring(mut v, name, n, PACE)
+    if n - now > AHEAD { let _ = raw_spring(mut v, name, now + AHEAD, PACE) }
+    now
+}
+
+/// How many of the newest letters are still fading in.
+priv const FADING: f32 = 12.0
+
+@derive(Copy, Eq, Show)
+pub enum Reply { Streaming, Done, Stopped }
+
+/// Something an answer drew on.
+@derive(Eq)
+pub struct Source { title: str, site: str, hue: Hue = .Blue }
+
+@derive(Copy, Eq, Show)
+pub enum AnswerEvent {
+    Copy, Fork, Rewind, Retry, Like, Dislike
+    /// Open the sources, or fold them.
+    Sources
+    Source { i: u64 }
+    /// A link or a piece of code in the text itself.
+    Text { ev: TextEvent }
+}
+
+/// The assistant's answer. Its letters fade in at a steady pace however unevenly `body` grows, and
+/// once it is done and all of it is out, its actions rise in under it. `body` is Markdown, drawn as a
+/// [[formatted]] text from its first letter. `rated` is a thumb already given, `copied` the code that
+/// was just copied. Draw it from the moment the answer starts: what is there the first time stands at once.
+pub fn answer<Msg>(mut v: Page<Msg>, key: str, body: str, at: Reply, sources: [Source], open: bool, rated: Option<bool>, copied: Option<u64>, time: str, act: |AnswerEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    let r = rich(mut v, body, at is .Streaming, width, look)
+    let n = count_all(r.text).to_f32()
+    // It runs on past the end until the last letter has faded in.
+    let end = n + FADING
+    let out = if v.pose is .Some(_) && at is .Streaming { n } else if at is .Stopped { end } else { paced(mut v, "${key}-out", end) }
+    let over = !(at is .Streaming) && out > end - 1.0
+    let up = ROW_H
+    let list = sources.len()
+    let room = folding(mut v, "${key}-sources", over && open && list > 0, list.to_f32() * ROW_H + XS)
+    raw_col(mut v, key, ui.Box { gap: XS }) { mut v =>
+        draw_rich(mut v, "body", r, out, copied, look.ink(), look, 0, { _, ev => act(.Text { ev }) })
+        if over {
+            let rise = raw_style(mut v, ui.Style { fade_enter: true, enter_dy: MD, transition: .Curve(MODERATE.enter) })
+            raw_row(mut v, "foot", ui.Box { h: .Fixed(up), gap: MD, align: .Center, style: rise }) { mut v =>
+                if at is .Stopped { draw_text(mut v, "why", "Stopped before it finished", .Caption, .Normal, look.danger_text(), look) }
+                tap(mut v, "copy", "Copy", .Copy, look.muted(), act(.Copy))
+                tap(mut v, "fork", "Fork from here", .Branch, look.muted(), act(.Fork))
+                tap(mut v, "rewind", "Rewind to here", .Undo, look.muted(), act(.Rewind))
+                tap(mut v, "retry", "Try again", .Refresh, look.muted(), act(.Retry))
+                if at is .Done {
+                    thumbs(mut v, "like", "Good answer", true, rated == .Some(true), look, act(.Like))
+                    thumbs(mut v, "dislike", "Bad answer", false, rated == .Some(false), look, act(.Dislike))
+                    if list > 0 { source_pile(mut v, sources, open, look, act(.Sources)) }
+                }
+                if time != "" { draw_text(mut v, "time", time, .Caption, .Normal, look.muted(), look) }
+            }
+            folded(mut v, "sources", open && list > 0, room) { mut v =>
+                for i in 0..list {
+                    let s: view Source = sources[i]
+                    raw_stack_at(mut v, "source", i, ui.Box { h: .Fixed(ROW_H) }) { mut v =>
+                        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+                        glide(mut v, "lit", warm, ui.Rect.new(0.0, 0.0, 0.0, ROW_H), R_SM, look.hover(), FAST)
+                        hit(mut v, "${s.title}, ${s.site}", R_SM, act(.Source { i }))
+                        raw_row(mut v, "face", ui.Box { h: .Fill, gap: MD, align: .Center, pad: ui.Insets.xy(XS, 0.0) }) { mut v =>
+                            raw_decorative(mut v)
+                            source_mark(mut v, s, look)
+                            draw_text(mut v, "t", cut_to(mut v, s.title, look.font(.Body, .Normal), width * 0.6), .Body, .Normal, look.ink(), look)
+                            draw_text(mut v, "site", s.site, .Caption, .Normal, look.muted(), look)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The parts of an [[answer]]: `"copy"`, `"fork"`, `"rewind"`, `"retry"`, `"like"`, `"dislike"` and `"sources"`.
+pub fn answer_id(answer: Id, part: str) -> Id { answer.child("foot").child(part).child("hit") }
+
+priv fn thumbs<Msg>(mut v: Page<Msg>, key: str, name: str, up: bool, on: bool, look: Look, move msg: Msg) {
+    raw_stack(mut v, key, ui.Box.fixed(24.0, 24.0)) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        surface(mut v, 24.0, 24.0, R_SM, if on { look.selected() } else if warm { look.tint(.Fill) } else { ui.Color.clear() }, look.tint(.Press))
+        hit(mut v, name, R_SM, move msg)
+        raw_describe(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            raw_decorative(mut v)
+            draw_icon(mut v, "i", if up { .ThumbUp } else { .ThumbDown }, 14.0, if on { look.ink() } else { look.muted() })
+        }
+    }
+}
+
+/// The first letter of a site on its hue.
+priv fn source_mark<Msg>(mut v: Page<Msg>, s: Source, look: Look) {
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Well)), radius: R_XS })
+    raw_col(mut v, "mark", ui.Box { style: st, align: .Center, justify: .Center, ..ui.Box.fixed(XL, XL) }) { mut v =>
+        if s.site != "" { draw_text(mut v, "t", s.site[0..after(s.site, 0)], .Micro, .Semibold, s.hue.mark(look), look) }
+    }
+}
+
+priv fn source_pile<Msg>(mut v: Page<Msg>, sources: [Source], open: bool, look: Look, move msg: Msg) {
+    let n = sources.len()
+    let shown = std.num.min<u64>(n, 3)
+    let said = if n == 1 { "1 source" } else { "${n} sources" }
+    let marks = shown.to_f32() * (XL + XXS)
+    let w = SM + marks + XS + text_w(mut v, said, look.font(.Caption, .Normal)) + XS + 14.0 + SM
+    raw_stack(mut v, "sources", ui.Box.fixed(w, 24.0)) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        glide(mut v, "lit", warm || open, ui.Rect.new(0.0, 0.0, w, 24.0), R_SM, look.hover(), FAST)
+        hit(mut v, said, R_SM, move msg)
+        raw_describe(mut v, if open { ui.EXPANDED } else { 0 }, "")
+        raw_row(mut v, "face", ui.Box { h: .Fill, gap: XS, align: .Center, pad: ui.Insets.xy(SM, 0.0) }) { mut v =>
+            raw_decorative(mut v)
+            raw_row(mut v, "marks", ui.Box { w: .Fixed(marks), gap: XXS }) { mut v => for i in 0..shown { raw_row_ix(mut v, i, ui.Box { w: .Hug }) { mut v => source_mark(mut v, sources[i], look) } } }
+            draw_text(mut v, "n", said, .Caption, .Normal, look.muted(), look)
+            chevron(mut v, open, warm, 14.0, look.muted())
+        }
+    }
+}
+
+/// What a message from another session wants.
+@derive(Copy, Eq, Show)
+pub enum Wants { Reply, Progress, Done }
+
+@derive(Eq)
+pub struct FromSession { who: str, wants: Wants = .Progress, words: str }
+
+fn Wants.said(w: Wants) -> str { match w { .Reply => "Needs reply", .Progress => "Progress", .Done => "Done" } }
+
+/// The state of one [[session_message]].
+@derive(Eq)
+pub struct SessionBox { open: bool = false, replying: bool = false, note: Writing = Writing {}, copied: Option<u64> = .None }
+
+@derive(Eq)
+pub enum SessionEvent { Toggle, Reply, Cancel, Write { ev: Stroke }, Text { ev: TextEvent }, Uncopy }
+
+/// `.Write` with `.Submit` does nothing here: send `note` yourself, then apply `.Cancel`. The links and
+/// the clipboard are yours too, and an `.Uncopy` two seconds after a copy.
+pub fn SessionBox.apply(mut s: SessionBox, ev: SessionEvent) {
+    match ev {
+        .Toggle => { s.open = !s.open; if !s.open { s.replying = false } }
+        .Reply => { s.open = true; s.replying = true }
+        .Cancel => { s.replying = false; s.note = Writing {} }
+        .Write { ev: k } => s.note.apply(k)
+        .Text { ev: .Copy { code } } => s.copied = .Some(code)
+        .Text { .. } => {}
+        .Uncopy => s.copied = .None
+    }
+}
+
+/// A message from another session: who sent it, what it wants and its first words on one line,
+/// which opens to all of them. One that needs a reply ends with a field for it.
+pub fn session_message<Msg>(mut v: Page<Msg>, key: str, m: FromSession, s: SessionBox, send: |move SessionEvent| -> Msg) {
+    let look = v.look
+    let up = look.raise(2)
+    let width = v.room - MD * 2.0
+    let r = rich(mut v, m.words, false, width, up)
+    let words = r.h
+    let foot = if !(m.wants is .Reply) { 0.0 } else if s.replying { area_height(mut v, s.note, width - LG * 2.0) + MD * 2.0 + SM + 28.0 } else { 28.0 }
+    let now = folding(mut v, "${key}-room", s.open, words + foot + if foot > 0.0 { MD } else { 0.0 } + MD)
+    let st = raw_style(mut v, up.elevated(R_LG))
+    raw_col(mut v, key, ui.Box { style: st, pad: ui.Insets.xy(MD, XS) }) { mut v =>
+        raw_standing(mut v, up, width) { mut v =>
+            row_head(mut v, "Message from ${m.who}", s.open, send(.Toggle)) { mut v, warm =>
+                draw_icon(mut v, "icon", .Message, ICON_MD, up.muted())
+                draw_text(mut v, "who", m.who, .Body, .Semibold, up.ink(), up)
+                draw_text(mut v, "wants", m.wants.said(), .Caption, .Normal, if m.wants is .Reply { Hue.Amber.mark(up) } else { up.muted() }, up)
+                let left = width - ICON_MD - text_w(mut v, m.who, up.font(.Body, .Semibold)) - text_w(mut v, m.wants.said(), up.font(.Caption, .Normal)) - 14.0 - MD * 5.0
+                if !s.open && left > 40.0 { draw_text(mut v, "first", cut_to(mut v, first_words(r.text), up.font(.Caption, .Normal), left), .Caption, .Normal, up.muted(), up) }
+                raw_space(mut v)
+                chevron(mut v, s.open, warm, 14.0, up.muted())
+            }
+            folded(mut v, "body", s.open, now) { mut v =>
+                raw_col(mut v, "in", ui.Box { gap: MD, pad: ui.Insets { bottom: MD, ..ui.Insets.zero() } }) { mut v =>
+                    draw_rich(mut v, "words", r, 1_000_000_000.0, s.copied, up.ink(), up, 0, { _, ev => send(.Text { ev }) })
+                    if m.wants is .Reply {
+                        if s.replying { reply_box(mut v, "Reply to ${m.who}", s.note, width, up, send) } else {
+                            raw_row(mut v, "foot", ui.Box { justify: .End }) { mut v => button(mut v, "reply", "Reply", .None, ButtonSpec {}, send(.Reply)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The line of a [[session_message]] or a [[session_digest]], its Reply button, and its field.
+pub fn session_id(message: Id) -> Id { message.child("head").child("hit") }
+pub fn session_reply(message: Id) -> Id { message.child("body").child("in").child("in").child("foot").child("reply").child("hit") }
+pub fn session_field(message: Id) -> Id { message.child("body").child("in").child("in").child("write").child("well").child("area").child("page") }
+
+/// How tall a bare text area of one to five lines stands.
+priv fn area_height<Msg>(mut v: Page<Msg>, w: Writing, width: f32) -> f32 {
+    let look = v.look
+    std.num.clamp<u64>(lay_out(mut v, w.text, look.font(.Body, .Normal), width - MD).lines.len(), 1, 5).to_f32() * 18.0
+}
+
+priv fn reply_box<Msg>(mut v: Page<Msg>, example: str, w: Writing, width: f32, up: Look, send: |move SessionEvent| -> Msg) {
+    raw_col(mut v, "write", ui.Box { gap: SM }) { mut v =>
+        raw_key(mut v, .Escape, ui.Mods {}, send(.Cancel))
+        let well = raw_style(mut v, ui.Style { bg: .Some(up.field()), radius: R_SM })
+        raw_col(mut v, "well", ui.Box { style: well, pad: ui.Insets.xy(LG, MD) }) { mut v =>
+            raw_within(mut v, width - LG * 2.0) { mut v => text_area(mut v, "area", example, example, w, AreaSpec { min_lines: 1, max_lines: 5, enter_sends: true, bare: true }, { move ev => send(.Write { ev: move ev }) }) }
+        }
+        raw_row(mut v, "acts", ui.Box { gap: XS, justify: .End }) { mut v =>
+            button(mut v, "cancel", "Cancel", .None, ButtonSpec { kind: .Ghost }, send(.Cancel))
+            button(mut v, "send", "Send", .None, ButtonSpec { kind: .Primary, disabled: w.text.trim() == "" }, send(.Write { ev: .Submit }))
+        }
+    }
+}
+
+/// Several messages in a row that ask for nothing, folded to how many there are and where from.
+pub fn session_digest<Msg>(mut v: Page<Msg>, key: str, list: [FromSession], open: bool, move toggle: Msg) {
+    let look = v.look
+    let up = look.raise(2)
+    let width = v.room - MD * 2.0
+    let n = list.len()
+    if n == 0 { let _ = move toggle; return }
+    let from: Vec<str> = []
+    for m in list { let seen = false; for w in from { if w == m.who { seen = true } }; if !seen { from.push(m.who.clone()) } }
+    let now = folding(mut v, "${key}-room", open, n.to_f32() * 24.0 + SM * 2.0 + XS)
+    let st = raw_style(mut v, up.elevated(R_LG))
+    raw_col(mut v, key, ui.Box { style: st, pad: ui.Insets.xy(MD, XS) }) { mut v =>
+        raw_standing(mut v, up, width) { mut v =>
+            row_head(mut v, "${n} messages", open, move toggle) { mut v, warm =>
+                draw_icon(mut v, "icon", .Message, ICON_MD, up.muted())
+                draw_text(mut v, "n", if n == 1 { "1 message" } else { "${n} messages" }, .Body, .Semibold, up.ink(), up)
+                draw_text(mut v, "from", "${if from.len() == 1 { "from 1 session" } else { "from ${from.len()} sessions" }} · ${list[n - 1].wants.said()}", .Caption, .Normal, up.muted(), up)
+                raw_space(mut v)
+                chevron(mut v, open, warm, 14.0, up.muted())
+            }
+            folded(mut v, "each", open, now) { mut v =>
+                let well = raw_style(mut v, ui.Style { bg: .Some(up.field()), radius: R_SM })
+                raw_col(mut v, "well", ui.Box { style: well, pad: ui.Insets.xy(MD, SM) }) { mut v =>
+                    for i in 0..n {
+                        raw_row_ix(mut v, i, ui.Box { h: .Fixed(24.0), gap: SM, align: .Center }) { mut v =>
+                            draw_text(mut v, "who", list[i].who, .Body, .Normal, up.ink(), up)
+                            let left = width - MD * 2.0 - SM - text_w(mut v, list[i].who, up.font(.Body, .Normal))
+                            draw_text(mut v, "t", cut_to(mut v, list[i].words, up.font(.Caption, .Normal), left), .Caption, .Normal, up.muted(), up)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Words picked out of a text, and the note that goes with them.
+@derive(Eq)
+pub struct Quote {
+    /// Byte offsets into the text.
+    from: u64 = 0
+    to: u64 = 0
+    held: bool = false
+    note: Writing = Writing {}
+}
+
+@derive(Eq)
+pub enum QuoteEvent {
+    Press { at: u64 }
+    Drag { at: u64 }
+    Word { from: u64, to: u64 }
+    Release
+    Drop
+    Note { ev: Stroke }
+    /// One of the ready replies was pressed: send it with the words.
+    Preset { i: u64 }
+    /// Keep the words and the note for the composer, to go with more.
+    Add
+}
+
+pub fn Quote.apply(mut q: Quote, ev: QuoteEvent) {
+    match ev {
+        .Press { at } => q = Quote { from: at, to: at, held: true }
+        .Drag { at } => q.to = at
+        .Word { from, to } => q = Quote { from, to, held: true }
+        .Release => q.held = false
+        .Drop | .Preset { .. } | .Add => q = Quote {}
+        .Note { ev: k } => q.note.apply(k)
+    }
+}
+
+pub fn Quote.span(q: Quote) -> (u64, u64) { if q.from < q.to { (q.from, q.to) } else { (q.to, q.from) } }
+/// There are words and the pointer is up, so the reply shows.
+pub fn Quote.ready(q: Quote) -> bool { !q.held && q.from != q.to }
+pub fn Quote.words(q: Quote, body: str) -> str { let (a, b) = q.span(); body[a..std.num.min<u64>(b, body.len())].clone() }
+
+priv const QUOTE_W: f32 = 360.0
+
+/// Prose whose words can be picked with the pointer. When the drag ends a small composer opens
+/// under them: the words, a note, ready replies, one button to add them to the message and one to
+/// send. Return sends, which brings `.Note` with `.Submit`; Command and Return adds; Escape drops
+/// it. Focus [[quote_field]] on `.Release`.
+pub fn quotable<Msg>(mut v: Page<Msg>, key: str, body: str, q: Quote, presets: [str], send: |move QuoteEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    let font = look.font(.Body, .Normal)
+    let lh = line_pt(.Body)
+    let laid = lay_out(mut v, body, font, width)
+    let n = laid.lines.len()
+    let (a, b) = q.span()
+    raw_stack(mut v, key, ui.Box { h: .Fixed(n.to_f32() * lh) }) { mut v =>
+        raw_stack(mut v, "text", ui.Box { h: .Fill }) { mut v =>
+            for i in 0..n {
+                let l = laid.lines[i]
+                if b > a && a < l.to && b > l.from {
+                    let x0 = Laid.x_of(laid, i, std.num.max<u64>(a, l.from))
+                    let x1 = Laid.x_of(laid, i, std.num.min<u64>(b, l.to))
+                    let wash = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Press)), radius: R_XS })
+                    raw_col_at(mut v, "wash", i, ui.Box { h: .Fill, pad: ui.Insets { left: x0, top: i.to_f32() * lh, ..ui.Insets.zero() } }) { mut v => raw_rect(mut v, "r", ui.Box { style: wash, ..ui.Box.fixed(std.num.max<f32>(x1 - x0, 0.0), lh) }) }
+                }
+            }
+            raw_col(mut v, "lines", ui.Box {}) { mut v => draw_lines(mut v, "t", body, .Body, look.ink(), width, look) }
+        }
+        raw_on_input(mut v) { move e =>
+            let r = std.f32.floor(e.y / lh)
+            let row = std.num.min<u64>(if r > 0.0 { r.to_u64() } else { 0 }, n - 1)
+            match e.kind {
+                .Down { button, clicks } => {
+                    if !(button is .Left) { return .Pass }
+                    let at = Laid.offset(laid, body, row, e.x)
+                    if clicks == 2u32 {
+                        let from = if at > 0 && !is_gap(body.byte(at - 1)) { word_left(body, at) } else { at }
+                        .Send(send(.Word { from, to: word_right(body, from) }))
+                    } else { .Send(send(.Press { at })) }
+                }
+                .Move => {
+                    if !q.held { return .Pass }
+                    let at = Laid.offset(laid, body, row, e.x)
+                    if at == q.to { .Take } else { .Send(send(.Drag { at })) }
+                }
+                .Up { .. } => if q.held { .Send(send(.Release)) } else { .Pass }
+                .Cancel => if q.held { .Send(send(.Release)) } else { .Pass }
+                _ => .Pass
+            }
+        }
+        let open = q.ready()
+        let grow = opening(mut v, "grow", open)
+        if open {
+            let last: u64 = 0
+            for i in 0..n { if b > laid.lines[i].from { last = i } }
+            let first = line_at(laid.lines, a)
+            let x = if first == last { std.num.max<f32>(std.num.min<f32>(Laid.x_of(laid, last, a), width - QUOTE_W), 0.0) } else { 0.0 }
+            let up = look.float()
+            let st = raw_style(mut v, arriving(grow))
+            raw_col(mut v, "reply", ui.Box { style: st, w: .Fixed(0.0), h: .Fixed(0.0), pad: ui.Insets { left: x, top: (last + 1).to_f32() * lh + SM, ..ui.Insets.zero() } }) { mut v =>
+                floating(mut v, FloatSpec { width: QUOTE_W, pad: MD, gap: MD, radius: R_LG, grow }, up) { mut v => quote_face(mut v, q.words(body), q.note, presets, up, send) }
+            }
+        }
+    }
+}
+
+/// Where the text of a [[quotable]] is, and the note of its open reply.
+pub fn quote_text(id: Id) -> Id { id.child("text") }
+pub fn quote_field(id: Id) -> Id { id.child("reply").child("float").child("panel").child("note").child("area").child("page") }
+/// A part of the open reply: `"send"`, `"add"` or `"preset-0"` and on.
+pub fn quote_act(id: Id, part: str) -> Id { id.child("reply").child("float").child("panel").child("acts").child(part).child("hit") }
+
+priv fn quote_face<Msg>(mut v: Page<Msg>, words: str, note: Writing, presets: [str], up: Look, send: |move QuoteEvent| -> Msg) {
+    let width = v.room
+    raw_key(mut v, .Escape, ui.Mods {}, send(.Drop))
+    raw_key(mut v, .Enter, ui.Mods { cmd: true }, send(.Add))
+    let well = raw_style(mut v, ui.Style { bg: .Some(up.selected()), radius: R_XS })
+    raw_row(mut v, "quote", ui.Box { w: .Hug, h: .Fixed(24.0), gap: SM, align: .Center, style: well, pad: ui.Insets.xy(SM, 0.0) }) { mut v =>
+        draw_icon(mut v, "i", .ListBullets, ICON_SM, up.muted())
+        draw_text(mut v, "t", cut_to(mut v, words, up.font(.Caption, .Normal), width - SM * 3.0 - ICON_SM), .Caption, .Normal, up.ink(), up)
+    }
+    raw_col(mut v, "note", ui.Box { pad: ui.Insets.xy(SM, 0.0) }) { mut v =>
+        raw_within(mut v, width - SM * 2.0) { mut v => text_area(mut v, "area", "Note", "Add a note, or press Return to send", note, AreaSpec { min_lines: 1, max_lines: 5, enter_sends: true, bare: true }, { move ev => send(.Note { ev: move ev }) }) }
+    }
+    raw_row(mut v, "acts", ui.Box { gap: XS, align: .Center }) { mut v =>
+        for i in 0..presets.len() { button(mut v, "preset-${i}", presets[i], .None, ButtonSpec {}, send(.Preset { i })) }
+        raw_space(mut v)
+        icon_button(mut v, "add", "Add to the message", .Add, ButtonSpec { kind: .Ghost }, send(.Add))
+        icon_button(mut v, "send", "Send", .ArrowUp, ButtonSpec { kind: .Primary }, send(.Note { ev: .Submit }))
+    }
+}
+
+/// One message the reader sent, as a mark on a [[message_finder]].
+@derive(Eq)
+pub struct Turn {
+    words: str
+    time: str = ""
+    /// Only for a turn that failed, waits or runs.
+    tone: Option<Tone> = .None
+    /// A search matched it.
+    found: bool = false
+    added: u64 = 0
+    removed: u64 = 0
+}
+
+/// Where the reader is in a conversation. Scroll to turn `at` when it changes.
+@derive(Copy, Eq)
+pub struct Finder {
+    at: u64 = 0
+    /// Where the reader was before the strip took them elsewhere.
+    was: Option<u64> = .None
+    /// Where the pointer is on the strip, and whether it is down.
+    y: Option<f32> = .None
+    held: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum FinderEvent { Point { y: f32, i: u64 }, Press { i: u64 }, Release, Step { to: u64 }, Back }
+
+pub fn Finder.apply(mut f: Finder, ev: FinderEvent) {
+    match ev {
+        .Point { y, i } => { f.y = .Some(y); if f.held { f.at = i } }
+        .Press { i } => { f.leave(); f.held = true; f.at = i }
+        .Release => f.held = false
+        .Step { to } => { f.leave(); f.at = to }
+        .Back => { if f.was is .Some(i) { f.at = i }; f.was = .None; f.held = false }
+    }
+}
+
+priv fn Finder.leave(mut f: Finder) { if f.was is .None { f.was = .Some(f.at) } }
+
+/// How far apart the marks stand while there is room, and how far the lens reaches.
+priv const TURN_GAP: f32 = 8.0
+priv const LENS: f32 = 56.0
+
+/// Where mark `i` of `n` stands on a strip `h` tall. Once they no longer fit a step apart, a lens
+/// spreads those near the pointer, and those at its edge stay where they are.
+priv fn turn_y(i: u64, n: u64, h: f32, lens: Option<f32>) -> f32 {
+    let step = std.num.min<f32>(TURN_GAP, h / std.num.max<u64>(n, 1).to_f32())
+    let y = (i.to_f32() + 0.5) * step
+    if lens is .Some(p) && step < TURN_GAP {
+        let d = (y - p) / LENS
+        let far = std.f32.abs(d)
+        if far < 1.0 { return p + (if d < 0.0 { -LENS } else { LENS }) * (3.0 * far / (2.0 * far + 1.0)) }
+    }
+    y
+}
+
+/// The mark nearest to `y`, as the lens there shows them.
+priv fn turn_at(y: f32, n: u64, h: f32) -> u64 {
+    let best: u64 = 0
+    let off: f32 = 100_000.0
+    for i in 0..n { let d = std.f32.abs(turn_y(i, n, h, .Some(y)) - y); if d < off { off = d; best = i } }
+    best
+}
+
+/// A strip of marks for the edge of a conversation, one per message the reader sent. A turn that
+/// failed, waits or runs keeps the colour of its status, and a match of a search is blue. Under
+/// the pointer a card shows the message; a click goes there and a drag scrubs. With the strip
+/// focused Up and Down step, and Escape goes back to where the reader was, as the arrow under the
+/// strip does.
+pub fn message_finder<Msg>(mut v: Page<Msg>, key: str, turns: [Turn], f: Finder, h: Span, send: |FinderEvent| -> Msg) {
+    let look = v.look
+    let n = turns.len()
+    if n == 0 { return }
+    let tall = std.num.min<f32>(h.pt(), n.to_f32() * TURN_GAP)
+    let w: f32 = 24.0
+    raw_col(mut v, key, ui.Box { w: .Fixed(w), gap: XS }) { mut v =>
+        raw_stack(mut v, "strip", ui.Box.fixed(w, tall)) { mut v =>
+            let over = f.held || raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+            hit(mut v, "Messages, ${f.at + 1} of ${n}", R_SM, send(.Release))
+            raw_on_key(mut v, .Up, ui.Mods {}, send(.Step { to: if f.at > 0 { f.at - 1 } else { 0 } }))
+            raw_on_key(mut v, .Down, ui.Mods {}, send(.Step { to: std.num.min<u64>(f.at + 1, n - 1) }))
+            raw_on_key(mut v, .Escape, ui.Mods {}, send(.Back))
+            raw_on_input(mut v) { move e =>
+                let y = std.num.max<f32>(std.num.min<f32>(e.y, tall), 0.0)
+                match e.kind {
+                    .Move => .Send(send(.Point { y, i: turn_at(y, n, tall) }))
+                    .Down { button, .. } => if button is .Left { .Send(send(.Press { i: turn_at(y, n, tall) })) } else { .Pass }
+                    .Up { .. } | .Cancel => .Send(send(.Release))
+                    _ => .Pass
+                }
+            }
+            let lens: Option<f32> = if over { f.y } else { .None }
+            let lit: Option<u64> = if lens is .Some(y) { .Some(turn_at(y, n, tall)) } else { .None }
+            for i in 0..n {
+                let t: view Turn = turns[i]
+                let y = turn_y(i, n, tall, lens)
+                let long: f32 = if lit == .Some(i) { 16.0 } else if i == f.at { LG } else { MD }
+                let len = raw_spring(mut v, "len${i}", long, FAST)
+                let ink = if t.found { look.accent_ink() } else if t.tone is .Some(x) { x.ink(look) } else if i == f.at || lit == .Some(i) { look.ink() } else { look.muted() }
+                let quiet = !t.found && t.tone is .None && i != f.at && lit != .Some(i)
+                let st = raw_style(mut v, ui.Style { bg: .Some(ink), opacity: if quiet { 0.5 } else { 1.0 }, transition: .Curve(FAST.enter) })
+                raw_row_ix(mut v, i, ui.Box { h: .Fill, justify: .End, pad: ui.Insets { top: std.num.max<f32>(y - HAIR, 0.0), right: XS, ..ui.Insets.zero() } }) { mut v =>
+                    raw_decorative(mut v)
+                    raw_rect(mut v, "r", ui.Box { style: st, ..ui.Box.fixed(std.num.max<f32>(len, XXS), XXS) })
+                }
+            }
+            let open = resting(mut v, "rest", lit is .Some(_))
+            let grow = opening(mut v, "grow", open && lit is .Some(_))
+            if open && lit is .Some(i) {
+                let up = look.float()
+                let top = raw_spring(mut v, "card-y", turn_y(i, n, tall, lens), FAST)
+                let st = raw_style(mut v, arriving(grow))
+                // It hangs by its right end from the left edge of the strip.
+                raw_row(mut v, "card", ui.Box { style: st, w: .Fixed(0.0), h: .Hug, justify: .End, pad: ui.Insets { top: std.num.max<f32>(top - XL, 0.0), ..ui.Insets.zero() } }) { mut v =>
+                    floating(mut v, FloatSpec { width: 264.0, pad: LG, gap: SM, radius: R_LG, grow }, up) { mut v => turn_face(mut v, turns[i], up) }
+                }
+            }
+        }
+        if f.was is .Some(_) {
+            let come = raw_style(mut v, ui.Style { fade_enter: true, transition: .Curve(FAST.enter) })
+            raw_row(mut v, "back", ui.Box { style: come }) { mut v => tap(mut v, "go", "Back to where you were", .Undo, look.muted(), send(.Back)) }
+        }
+    }
+}
+
+/// The strip of a [[message_finder]], the card it opens, and the way back.
+pub fn finder_id(id: Id) -> Id { id.child("strip").child("hit") }
+pub fn finder_card(id: Id) -> Id { id.child("strip").child("card").child("float") }
+pub fn finder_back(id: Id) -> Id { id.child("back").child("go").child("hit") }
+
+priv fn turn_face<Msg>(mut v: Page<Msg>, t: Turn, up: Look) {
+    draw_prose(mut v, "words", t.words, .Body, up.ink(), up)
+    raw_row(mut v, "foot", ui.Box { h: .Fixed(XL), gap: SM, align: .Center }) { mut v =>
+        if t.tone is .Some(x) { tone_mark(mut v, "mark", x, 14.0, up) }
+        draw_text(mut v, "time", t.time, .Caption, .Normal, up.muted(), up)
+        raw_space(mut v)
+        if t.added + t.removed > 0 { line_counts(mut v, "lines", t.added, t.removed) }
+    }
+}

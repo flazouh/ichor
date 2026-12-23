@@ -1,0 +1,178 @@
+/// The closed scales. Every distance, corner, tint and size in the system is one of these names,
+/// and an app can only pass the names, so there is no way to write a value between two steps.
+namespace ichor
+
+/// The distance between two things, or from an edge to what it holds.
+@derive(Copy, Eq, Show, ui.Choice)
+pub enum Space { None, Hair, Xxs, Xs, Sm, Md, Lg, Xl, Xxl, Xxxl }
+
+/// The same steps in points, for the parts themselves.
+priv const HAIR: f32 = 1.0
+priv const XXS: f32 = 2.0
+priv const XS: f32 = 4.0
+priv const SM: f32 = 6.0
+priv const MD: f32 = 8.0
+priv const LG: f32 = 12.0
+priv const XL: f32 = 16.0
+priv const XXL: f32 = 24.0
+priv const XXXL: f32 = 32.0
+
+pub const SPACES: [Space; 10] = [.None, .Hair, .Xxs, .Xs, .Sm, .Md, .Lg, .Xl, .Xxl, .Xxxl]
+
+pub fn Space.pt(s: Space) -> f32 {
+    match s {
+        .None => 0.0, .Hair => HAIR, .Xxs => XXS, .Xs => XS, .Sm => SM
+        .Md => MD, .Lg => LG, .Xl => XL, .Xxl => XXL, .Xxxl => XXXL
+    }
+}
+
+/// How round a shape is. What sits inside a rounded shape takes the next step down.
+@derive(Copy, Eq, Show, ui.Choice)
+pub enum Corner { Xs, Sm, Md, Lg, Xl }
+
+priv const R_XS: f32 = 4.0
+priv const R_SM: f32 = 6.0
+priv const R_MD: f32 = 8.0
+priv const R_LG: f32 = 12.0
+priv const R_XL: f32 = 16.0
+
+pub const CORNERS: [Corner; 5] = [.Xs, .Sm, .Md, .Lg, .Xl]
+
+pub fn Corner.pt(c: Corner) -> f32 {
+    match c { .Xs => R_XS, .Sm => R_SM, .Md => R_MD, .Lg => R_LG, .Xl => R_XL }
+}
+
+/// How far a fill stands out from the surface under it, weakest first. States and quiet shapes
+/// are all steps of this one ladder.
+@derive(Copy, Eq, Show, ui.Choice)
+pub enum Tint { Hover, Field, FieldHot, Selected, Fill, Well, Press, Bold }
+
+pub const TINTS: [Tint; 8] = [.Hover, .Field, .FieldHot, .Selected, .Fill, .Well, .Press, .Bold]
+
+/// White over a dark surface, and black over a light one.
+fn Tint.strength(t: Tint) -> (f32, f32) {
+    match t {
+        .Hover => (0.06, 0.04)
+        .Field => (0.07, 0.055)
+        .FieldHot => (0.09, 0.075)
+        .Selected => (0.10, 0.07)
+        .Fill => (0.14, 0.10)
+        .Well => (0.20, 0.16)
+        .Press => (0.24, 0.20)
+        .Bold => (0.27, 0.26)
+    }
+}
+
+/// How wide or tall something is, when neither its content nor its container decides.
+@derive(Copy, Eq, Show, ui.Choice)
+pub enum Span { Fill, Hug, Xxs, Xs, Sm, Md, Lg, Xl, Xxl }
+
+pub fn Span.pt(s: Span) -> f32 {
+    match s { .Fill | .Hug => 0.0, .Xxs => 104.0, .Xs => 160.0, .Sm => 200.0, .Md => 280.0, .Lg => 400.0, .Xl => 520.0, .Xxl => 640.0 }
+}
+
+fn Span.sizing(s: Span) -> ui.Sizing { match s { .Fill => .Fill, .Hug => .Hug, _ => .Fixed(s.pt()) } }
+
+/// Where children go when there is room to spare.
+@derive(Copy, Eq, Show, ui.Choice)
+pub enum Place { Start, Center, End, Apart }
+
+fn Place.across(p: Place) -> ui.Align { match p { .Start | .Apart => .Start, .Center => .Center, .End => .End } }
+fn Place.along(p: Place) -> ui.Justify { match p { .Start => .Start, .Center => .Center, .End => .End, .Apart => .SpaceBetween } }
+
+/// How something moves. The bigger the thing, the slower the spring, and exits are a tier quicker.
+/// The parts pick these on their own; an app never chooses one.
+@derive(Copy, Eq, Show, ui.Choice)
+pub enum Motion { Fast, Moderate, Reveal, Slow }
+
+pub const MOTIONS: [Motion; 4] = [.Fast, .Moderate, .Reveal, .Slow]
+
+fn Motion.token(m: Motion) -> ui.motion.Token {
+    match m { .Fast => FAST, .Moderate => MODERATE, .Reveal => REVEAL, .Slow => SLOW }
+}
+
+/// Passes 0.9 after 200 ms, the rest before a tooltip shows.
+priv const WAIT: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.323, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 0.01, bounce: 0.0 }
+}
+
+/// Falls below a tenth after 300 ms, for what stays a moment after it was used.
+priv const HOLD: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.485, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 0.485, bounce: 0.0 }
+}
+
+/// No travel at all, for something that must already be in place when it shows.
+priv const AT_ONCE: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.01, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 0.01, bounce: 0.0 }
+}
+/// A mark being taken off, twice as quick as it was drawn.
+priv const WIPE: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.04, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 0.04, bounce: 0.0 }
+}
+
+/// For parts that share one bubble: it passes a half after 200 ms, and holds above a half for
+/// 150 ms once the pointer has left, so the bubble lives through the way to the next part.
+priv const SHARED: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.749, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 0.562, bounce: 0.0 }
+}
+
+/// For what opens under a resting pointer: half way 100 ms after it comes, and half gone 150 ms
+/// after it leaves.
+priv const REST: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.3745, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 0.562, bounce: 0.0 }
+}
+
+/// Stays above a half for 200 ms, for what waits until a pick was seen landing.
+priv const LANDS: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.01, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 0.749, bounce: 0.0 }
+}
+
+/// The box of a checkbox and the ring of a radio.
+priv const MARK: f32 = 14.0
+
+/// The four sizes an icon comes in, in points.
+priv const ICON_SM: f32 = 12.0
+priv const ICON_MD: f32 = 16.0
+priv const ICON_LG: f32 = 18.0
+priv const ICON_XL: f32 = 20.0
+
+/// A pile that something landed on out of sight: it hops and settles.
+priv const RECOIL: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.42, bounce: 0.3 }
+    exit: ui.motion.Spring { duration: 0.16, bounce: 0.0 }
+}
+
+/// Text that comes in at a steady pace. It chases a point [[AHEAD]] letters on, and a spring that
+/// follows something at a fixed distance moves at a fixed speed: here about 90 letters a second.
+priv const PACE: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.84, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 0.16, bounce: 0.0 }
+}
+priv const AHEAD: f32 = 24.0
+
+/// How many times as fast as Glaze's the agent mark moves.
+priv const MARK_PACE: f32 = 4.0
+/// The mark goes from one state to the next in about 300 ms, half of what Glaze takes.
+priv const MARK_CHANGE: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.14, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 0.14, bounce: 0.0 }
+}
+
+/// So slow that it stands still: keeps a number for as long as a change lasts.
+priv const KEPT: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 4000.0, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 4000.0, bounce: 0.0 }
+}
+
+/// There on the very next frame.
+priv const TAKEN: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.0005, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 0.0005, bounce: 0.0 }
+}

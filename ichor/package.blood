@@ -1,0 +1,14 @@
+/// `ichor`: a sealed design system for Blood's native UI.
+Package {
+    name: "ichor"
+    version: "0.2.0"
+    ffi: Ffi {
+        symbols: ["ichor_system_is_dark", "ichor_app_is_seen"]
+        common: Link { c_sources: ["native/theme.c"] }
+        macos: Link { frameworks: ["CoreFoundation"] }
+    }
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true },
+    ]
+}

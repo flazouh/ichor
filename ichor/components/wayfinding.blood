@@ -1,0 +1,532 @@
+/// Parts that say where the reader is and take them elsewhere.
+namespace ichor
+
+@derive(Eq)
+pub struct Crumb { label: str, icon: Option<Icon> = .None }
+
+/// The way to this page. When it is wider than `width`, steps from the second on move into a
+/// menu behind an ellipsis; the first and the last always stay. The menu opens while the pointer
+/// rests on it, and a click keeps it open: `p` is that state.
+pub fn breadcrumb<Msg>(mut v: Page<Msg>, key: str, crumbs: [Crumb], p: Popup, change: |move PopupEvent| -> Msg, pick: |u64| -> Msg) {
+    let look = v.look
+    let width = v.room
+    let n = crumbs.len()
+    if n == 0 { return }
+    let h: f32 = 24.0
+    let arrow: f32 = 16.0
+    let wide: Vec<f32> = []
+    let total: f32 = 0.0
+    for i in 0..n {
+        let w = crumb_width(mut v, crumbs[i], i + 1 < n, look)
+        wide.push(w)
+        total += w
+    }
+    let more: f32 = 32.0 + arrow
+    let hidden: u64 = 0
+    while total + (if hidden > 0 { more } else { 0.0 }) > width && hidden + 2 < n {
+        hidden += 1
+        total -= wide[hidden]
+    }
+    raw_stack(mut v, key, ui.Box { w: .Fixed(total + if hidden > 0 { more } else { 0.0 }), h: .Fixed(h) }) { mut v =>
+        let list = raw_scope_id(v).child("steps")
+        let at = ui.Rect.zero()
+        let lit = false
+        let tip: Option<Tip> = .None
+        let x: f32 = 0.0
+        for i in 0..n {
+            if i >= 1 && i <= hidden {
+                if i == 1 {
+                    if raw_hover_within(mut v, list.child("more").child("b")) || p.open { lit = true; at = ui.Rect.new(x, 0.0, 32.0, h) }
+                    x += more
+                }
+                continue
+            }
+            let own = wide[i] - if i + 1 < n { arrow } else { 0.0 }
+            if raw_is_hovered(mut v, list.index(i).child("b").child("hit")) {
+                lit = true
+                at = ui.Rect.new(x, 0.0, own, h)
+                if raw_measure_text(mut v, crumbs[i].label, look.font(.Body, .Normal)) + 1.0 > CRUMB_MAX { tip = .Some(Tip { at, text: crumbs[i].label.clone(), ix: i }) }
+            }
+            x += wide[i]
+        }
+        glide(mut v, "lit", lit, at, 6.0, look.hover(), FAST)
+        raw_row(mut v, "steps", ui.Box { h: .Fill }) { mut v =>
+            for i in 0..n {
+                if i >= 1 && i <= hidden { continue }
+                if i == hidden + 1 && hidden > 0 { more_crumbs(mut v, crumbs, hidden, p, h, look, change, pick) }
+                let last = i + 1 == n
+                raw_row_ix(mut v, i, ui.Box { w: .Fixed(wide[i]), h: .Fill, align: .Center }) { mut v =>
+                    raw_stack(mut v, "b", ui.Box { h: .Fill }) { mut v =>
+                        hit(mut v, crumbs[i].label, R_SM, pick(i))
+                        let on = last || raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+                        let ink = if on { look.ink() } else { look.muted() }
+                        raw_row(mut v, "face", ui.Box { h: .Fill, gap: SM, align: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+                            raw_decorative(mut v)
+                            if crumbs[i].icon is .Some(mark) { draw_icon(mut v, "icon", mark, ICON_MD, ink) }
+                            draw_text(mut v, "t", cut_to(mut v, crumbs[i].label, look.font(.Body, .Normal), CRUMB_MAX), .Body, .Normal, ink, look)
+                        }
+                    }
+                    if !last { between(mut v, arrow, look) }
+                }
+            }
+        }
+        shared_tip(mut v, tip, false, look)
+    }
+}
+
+priv fn between<Msg>(mut v: Page<Msg>, size: f32, look: Look) {
+    draw_icon(mut v, "sep", .ChevronRight, size, look.muted())
+}
+
+/// A longer name ends in an ellipsis and says itself in full in a tooltip.
+priv const CRUMB_MAX: f32 = 160.0
+
+priv fn crumb_width<Msg>(mut v: Page<Msg>, c: Crumb, more: bool, look: Look) -> f32 {
+    std.num.min<f32>(std.f32.ceil(raw_measure_text(mut v, c.label, look.font(.Body, .Normal))) + 1.0, CRUMB_MAX) + 16.0 + (if c.icon is .None { 0.0 } else { 20.0 }) + if more { 16.0 } else { 0.0 }
+}
+
+priv fn more_crumbs<Msg>(mut v: Page<Msg>, crumbs: [Crumb], hidden: u64, p: Popup, h: f32, look: Look, change: |move PopupEvent| -> Msg, pick: |u64| -> Msg) {
+    raw_row(mut v, "more", ui.Box { w: .Fixed(48.0), h: .Fill, align: .Center }) { mut v =>
+        raw_stack(mut v, "b", ui.Box { h: .Fill }) { mut v =>
+            hit(mut v, "${hidden} hidden steps", R_SM, change(.Toggle))
+            raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                raw_decorative(mut v)
+                draw_icon(mut v, "dots", .More, ICON_MD, look.muted())
+            }
+            let over = raw_hover_within(mut v, raw_scope_id(v))
+            let open = resting(mut v, "rest", over) || p.open
+            raw_describe(mut v, 0, "")
+            let grow = opening(mut v, "grow", open)
+            if open {
+                let up = look.float()
+                let items: Vec<MenuItem> = []
+                let rows: Vec<u64> = []
+                for i in 1..=hidden { rows.push(items.len()); items.push(MenuItem { label: crumbs[i].label.clone(), icon: crumbs[i].icon }) }
+                panel(mut v, .Bottom, h, Span.Sm.pt(), grow, up) { mut v =>
+                    raw_key(mut v, .Escape, ui.Mods {}, change(.Close))
+                    menu_rows(mut v, "menu", items, rows, p, ListLook { width: Span.Sm.pt() }, "", up, { _i => false }, { move e => match e { .Pick { i } => pick(i + 1), .Popup { ev } => change(move ev) } })
+                }
+            }
+        }
+        between(mut v, 16.0, look)
+    }
+}
+
+@derive(Eq)
+pub struct Tool {
+    label: str
+    icon: Icon
+    combo: str = ""
+    on: bool = false
+    disabled: bool = false
+    /// A short line stands before this one.
+    apart: bool = false
+}
+
+pub fn tool_id(bar: Id, i: u64) -> Id { bar.child("tools").index(i).child("cell").child("hit") }
+
+/// Icon buttons in a row, under one gliding highlight. Left and Right send `focus` with the next
+/// tool that is not disabled: give [[tool_id]] the focus there.
+pub fn toolbar<Msg>(mut v: Page<Msg>, key: str, tools: [Tool], press: |u64| -> Msg, focus: |u64| -> Msg) {
+    let look = v.look
+    let side = look.metrics().control
+    let r = look.metrics().radius
+    let x_of: Vec<f32> = []
+    let x: f32 = 0.0
+    for i in 0..tools.len() {
+        if tools[i].apart && i > 0 { x += 9.0 }
+        x_of.push(x)
+        x += side + SEAM
+    }
+    raw_stack(mut v, key, ui.Box.fixed(x - SEAM, side)) { mut v =>
+        let list = raw_scope_id(v)
+        let lit: Option<u64> = .None
+        for i in 0..tools.len() { if raw_is_hovered(mut v, tool_id(Id { raw: list }, i).raw) { lit = .Some(i) } }
+        let warm = match lit { .Some(i) => !tools[i].on, .None => false }
+        let at = match lit { .Some(i) => x_of[i], .None => 0.0 }
+        glide(mut v, "lit", warm, ui.Rect.new(at, 0.0, side, side), r, look.hover(), FAST)
+        for i in 0..tools.len() {
+            glide_ix(mut v, i, tools[i].on, ui.Rect.new(x_of[i], 0.0, side, side), r, look.tint(.Fill))
+            if tools[i].apart && i > 0 {
+                let line = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Fill)), radius: HAIR })
+                raw_col_at(mut v, "line", i, ui.Box { h: .Fill, justify: .Center, pad: ui.Insets { left: x_of[i] - SM, ..ui.Insets.zero() } }) { mut v =>
+                    raw_rect(mut v, "r", ui.Box { w: .Fixed(HAIR), h: .Fixed(side * 0.55), style: line })
+                }
+            }
+        }
+        raw_stack(mut v, "tools", ui.Box { h: .Fill }) { mut v =>
+            for i in 0..tools.len() {
+                raw_row_ix(mut v, i, ui.Box { h: .Fill, pad: ui.Insets { left: x_of[i], ..ui.Insets.zero() } }) { mut v =>
+                    tool_face(mut v, tools, i, side, lit == .Some(i), look, press, focus)
+                }
+            }
+        }
+        let tip: Option<Tip> = match lit { .Some(i) => .Some(Tip { at: ui.Rect.new(x_of[i], 0.0, side, side), text: tools[i].label.clone(), combo: tools[i].combo.clone(), ix: i }), .None => .None }
+        shared_tip(mut v, tip, false, look)
+    }
+}
+
+priv fn glide_ix<Msg>(mut v: Page<Msg>, i: u64, on: bool, at: ui.Rect, radius: f32, color: ui.Color) {
+    raw_stack_at(mut v, "on", i, ui.Box { h: .Fill }) { mut v => glide(mut v, "g", on, at, radius, color, FAST) }
+}
+
+priv fn tool_face<Msg>(mut v: Page<Msg>, tools: [Tool], i: u64, side: f32, lit: bool, look: Look, press: |u64| -> Msg, focus: |u64| -> Msg) {
+    let t: view Tool = tools[i]
+    let n = tools.len()
+    raw_stack(mut v, "cell", ui.Box.fixed(side, side)) { mut v =>
+        if t.disabled { raw_describe(mut v, ui.DISABLED, t.label) } else {
+            hit(mut v, t.label, look.metrics().radius, press(i))
+            raw_describe(mut v, if t.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            raw_on_key(mut v, .Right, ui.Mods {}, focus(next_tool(tools, i, n, true)))
+            raw_on_key(mut v, .Left, ui.Mods {}, focus(next_tool(tools, i, n, false)))
+            raw_on_key(mut v, .Home, ui.Mods {}, focus(next_tool(tools, n - 1, n, true)))
+            raw_on_key(mut v, .End, ui.Mods {}, focus(next_tool(tools, 0, n, false)))
+        }
+        let ink = if t.disabled { look.faded() } else if lit || t.on { look.ink() } else { look.muted() }
+        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            raw_decorative(mut v)
+            draw_icon(mut v, "icon", t.icon, ICON_MD, ink)
+        }
+    }
+}
+
+priv fn next_tool(tools: [Tool], from: u64, n: u64, right: bool) -> u64 {
+    let at = wrap_step(from, n, right)
+    for _ in 0..n { if !tools[at].disabled { return at }; at = wrap_step(at, n, right) }
+    from
+}
+
+@derive(Eq)
+pub struct Heading { label: str, level: u64 = 1 }
+
+/// The sections of a long page as short bars at its edge. With the pointer on them they open
+/// into the list of titles. The engine cannot tell where a page is scrolled to, so say which
+/// section is `current`.
+pub fn table_of_contents<Msg>(mut v: Page<Msg>, key: str, heads: [Heading], current: u64, pick: |u64| -> Msg) {
+    let look = v.look
+    let n = heads.len()
+    let pitch: f32 = 12.0
+    let row: f32 = 26.0
+    let me = raw_scope_id(v).child(key)
+    let over = raw_hover_within(mut v, me)
+    let open = resting(mut v, "${key}-rest", over)
+    // The row the pointer came in on. The list opens round it and stays there.
+    let from = std.num.min<u64>(std.num.max<f32>((match raw_memo(v, me.child("from")) { .Some(m) => m.at, .None => 0.0 }) / pitch, 0.0).to_u64(), n - 1)
+    raw_stack(mut v, key, ui.Box.fixed(28.0, n.to_f32() * pitch)) { mut v =>
+        hit(mut v, "Contents, ${heads[current].label}", R_XS, pick(current))
+        raw_on_input_note(mut v) { move e => if e.kind is .Move && !open { .Some(Memo { id: me.child("from"), at: e.y }) } else { .None } }
+        raw_describe(mut v, if open { ui.EXPANDED } else { 0 }, "")
+        raw_col(mut v, "bars", ui.Box { h: .Fill, pad: ui.Insets.xy(SM, 0.0) }) { mut v =>
+            raw_decorative(mut v)
+            for i in 0..n {
+                raw_row_ix(mut v, i, ui.Box { h: .Fixed(pitch), align: .Center }) { mut v =>
+                    let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Bold)), radius: HAIR })
+                    raw_rect(mut v, "bar", ui.Box { w: .Fixed(bar_w(heads[i].level)), h: .Fixed(XXS), style: st })
+                }
+            }
+        }
+        toc_mark(mut v, heads, current, pitch, look)
+        let grow = opening(mut v, "grow", open)
+        if open {
+            let up = look.float()
+            let wide: f32 = 128.0
+            for t in heads { wide = std.num.max<f32>(wide, raw_measure_text(mut v, t.label, look.font(.Body, .Semibold)) + 24.0 + (t.level - 1).to_f32() * 12.0) }
+            wide = std.num.min<f32>(std.f32.ceil(wide), 280.0)
+            let tall = n.to_f32() * row
+            // Beside the bars and touching them: a panel over the pointer would take the hover away
+            // from the bars that hold it open.
+            let st = raw_style(mut v, ui.Style { enter_dy: 0.0, ..arriving(grow) })
+            let (a, b) = (from.to_f32() + 0.5, (n - from).to_f32() - 0.5)
+            let born = ui.Insets { left: 0.0, top: a * (row - pitch) + LIST_PAD, right: wide, bottom: b * (row - pitch) + LIST_PAD }
+            // Hung by its foot, because a pad cannot lift it above the first bar.
+            raw_col(mut v, "drop", ui.Box { style: st, w: .Fixed(0.0), h: .Fixed(a * pitch + b * row + LIST_PAD), justify: .End, pad: ui.Insets { left: XXL, ..ui.Insets.zero() } }) { mut v =>
+                floating(mut v, FloatSpec { width: wide + LIST_PAD * 2.0, radius: R_LG, grow, born: .Some(born) }, up) { mut v =>
+                    raw_stack(mut v, "list", ui.Box { h: .Fixed(tall) }) { mut v => contents_list(mut v, heads, current, row, up, pick) }
+                }
+            }
+        }
+    }
+}
+
+priv fn bar_w(level: u64) -> f32 { match level { 1 => 16.0, 2 => 12.0, _ => 6.0 } }
+
+/// The mark on the current bar. Its leading end gets there first and its trailing end follows, so
+/// on the way it stretches over the bars it passes.
+priv fn toc_mark<Msg>(mut v: Page<Msg>, heads: [Heading], current: u64, pitch: f32, look: Look) {
+    let y = (current.to_f32() + 0.5) * pitch
+    let lead = raw_spring(mut v, "mark-lead", y, MODERATE)
+    let trail = raw_spring(mut v, "mark-trail", y, SLOW)
+    let w = raw_spring(mut v, "mark-w", bar_w(heads[current].level), MODERATE)
+    let top = std.num.min<f32>(lead, trail)
+    let tall = std.f32.abs(lead - trail) + XXS
+    let ink = look.ink()
+    raw_canvas_static(mut v, "mark", ui.Size { w: 28.0, h: heads.len().to_f32() * pitch }) { mut c => c.line(ui.canvas.Pt.new(SM, top - HAIR + tall * 0.5), ui.canvas.Pt.new(SM + w, top - HAIR + tall * 0.5), ui.canvas.StrokeStyle { width: tall, ink }) }
+    raw_decorative(mut v)
+}
+
+priv fn contents_list<Msg>(mut v: Page<Msg>, heads: [Heading], current: u64, row: f32, up: Look, pick: |u64| -> Msg) {
+    let list = raw_scope_id(v)
+    let lit: Option<u64> = .None
+    for i in 0..heads.len() { if raw_is_hovered(mut v, list.child("rows").index(i).child("hit")) { lit = .Some(i) } }
+    glide(mut v, "lit", lit is .Some(_), ui.Rect.new(0.0, (lit ?? 0).to_f32() * row + 1.0, 0.0, row - 2.0), up.metrics().radius, up.hover(), FAST)
+    raw_col(mut v, "rows", ui.Box { h: .Fill }) { mut v => contents_rows(mut v, heads, current, lit, row, up, pick) }
+}
+
+/// The id of one title in an open [[table_of_contents]].
+pub fn contents_id(toc: Id, i: u64) -> Id { toc.child("drop").child("float").child("panel").child("list").child("rows").index(i).child("hit") }
+
+priv fn contents_rows<Msg>(mut v: Page<Msg>, heads: [Heading], current: u64, lit: Option<u64>, row: f32, up: Look, pick: |u64| -> Msg) {
+    for i in 0..heads.len() {
+        raw_stack_ix(mut v, i, ui.Box { h: .Fixed(row) }) { mut v =>
+            hit(mut v, heads[i].label, up.metrics().radius, pick(i))
+            raw_describe(mut v, if i == current { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: MD + (heads[i].level - 1).to_f32() * 12.0, top: 0.0, right: MD, bottom: 0.0 } }) { mut v =>
+                raw_decorative(mut v)
+                draw_text(mut v, "t", heads[i].label, .Body, if i == current { .Semibold } else { .Normal }, if i == current || lit == .Some(i) { up.ink() } else { up.muted() }, up)
+            }
+        }
+    }
+}
+
+/// Where a reader is in a short set of pages. The current dot is a pill; `progress` from 0 to 1
+/// fills it, for pages that turn by themselves. Keep it at 1 when they do not.
+pub fn carousel_dots<Msg: std.Clone>(mut v: Page<Msg>, key: str, n: u64, at: u64, progress: f32, pick: |u64| -> Msg) {
+    let to: Vec<Msg> = []
+    for i in 0..n { to.push(pick(i)) }
+    draw_dots(mut v, key, at, progress, to)
+}
+
+/// One dot for each of `to`, the messages they send.
+priv fn draw_dots<Msg: std.Clone>(mut v: Page<Msg>, key: str, at: u64, progress: f32, to: [Msg]) {
+    let n = to.len()
+    let look = v.look
+    let pitch: f32 = 18.0
+    raw_stack(mut v, key, ui.Box.fixed(n.to_f32() * pitch + 18.0, pitch)) { mut v =>
+        let list = raw_scope_id(v)
+        let lit: Option<u64> = .None
+        for i in 0..n { if raw_is_hovered(mut v, list.index(i).child("b").child("hit")) { lit = .Some(i) } }
+        glide(mut v, "lit", lit is .Some(_), ui.Rect.new(dot_x(lit ?? 0, at), 0.0, if lit == .Some(at) { 36.0 } else { 18.0 }, 18.0), R_MD, look.hover(), FAST)
+        for i in 0..n {
+            raw_stack_at(mut v, "dot", i, ui.Box { h: .Fill }) { mut v =>
+                glide(mut v, "g", true, ui.Rect.new(dot_x(i, at) + 6.0, 6.0, if i == at { 24.0 } else { 6.0 }, 6.0), R_XS, look.tint(.Press), MODERATE)
+            }
+        }
+        glide(mut v, "fill", true, ui.Rect.new(dot_x(at, at) + 6.0, 6.0, 6.0 + 18.0 * ui.clamp01(progress), 6.0), R_XS, look.ink(), MODERATE)
+        for i in 0..n {
+            raw_row_ix(mut v, i, ui.Box { h: .Fill, pad: ui.Insets { left: dot_x(i, at), ..ui.Insets.zero() } }) { mut v =>
+                raw_stack(mut v, "b", ui.Box.fixed(if i == at { 36.0 } else { 18.0 }, 18.0)) { mut v =>
+                    hit(mut v, "Page ${i + 1} of ${n}", R_MD, to[i].clone())
+                    raw_describe(mut v, if i == at { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                }
+            }
+        }
+    }
+}
+
+priv fn dot_x(i: u64, at: u64) -> f32 { i.to_f32() * 18.0 + if i > at { 18.0 } else { 0.0 } }
+
+/// The state of a [[sidebar]].
+@derive(Copy, Eq)
+pub struct Rail { priv width: f32 = 240.0, shut: bool = false }
+
+@derive(Copy, Eq)
+pub enum RailEvent { Drag { x: f32 }, Toggle }
+
+priv const RAIL_MIN: f32 = 160.0
+priv const RAIL_MAX: f32 = 360.0
+
+pub fn Rail.new() -> Rail { Rail {} }
+
+pub fn Rail.width(r: Rail) -> f32 { if r.shut { 0.0 } else { r.width } }
+
+/// Dragging past the least width by a good way shuts it, and dragging back opens it again.
+pub fn Rail.apply(mut r: Rail, ev: RailEvent) {
+    match ev {
+        .Toggle => r.shut = !r.shut
+        .Drag { x } => {
+            r.shut = x < RAIL_MIN - 56.0
+            if !r.shut { r.width = std.num.clamp<f32>(x, RAIL_MIN, RAIL_MAX) }
+        }
+    }
+}
+
+/// A column beside the page. Drag its edge to size it, or throw it at the window's edge to shut
+/// it. The `[` key opens and shuts it. Shut means gone: a strip of icons would make every
+/// destination a guess. It floats out over the page while the pointer rests on the window's edge.
+/// Give `body` a call to a function of yours: it cannot hold blocks of its own.
+pub fn sidebar<Msg>(mut v: Page<Msg>, key: str, r: Rail, send: |RailEvent| -> Msg, body: |mut Page<Msg>| -> ()) {
+    let look = v.look
+    let on = look.on_strip()
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.hover()), clip_children: true })
+    let part = std.num.max<f32>(raw_spring(mut v, "${key}-open", if r.shut { 0.0 } else { 1.0 }, SLOW), 0.0)
+    // It slides with its right edge, and past its width only its fill stretches.
+    let wide = if part < 0.005 { 0.0 } else { r.width * part }
+    raw_row(mut v, key, ui.Box { w: .Hug, h: .Fill }) { mut v =>
+        if wide > 0.0 {
+            raw_row(mut v, "clip", ui.Box { w: .Fixed(wide), h: .Fill, justify: .End, style: st }) { mut v =>
+                raw_col(mut v, "column", ui.Box { w: .Fixed(r.width), h: .Fill, gap: LG, pad: ui.Insets.all(LG) }) { mut v => raw_standing(mut v, on, r.width - LG * 2.0) { mut v => body(mut v) } }
+            }
+        }
+        raw_stack(mut v, "edges", ui.Box { w: .Fixed(MD), h: .Fill }) { mut v =>
+            rail_edge(mut v, r, look, send)
+            let over = raw_hover_within(mut v, raw_scope_id(v))
+            let peek = resting(mut v, "rest", over && r.shut) && r.shut && wide == 0.0
+            let grow = opening(mut v, "grow", peek)
+            if peek {
+                let up = look.float()
+                let come = raw_style(mut v, ui.Style { enter_dy: 0.0, ..arriving(grow) })
+                raw_col(mut v, "peek", ui.Box { style: come, w: .Fixed(0.0), h: .Fill, pad: ui.Insets.all(SM) }) { mut v =>
+                    floating(mut v, FloatSpec { width: r.width, pad: LG, gap: LG, radius: R_LG, grow, tall: true, born: .Some(ui.Insets { right: r.width * 0.5, ..ui.Insets.zero() }) }, up) { mut v => body(mut v) }
+                }
+            }
+        }
+    }
+    v.room -= wide + MD
+}
+
+/// The id of the edge a [[sidebar]] is dragged by.
+pub fn rail_id(bar: Id) -> Id { bar.child("edges").child("edge").child("hit") }
+
+/// What an open [[sidebar]] holds, to point at a part of it.
+pub fn rail_body(bar: Id) -> Id { bar.child("clip").child("column") }
+/// The same while it floats over the page.
+pub fn rail_peek(bar: Id) -> Id { bar.child("edges").child("peek").child("float").child("panel") }
+
+priv fn rail_edge<Msg>(mut v: Page<Msg>, r: Rail, look: Look, send: |RailEvent| -> Msg) {
+    raw_key(mut v, .Char { ch: 91u32 }, ui.Mods {}, send(.Toggle))
+    let from = if r.shut { 0.0 } else { r.width }
+    raw_stack(mut v, "edge", ui.Box { w: .Fixed(8.0), h: .Fill }) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        hit(mut v, if r.shut { "Open the sidebar" } else { "Resize the sidebar" }, XXS, send(.Toggle))
+        raw_on_drag(mut v) { ev => if ev.kind is .Cancel | .Start { .None } else { .Some(send(.Drag { x: from + ev.x - ev.rect.x - 4.0 })) } }
+        let line = raw_style(mut v, ui.Style { bg: .Some(if warm { look.tint(.Bold) } else { ui.Color.clear() }), radius: HAIR, transition: .Curve(FAST.enter) })
+        raw_row(mut v, "line", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: MD, right: 0.0, bottom: MD } }) { mut v =>
+            raw_decorative(mut v)
+            raw_rect(mut v, "r", ui.Box { w: .Fixed(XXS), h: .Fill, style: line })
+        }
+    }
+}
+
+@derive(Eq)
+pub struct SideItem { label: str, icon: Option<Icon> = .None, hue: Option<Hue> = .None, group: str = "", count: u64 = 0
+    /// A shortcut whose caps show under the pointer. Bind it yourself with [[on_shortcut]].
+    combo: str = ""
+    /// How deep the row stands in a [[side_tree]].
+    level: u64 = 0
+}
+
+pub fn side_id(list: Id, i: u64) -> Id { list.child("rows").index(i).child("hit") }
+
+/// The rows of a [[sidebar]]: icons, group names and counts, under one highlight. Up and Down
+/// move the choice; give [[side_id]] the focus when `pick` arrives.
+pub fn side_nav<Msg>(mut v: Page<Msg>, key: str, items: [SideItem], chosen: u64, pick: |u64| -> Msg) { side_tree(mut v, key, items, chosen, [], pick) }
+
+/// Whether the row after `i` stands under it.
+priv fn holds(items: [SideItem], i: u64) -> bool { i + 1 < items.len() && items[i + 1].level > items[i].level }
+
+/// Whether every row over row `i` is open.
+priv fn on_show(items: [SideItem], open: [bool], i: u64) -> bool {
+    let level = items[i].level
+    let at = i
+    while level > 0 && at > 0 {
+        at -= 1
+        if items[at].level < level { if !(at < open.len() && open[at]) { return false }; level = items[at].level }
+    }
+    true
+}
+
+/// A [[side_nav]] whose rows can hold rows, by their `level`. `open` says which show theirs. A
+/// picked row that holds others opens or shuts, and so it does for Right and Left.
+pub fn side_tree<Msg>(mut v: Page<Msg>, key: str, items: [SideItem], chosen: u64, open: [bool], pick: |u64| -> Msg) {
+    let look = v.look
+    let m = look.metrics()
+    let pitch = m.control + SEAM
+    let ys: Vec<f32> = []
+    let tall: Vec<f32> = []
+    let y: f32 = 0.0
+    for i in 0..items.len() {
+        if side_head(items, i) { y += 28.0 + if i > 0 { 8.0 } else { 0.0 } }
+        ys.push(y)
+        tall.push(if items[i].level == 0 { pitch } else { folding(mut v, "${key}-room${i}", on_show(items, open, i), pitch) })
+        y += tall[i]
+    }
+    let shown = chosen < items.len() && on_show(items, open, chosen)
+    raw_stack(mut v, key, ui.Box { h: .Fixed(y) }) { mut v =>
+        let list = raw_scope_id(v)
+        let lit: Option<u64> = .None
+        for i in 0..items.len() { if raw_is_hovered(mut v, side_id(Id { raw: list }, i).raw) { lit = .Some(i) } }
+        glide(mut v, "lit", lit is .Some(_) && lit != .Some(chosen), ui.Rect.new(0.0, ys[lit ?? 0] + 1.0, 0.0, m.control), m.radius, look.hover(), FAST)
+        if chosen < items.len() { glide(mut v, "on", shown, ui.Rect.new(0.0, ys[chosen] + 1.0, 0.0, m.control), m.radius, look.selected(), MODERATE) }
+        raw_col(mut v, "rows", ui.Box { h: .Fill }) { mut v =>
+            for i in 0..items.len() {
+                if side_head(items, i) {
+                    raw_row_at(mut v, "head", i, ui.Box { h: .Fixed(28.0 + if i > 0 { 8.0 } else { 0.0 }), align: .End, pad: ui.Insets { left: m.row_pad, top: 0.0, right: 0.0, bottom: SM } }) { mut v =>
+                        draw_text(mut v, "t", items[i].group, .Caption, .Normal, look.muted(), look)
+                    }
+                }
+                if tall[i] < 0.5 { continue }
+                let cut = raw_style(mut v, ui.Style { clip_children: tall[i] < pitch - 0.5, opacity: ui.clamp01(tall[i] / pitch) })
+                raw_stack_ix(mut v, i, ui.Box { h: .Fixed(tall[i]), style: cut }) { mut v => side_row(mut v, items, i, chosen, open, list.child("rows"), lit == .Some(i), m, look, pick) }
+            }
+        }
+    }
+}
+
+priv fn side_head(items: [SideItem], i: u64) -> bool { items[i].group != "" && (i == 0 || items[i - 1].group != items[i].group) }
+
+priv fn side_row<Msg>(mut v: Page<Msg>, items: [SideItem], i: u64, chosen: u64, open: [bool], rows: ui.Id, lit: bool, m: Metrics, look: Look, pick: |u64| -> Msg) {
+    let it: view SideItem = items[i]
+    let on = i == chosen
+    hit(mut v, it.label, m.radius, pick(i))
+    raw_describe(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    if items.len() > 1 {
+        for down in [true, false] {
+            let to = side_step(items, open, i, down)
+            let key: ui.KeyIn = if down { .Down } else { .Up }
+            // To pick a row that holds others is to open it, so the arrows only stop there.
+            if holds(items, to) { raw_on_key_to(mut v, key, ui.Mods {}, rows.index(to).child("hit")) } else { raw_on_key(mut v, key, ui.Mods {}, pick(to)) }
+        }
+    }
+    let wide = i < open.len() && open[i]
+    if holds(items, i) { raw_on_key(mut v, if wide { .Left } else { .Right }, ui.Mods {}, pick(i)) }
+    raw_row(mut v, "face", ui.Box { h: .Fill, gap: m.gap, align: .Center, pad: ui.Insets { left: m.row_pad + it.level.to_f32() * (m.icon + m.gap), right: m.row_pad, ..ui.Insets.zero() } }) { mut v =>
+        raw_decorative(mut v)
+        if it.icon is .Some(mark) { draw_icon(mut v, "icon", mark, m.icon, look.hued(it.hue, if on || lit { look.ink() } else { look.muted() })) }
+        steady_label(mut v, it.label, on, look)
+        raw_space(mut v)
+        if it.combo != "" {
+            let caps = raw_style(mut v, ui.Style { opacity: if lit { 1.0 } else { 0.0 }, transition: .Curve(FAST.enter) })
+            raw_row(mut v, "caps", ui.Box { w: .Hug, style: caps }) { mut v => keys(mut v, "keys", it.combo) }
+        }
+        if holds(items, i) { chevron(mut v, wide, lit, ICON_SM, look.muted()) }
+        if it.count > 0 { draw_text(mut v, "n", "${it.count}", .Caption, .Normal, look.muted(), look) }
+    }
+}
+
+/// The next row on show from row `i`, past the rows that are folded away.
+priv fn side_step(items: [SideItem], open: [bool], i: u64, down: bool) -> u64 {
+    let at = wrap_step(i, items.len(), down)
+    for _ in 0..items.len() { if on_show(items, open, at) { return at }; at = wrap_step(at, items.len(), down) }
+    i
+}
+
+/// Whose app this is, for the foot of a [[sidebar]]: their [[avatar]], the name and a line under it. A click opens what belongs to them.
+pub fn person_row<Msg>(mut v: Page<Msg>, key: str, who: Person, detail: str, move msg: Msg) {
+    let look = v.look
+    let m = look.metrics()
+    let tall: f32 = 40.0
+    raw_stack(mut v, key, ui.Box { h: .Fixed(tall) }) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        glide(mut v, "lit", warm, ui.Rect.new(0.0, 0.0, 0.0, tall), m.radius, look.hover(), FAST)
+        hit(mut v, who.name, m.radius, move msg)
+        raw_row(mut v, "face", ui.Box { h: .Fill, gap: MD, align: .Center, pad: ui.Insets.xy(m.row_pad, 0.0) }) { mut v =>
+            raw_decorative(mut v)
+            draw_avatar(mut v, "who", who, .Md, true, look)
+            raw_col(mut v, "words", ui.Box {}) { mut v =>
+                draw_text(mut v, "name", who.name, .Body, .Normal, look.ink(), look)
+                if detail != "" { draw_text(mut v, "detail", detail, .Micro, .Normal, look.muted(), look) }
+            }
+            draw_icon(mut v, "more", .ChevronUpDown, ICON_SM, look.muted())
+        }
+    }
+}

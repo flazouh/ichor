@@ -1,4 +1,4 @@
-The shapes in fluid/foundations/icons.blood come from @hugeicons/core-free-icons 4.3.0.
+The shapes in ichor/foundations/icons.blood come from @hugeicons/core-free-icons 4.3.0.
 
 MIT License
 

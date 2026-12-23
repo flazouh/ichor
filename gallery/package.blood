@@ -1,8 +1,8 @@
-/// Every part of Fluid on show. It depends on `fluid` and nothing else, as every app should.
+/// Every part of Ichor on show. It depends on `ichor` and nothing else, as every app should.
 Package {
     name: "gallery"
     version: "0.2.0"
     entry: "gallery.main"
     ffi: Ffi { symbols: [] }
-    deps: [Dep { name: "fluid", allow_ffi: true }]
+    deps: [Dep { name: "ichor", allow_ffi: true }]
 }

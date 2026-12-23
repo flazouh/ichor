@@ -1,0 +1,214 @@
+/// Every value the system draws with. Components read a `Look` and never write a raw colour,
+/// size or duration of their own.
+namespace ichor
+
+/// Three springs. The bigger the thing that moves, the slower the spring. Exits are one tier
+/// quicker, so a dismissal reads as final.
+priv const FAST: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.08, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 0.06, bounce: 0.0 }
+}
+/// Short travel that must land exactly: tabs, selections, switches.
+priv const MODERATE: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.16, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 0.12, bounce: 0.0 }
+}
+/// Large surfaces that stay on the page, such as a sidebar. What floats moves on [[REVEAL]].
+priv const SLOW: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.24, bounce: 0.12 }
+    exit: ui.motion.Spring { duration: 0.16, bounce: 0.0 }
+}
+
+@derive(Copy, Eq, Show, ui.Choice)
+pub enum Mode { Dark, Light }
+
+@derive(Copy, Eq, Show)
+pub enum Role { Display, Title, Subtitle, Body, Caption, Micro }
+
+priv const ROLES: [Role; 6] = [.Display, .Title, .Subtitle, .Body, .Caption, .Micro]
+
+@derive(Copy, Eq, Show)
+pub enum Weight { Normal, Semibold, Bold }
+
+/// The steps a control takes. There is one size of everything.
+@derive(Copy, Eq)
+priv struct Metrics {
+    /// Buttons, inputs, select triggers, tabs and list rows all share this height.
+    control: f32
+    pad_x: f32
+    row_pad: f32
+    gap: f32
+    icon: f32
+    radius: f32
+}
+
+/// The distance between two rows of one list. Each row's hit area covers half of it on each
+/// side, so what is lit is what a click hits.
+priv const SEAM: f32 = XXS
+/// Inset of a list from the container that holds it.
+priv const LIST_PAD: f32 = XS
+
+/// The theme and the surface everything is standing on. An app makes one with [[Look.new]] and
+/// gives it to the page; from there each surface hands the right one to what stands on it.
+@derive(Copy, Eq)
+pub struct Look {
+    priv mode: Mode = .Dark
+    /// 1 is the page, 8 the highest surface.
+    priv level: u64 = 1
+    /// How far the surface is tinted, for parts that stand on a filled block and not on the bare
+    /// level. Set by [[Look.on_banner]]; [[Look.raise]] clears it.
+    priv shade: f32 = 0.0
+    /// How many floating things this stands on: 0 on the page, 1 on frosted glass. Set by [[Look.float]].
+    priv depth: u64 = 0
+}
+
+pub fn Look.new(mode: Mode) -> Look { Look { mode } }
+pub fn Look.mode(l: Look) -> Mode { l.mode }
+
+/// In the dark nothing but its fill parts a card from what holds it, so two levels are 8% of white apart.
+priv const DARK_SURFACES: [u32; 8] = [0x171717, 0x202020, 0x2a2a2a, 0x323232, 0x3a3a3a, 0x404040, 0x464646, 0x4c4c4c]
+/// The reference flattens to white from level 3. A card must differ from the page by fill, so
+/// the page is one step darker here.
+priv const LIGHT_SURFACES: [u32; 8] = [0xf4f4f4, 0xfafafa, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff]
+
+priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+fn Look.surface(l: Look) -> ui.Color {
+    let bare = l.surface_at(l.level)
+    if l.shade == 0.0 { return bare }
+    ui.Color.over_srgb(bare, match l.mode { .Dark => rgb(0xffffff), .Light => rgb(0x000000) }, l.shade)
+}
+
+fn Look.surface_at(l: Look, level: u64) -> ui.Color {
+    let ix = std.num.min<u64>(std.num.max<u64>(level, 1), 8) - 1
+    match l.mode { .Dark => rgb(DARK_SURFACES[ix]), .Light => rgb(LIGHT_SURFACES[ix]) }
+}
+
+/// The same look standing `by` surfaces higher.
+fn Look.raise(l: Look, by: u64) -> Look {
+    Look { level: std.num.min<u64>(l.level + by, 8), shade: 0.0, ..l }
+}
+
+/// Main text.
+fn Look.ink(l: Look) -> ui.Color {
+    match l.mode { .Dark => rgb(0xf5f5f5), .Light => rgb(0x171717) }
+}
+
+/// Secondary text. There is no third grey. It is a step stronger than the reference's, because it
+/// has to read on glass over whatever the page holds.
+fn Look.muted(l: Look) -> ui.Color {
+    match l.mode { .Dark => rgb(0xbdbdbd), .Light => rgb(0x4d4d4d) }
+}
+
+/// A tint of the surface this look stands on, so states work at any elevation. It is opaque:
+/// the engine blends alpha in linear light, where 10% white on a dark surface comes out far
+/// brighter than the same value in CSS. On anything see-through it is thin ink of the same strength.
+fn Look.veil(l: Look, dark: f32, light: f32) -> ui.Color {
+    let to = match l.mode {
+        .Dark => ui.Color.over_srgb(l.surface(), rgb(0xffffff), dark)
+        .Light => ui.Color.over_srgb(l.surface(), rgb(0x000000), light)
+    }
+    if l.is_sheer() { thin(l.surface(), to, l.mode is .Dark) } else { to }
+}
+
+/// One step of the ladder of tints on this surface.
+fn Look.tint(l: Look, t: Tint) -> ui.Color { let (dark, light) = t.strength(); l.veil(dark, light) }
+
+fn Look.hover(l: Look) -> ui.Color { l.tint(.Hover) }
+/// The hover of what is drawn over a picture and must not hide it.
+fn Look.wash(l: Look) -> ui.Color { let bare = l.surface(); if l.is_sheer() { l.hover() } else { thin(bare, l.hover(), l.mode is .Dark) } }
+fn Look.selected(l: Look) -> ui.Color { l.tint(.Selected) }
+/// The rest fill of anything that takes input.
+fn Look.field(l: Look) -> ui.Color { l.tint(.Field) }
+fn Look.field_hot(l: Look) -> ui.Color { l.tint(.FieldHot) }
+/// Empty checkboxes, radios, switch and slider tracks.
+fn Look.well(l: Look) -> ui.Color { l.tint(.Well) }
+
+/// The label of what cannot be used.
+fn Look.faded(l: Look) -> ui.Color { ui.Color.mix_srgb(l.surface(), l.muted(), 0.7) }
+
+/// White: the label on a brand fill, and the thumb of a switch.
+priv const ON_COLOR: ui.Color = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+
+/// A solid colour under the pointer, and pressed.
+priv fn darker(c: ui.Color, steps: u64) -> ui.Color { ui.Color.mix_srgb(c, rgb(0x000000), 0.1 * steps.to_f32()) }
+
+/// The dimming behind a dialog.
+fn Look.scrim(l: Look) -> ui.Color { ui.Color.srgb(0, 0, 0, if l.mode is .Dark { 0.56 } else { 0.32 }) }
+
+/// The one brand colour. It fills the primary button and a switch that is on.
+fn Look.accent_ink(_l: Look) -> ui.Color { rgb(0x006df0) }
+
+/// The primary under the pointer.
+fn Look.accent_hot(l: Look) -> ui.Color { ui.Color.mix_srgb(l.accent_ink(), rgb(0x000000), 0.08) }
+
+/// What a marker leaves over words that are about to be copied.
+fn Look.marker(l: Look) -> ui.Color { l.accent_ink().with_alpha(0.28) }
+
+/// The fill of a banner, and of anything else that is one step off the surface it stands on.
+fn Look.banner_fill(l: Look) -> ui.Color { l.veil(0.08, 0.055) }
+
+/// Red as text: an error under a field, or the name of what cannot be undone.
+fn Look.danger_text(l: Look) -> ui.Color { rgb(match l.mode { .Dark => 0xff8a7a, .Light => 0xb01919 }) }
+
+fn Look.metrics(_l: Look) -> Metrics { Metrics { control: 28.0, pad_x: LG, row_pad: SM, gap: XS, icon: ICON_MD, radius: R_SM } }
+
+fn Look.type_pt(_l: Look, role: Role) -> f32 {
+    match role { .Display => 24.0, .Title => 15.0, .Subtitle => 13.0, .Body => 12.0, .Caption => 11.0, .Micro => 10.0 }
+}
+
+fn Look.font(l: Look, role: Role, weight: Weight) -> ui.Font {
+    let face = match weight {
+        .Normal => ui.FACE_REGULAR
+        .Semibold => ui.FACE_SEMIBOLD
+        .Bold => ui.FACE_BOLD
+    }
+    ui.Font.sized(l.type_pt(role), face)
+}
+
+/// The face that keeps figures in columns, for tables.
+fn Look.figures(l: Look) -> ui.Font { ui.Font.sized(l.type_pt(.Body), 6) }
+/// The face code is set in.
+fn Look.mono(l: Look) -> ui.Font { ui.Font.sized(l.type_pt(.Caption), 4) }
+/// The face of a run in a formatted text. The engine has no slanted one, so stress is weight too.
+priv fn manner_font(m: Manner, role: Role, heavy: bool, look: Look) -> ui.Font {
+    if m.code { look.mono() } else { look.font(role, if heavy || m.strong || m.leaning { .Semibold } else { .Normal }) }
+}
+
+/// No face at all, for a button whose label is drawn apart from it.
+priv const NO_FONT: ui.Font = ui.Font.sized(0.0, ui.FACE_REGULAR)
+
+/// The colours text comes in. A hue is never one of them: it goes in a badge or an icon.
+@derive(Copy, Eq, Show, ui.Choice)
+pub enum Ink { Main, Muted, Danger }
+
+fn Look.text_ink(l: Look, ink: Ink) -> ui.Color { match ink { .Main => l.ink(), .Muted => l.muted(), .Danger => l.danger_text() } }
+
+/// The engine's own palette, for the parts it draws itself.
+fn Look.engine_theme(l: Look) -> ui.tokens.Theme {
+    match l.mode { .Dark => .Dark, .Light => .Light }
+}
+
+/// The one card: whatever stands in a page draws its surface with this. In the dark it is a flat fill,
+/// with no line and no shadow. In the light it is white, and as white can stand on white it keeps a
+/// soft shadow. On glass it is a second, thinner pane without one, as a shadow would show through it.
+/// What floats or is held by the pointer is [[Look.solid]] or [[Look.glass]].
+fn Look.elevated(l: Look, radius: f32) -> ui.Style {
+    if l.mode is .Dark { return ui.Style { bg: .Some(if l.is_sheer() { l.lift() } else { l.surface() }), radius } }
+    if l.is_sheer() { return ui.Style { bg: .Some(l.lift()), radius, border_w: 0.5, border: .Some(l.rim()) } }
+    l.solid(radius)
+}
+
+fn Look.solid(l: Look, radius: f32) -> ui.Style {
+    let n = l.level.to_f32()
+    ui.Style {
+        bg: .Some(l.surface())
+        radius
+        shadow_blur: 2.0 * n
+        shadow_dy: 0.75 * n
+        shadow_alpha: if l.mode is .Dark { 0.22 } else { 0.10 }
+        // A shadow hardly shows on dark, so there the rim is what parts one card from the next.
+        border_w: if l.mode is .Dark { 0.5 } else { 0.0 }
+        border: if l.mode is .Dark { .Some(l.rim()) } else { .None }
+    }
+}

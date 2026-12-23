@@ -1,6 +1,6 @@
 # Component checklists
 
-What each component is in [Fluid Functionalism](https://www.fluidfunctionalism.com/), read from its own source notes, and whether `fluid` does it. Sizes are the compact ones, because compact is the only size here.
+What each component is in [Fluid Functionalism](https://www.fluidfunctionalism.com/), read from its own source notes, and whether `ichor` does it. Sizes are the compact ones, because compact is the only size here.
 
 - `[x]` it is built.
 - `[ ]` it is not built yet.

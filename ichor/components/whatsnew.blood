@@ -1,0 +1,193 @@
+/// What an app says about itself when it has changed: a [[news]] for one or a few things worth
+/// stopping for, and a [[changelog]] for everything. Both open on the sky.
+namespace ichor
+
+/// One thing that is new.
+@derive(Eq)
+pub struct NewsPage {
+    title: str
+    /// What someone can do now, in a sentence or two.
+    detail: str
+    /// An icon in place of a picture.
+    mark: Option<Icon> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum NewsEvent {
+    Back
+    Next
+    /// The one button at the end.
+    Act
+    Close
+    /// A dot was pressed.
+    Go { page: u64 }
+}
+
+/// How tall the sky is over the words.
+priv const ART: f32 = 208.0
+
+/// What is new, over the whole window: a picture on the sky, a title and why it helps. Several turn
+/// like pages, with Left and Right too, and only the last has `action`. `picture` draws page `i`
+/// small, from real parts, on a panel that answers nothing. Declare it last, as a [[sheet]].
+/// Show it once, after an update and never in the middle of something.
+/// Give `picture` a call to a function of yours: it cannot hold blocks of its own.
+@inline
+pub fn news<Msg: std.Clone>(mut v: Page<Msg>, key: str, open: bool, pages: [NewsPage], at: u64, action: str, send: |NewsEvent| -> Msg, picture: |mut Page<Msg>, u64| -> ()) {
+    let all: Vec<NewsEvent> = [.Back, .Next, .Act, .Close]
+    for i in 0..pages.len() { all.push(.Go { page: i }) }
+    let words: Vec<Msg> = []
+    for e in all { words.push(send(e)) }
+    let shut = words[3].clone()
+    sheet(mut v, key, open && at < pages.len(), .Medium, .Middle, .Xs, move shut) { mut v =>
+        let up = v.look
+        let width = v.room
+        let round = raw_style(mut v, ui.Style { radius: R_LG, clip_children: true })
+        raw_stack(mut v, "art", ui.Box { h: .Fixed(ART), style: round }) { mut v =>
+            draw_sky(mut v, "sky", width, ART)
+            let come = raw_style(mut v, turning())
+            raw_col(mut v, "on-${at}", ui.Box { h: .Fill, align: .Center, justify: .Center, style: come, pad: ui.Insets.all(XXXL) }) { mut v =>
+                if pages[at].mark is .Some(i) { draw_icon(mut v, "mark", i, 48.0, up.ink()) } else {
+                    let paper = Look { level: 3, shade: 0.0, depth: 2, ..up }
+                    let sheet_ = raw_style(mut v, ui.Style { clip_children: true, ..paper.solid(R_MD) })
+                    raw_col(mut v, "panel", ui.Box { h: .Fill, justify: .Center, style: sheet_, pad: ui.Insets.all(XL) }) { mut v =>
+                        raw_decorative(mut v)
+                        raw_standing(mut v, paper, width - XXXL * 2.0 - XL * 2.0) { mut v =>
+                            posed(mut v, "still", .Rest, .Hug) { mut v => picture(mut v, at) }
+                        }
+                    }
+                }
+            }
+        }
+        news_words(mut v, pages, at, action, words)
+    }
+}
+
+/// The next page fades in where the last one was.
+priv fn turning() -> ui.Style { ui.Style { fade_enter: true, transition: .Curve(MODERATE.enter) } }
+
+priv fn news_words<Msg: std.Clone>(mut v: Page<Msg>, pages: [NewsPage], at: u64, action: str, words: [Msg]) {
+    let up = v.look
+    let n = pages.len()
+    let room = v.room - XL * 2.0
+    // As tall as the longest needs, so that nothing under it moves when a page turns.
+    let tall: f32 = 0.0
+    for p in pages { tall = std.num.max<f32>(tall, prose_height(mut v, p.detail, .Body, room, up)) }
+    if at > 0 { raw_key(mut v, .Left, ui.Mods {}, words[0].clone()) }
+    if at + 1 < n { raw_key(mut v, .Right, ui.Mods {}, words[1].clone()) }
+    raw_col(mut v, "words", ui.Box { gap: XS, pad: ui.Insets { left: XL, top: XS, right: XL, bottom: XL } }) { mut v =>
+        raw_row(mut v, "head", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+            let come = raw_style(mut v, turning())
+            raw_row(mut v, "t-${at}", ui.Box { w: .Hug, style: come }) { mut v => draw_text(mut v, "title", pages[at].title, .Title, .Semibold, up.ink(), up) }
+            raw_space(mut v)
+            cross(mut v, "close", "Close", words[3].clone())
+        }
+        raw_stack(mut v, "why", ui.Box { h: .Fixed(tall) }) { mut v =>
+            let come = raw_style(mut v, turning())
+            raw_col(mut v, "d-${at}", ui.Box { style: come }) { mut v => draw_lines(mut v, "detail", pages[at].detail, .Body, up.muted(), room, up) }
+        }
+        raw_row(mut v, "foot", ui.Box { gap: MD, align: .Center, pad: ui.Insets { top: XL, ..ui.Insets.zero() } }) { mut v =>
+            if n > 1 { draw_dots(mut v, "dots", at, 1.0, words[4..4 + n]) }
+            raw_space(mut v)
+            if at > 0 { button(mut v, "back", "Back", .None, ButtonSpec { kind: .Ghost }, words[0].clone()) }
+            if at + 1 < n { button(mut v, "next", "Next", .None, ButtonSpec { kind: .Primary }, words[1].clone()) }
+            else { button(mut v, "act", action, .None, ButtonSpec { kind: .Primary }, words[2].clone()) }
+        }
+    }
+}
+
+/// The buttons under a [[news]].
+pub fn news_foot(id: Id) -> Id { id.child("centre").child("float").child("panel").child("words").child("foot") }
+
+@derive(Copy, Eq, Show)
+pub enum ChangeKind { New, Better, Fixed }
+
+priv fn ChangeKind.hue(k: ChangeKind) -> Hue { match k { .New => .Blue, .Better => .Purple, .Fixed => .Green } }
+
+@derive(Eq)
+pub struct Change { kind: ChangeKind, text: str }
+
+@derive(Eq)
+pub struct Release {
+    version: str
+    /// As people say it: "12 October".
+    date: str
+    /// Came out since the reader last looked.
+    fresh: bool = false
+    changes: Vec<Change> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum LogView { Loading, Ready, Failed }
+
+@derive(Copy, Eq, Show)
+pub enum LogEvent { Close, Retry, Act }
+
+/// Every release, the newest first, under a strip of sky. `action` is the one button at the foot,
+/// such as Restart while an update waits; leave it empty for none. Declare it last, as a [[sheet]].
+pub fn changelog<Msg: std.Clone>(mut v: Page<Msg>, key: str, open: bool, list: [Release], at: LogView, action: str, send: |LogEvent| -> Msg) {
+    let words: Vec<Msg> = [send(.Close), send(.Retry), send(.Act)]
+    let shut = words[0].clone()
+    sheet(mut v, key, open, .Medium, .Middle, .Xs, move shut) { mut v => log_body(mut v, list, at, action, words) }
+}
+
+priv fn log_body<Msg: std.Clone>(mut v: Page<Msg>, list: [Release], at: LogView, action: str, words: [Msg]) {
+    let up = v.look
+    let width = v.room
+    let strip: f32 = 88.0
+    raw_col(mut v, "log", ui.Box { h: .Fixed(480.0) }) { mut v =>
+        let round = raw_style(mut v, ui.Style { radius: R_LG, clip_children: true })
+        raw_stack(mut v, "art", ui.Box { h: .Fixed(strip), style: round }) { mut v =>
+            draw_sky(mut v, "sky", width, strip)
+            raw_row(mut v, "mid", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => draw_icon(mut v, "mark", .Magic, XXXL, up.ink()) }
+        }
+        raw_row(mut v, "head", ui.Box { h: .Fixed(44.0), align: .Center, pad: ui.Insets.xy(XL, 0.0) }) { mut v =>
+            draw_text(mut v, "title", "What’s new", .Title, .Semibold, up.ink(), up)
+            raw_space(mut v)
+            cross(mut v, "close", "Close", words[0].clone())
+        }
+        match at {
+            .Ready => if list.len() == 0 { log_word(mut v, .Done, "Nothing has changed yet", "", words) } else {
+                raw_scroll(mut v, "list", ui.Box { h: .Fill }) { mut v =>
+                    raw_col(mut v, "body", ui.Box { gap: XXL, pad: ui.Insets { left: XL, top: XS, right: XL, bottom: XL } }) { mut v =>
+                        for i in 0..list.len() { raw_col_ix(mut v, i, ui.Box { gap: SM }) { mut v => release(mut v, list[i], width - XL * 2.0, up) } }
+                    }
+                }
+            }
+            .Loading => log_word(mut v, .Working, "Loading", "", words)
+            .Failed => log_word(mut v, .Error, "The list could not be loaded", "Try again", words)
+        }
+        if action != "" {
+            raw_row(mut v, "foot", ui.Box { justify: .End, pad: ui.Insets { left: XL, top: LG, right: XL, bottom: XL } }) { mut v => button(mut v, "act", action, .None, ButtonSpec { kind: .Primary }, words[2].clone()) }
+        }
+    }
+}
+
+/// What stands where the list would.
+priv fn log_word<Msg: std.Clone>(mut v: Page<Msg>, t: Tone, said: str, again: str, words: [Msg]) {
+    let up = v.look
+    raw_col(mut v, "word", ui.Box { h: .Fill, gap: MD, align: .Center, justify: .Center }) { mut v =>
+        tone_mark(mut v, "mark", t, ICON_XL, up)
+        draw_text(mut v, "said", said, .Body, .Normal, up.ink(), up)
+        if again != "" { button(mut v, "again", again, .None, ButtonSpec {}, words[1].clone()) }
+    }
+}
+
+priv fn release<Msg>(mut v: Page<Msg>, r: Release, width: f32, up: Look) {
+    raw_row(mut v, "head", ui.Box { h: .Fixed(20.0), gap: MD, align: .Center }) { mut v =>
+        draw_text(mut v, "v", r.version, .Subtitle, .Semibold, up.ink(), up)
+        draw_text(mut v, "date", r.date, .Caption, .Normal, up.muted(), up)
+        raw_space(mut v)
+        if r.fresh { raw_with(mut v, up) { mut v => badge(mut v, "fresh", "Unread", .Solid, .Blue) } }
+    }
+    let kind_w: f32 = 64.0
+    for i in 0..r.changes.len() {
+        let c: view Change = r.changes[i]
+        raw_row_ix(mut v, i, ui.Box { gap: MD }) { mut v =>
+            raw_row(mut v, "kind", ui.Box { w: .Fixed(kind_w), h: .Fixed(line_pt(.Body)), align: .Center }) { mut v => raw_with(mut v, up) { mut v => badge(mut v, "b", step_name("${c.kind}"), .Ghost, c.kind.hue()) } }
+            draw_lines(mut v, "text", c.text, .Body, up.ink(), width - kind_w - MD, up)
+        }
+    }
+}
+
+/// The inside of a [[changelog]], to point at a part of it.
+pub fn log_id(id: Id) -> Id { id.child("centre").child("float").child("panel").child("log") }

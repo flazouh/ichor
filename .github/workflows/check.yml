@@ -23,4 +23,4 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: sh tools/check.sh
       - name: Build the gallery
-        run: cd gallery && blood build -o ../fluid-gallery
+        run: cd gallery && blood build -o ../ichor-gallery

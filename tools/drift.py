@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Finds what the compiler cannot refuse: values outside the scales, and engine types in the open.
 
-    python3 tools/drift.py lib fluid       the library itself
+    python3 tools/drift.py lib ichor       the library itself
     python3 tools/drift.py app path/to/app any app built on it
 
 An app may write `ui.` in one place only: the `ui.WindowHost` its main provides.
@@ -106,10 +106,10 @@ def app(root):
             continue
         for n, line in enumerate(text.split("\n"), 1):
             line = strip(line)
-            rest = re.sub(r"(?:provide|needs) \{ ?ui\.WindowHost(?:, fluid\.SystemTheme)? ?\}", "", line)
+            rest = re.sub(r"(?:provide|needs) \{ ?ui\.WindowHost(?:, ichor\.SystemTheme)? ?\}", "", line)
             if re.search(r"(?<![\w.])ui\.", rest):
-                yield f, n, "reaches past Fluid into the engine"
-            if re.match(r"namespace fluid\b", line):
+                yield f, n, "reaches past Ichor into the engine"
+            if re.match(r"namespace ichor\b", line):
                 yield f, n, "poses as the library"
 
 

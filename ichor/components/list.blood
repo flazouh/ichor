@@ -1,0 +1,138 @@
+/// The one list behind radio groups, checkbox groups, menus and navigation. A single highlight
+/// glides from row to row under the pointer.
+namespace ichor
+
+/// What marks a chosen row.
+@derive(Copy, Eq, Show)
+priv enum ListKind { Nav, Radio, Check, Menu }
+
+/// The id of row `i` in the list keyed `list`, for `Cmds.focus` after an arrow key.
+pub fn row_id(list: Id, i: u64) -> Id { list.child("rows").index(i).child("hit") }
+
+/// The height a list of `n` rows takes, for laying things out around it.
+priv fn list_height(n: u64, look: Look) -> f32 { n.to_f32() * (look.metrics().control + SEAM) }
+
+priv fn row_rect(i: u64, look: Look) -> ui.Rect {
+    let h = look.metrics().control
+    ui.Rect.new(0.0, i.to_f32() * (h + SEAM) + SEAM * 0.5, 0.0, h)
+}
+
+priv fn wrap_step(i: u64, n: u64, down: bool) -> u64 {
+    if down { if i + 1 == n { 0 } else { i + 1 } } else { if i == 0 { n - 1 } else { i - 1 } }
+}
+
+priv fn indicator<Msg>(mut v: Page<Msg>, kind: ListKind, on: bool, warm: bool, look: Look) {
+    // The box sinks as it changes and springs back out.
+    let turn = raw_spring(mut v, "sink", if on { 1.0 } else { 0.0 }, MODERATE)
+    let sunk = if kind is .Check { std.f32.max(turn * (1.0 - turn), 0.0) * 10.0 } else { 0.0 }
+    let size = MARK - sunk
+    raw_stack(mut v, "mark", ui.Box { pad: ui.Insets.all(sunk * 0.5), ..ui.Box.fixed(MARK, MARK) }) { mut v =>
+        let well = raw_style(mut v, ui.Style {
+            bg: .Some(if warm { look.tint(.Bold) } else { look.well() })
+            radius: if kind is .Radio { size * 0.5 } else { R_XS }
+            opacity: if on { 0.0 } else { 1.0 }
+            transition: .Curve(FAST.enter)
+        })
+        raw_rect(mut v, "well", ui.Box { h: .Fill, style: well })
+        if kind is .Check {
+            tick(mut v, on, size, look.ink())
+        } else {
+            let dot = 7.0 * raw_spring(mut v, "dot", if on { 1.0 } else { 0.3 }, if on { FAST } else { WIPE })
+            let st = raw_style(mut v, ui.Style {
+                bg: .Some(look.ink())
+                corners: .Circle
+                opacity: if on { 1.0 } else { 0.0 }
+                transition: .Curve(if on { FAST.enter } else { WIPE.enter })
+            })
+            raw_col(mut v, "centre", ui.Box { h: .Fill, pad: ui.Insets.all((size - dot) * 0.5) }) { mut v =>
+                raw_rect(mut v, "dot", ui.Box { w: .Fixed(dot), h: .Fixed(dot), style: st })
+            }
+        }
+    }
+}
+
+priv fn option_list<Msg>(
+    mut v: Page<Msg>,
+    key: str,
+    labels: [str],
+    kind: ListKind,
+    look: Look,
+    on: |u64| -> bool,
+    pick: |u64| -> Msg,
+) {
+    let m = look.metrics()
+    let n = labels.len()
+    let pitch = m.control + SEAM
+    raw_stack(mut v, key, ui.Box { h: .Fixed(list_height(n, look)) }) { mut v =>
+        let list = raw_scope_id(v)
+        let lit: Option<u64> = .None
+        let chosen: Option<u64> = .None
+        for i in 0..n {
+            if raw_is_hovered(mut v, list.child("rows").index(i).child("hit")) { lit = .Some(i) }
+            if on(i) { chosen = .Some(i) }
+        }
+        // A chosen row takes no part in hover, and the highlight passes under it.
+        let warm = match lit { .Some(i) => !on(i), .None => false }
+        let hot = match lit { .Some(i) => row_rect(i, look), .None => row_rect(0, look) }
+        glide(mut v, "lit", warm, hot, m.radius, look.hover(), FAST)
+        if kind is .Check {
+            let ys: Vec<f32> = []
+            for i in 0..n { ys.push(i.to_f32() * pitch + SEAM * 0.5) }
+            runs(mut v, "runs", ys, m.control, m.radius, look.selected(), look, on, { _i => true })
+        } else {
+            let at = match chosen { .Some(i) => row_rect(i, look), .None => row_rect(0, look) }
+            glide(mut v, "chosen", chosen is .Some(_), at, m.radius, look.selected(), MODERATE)
+        }
+        raw_col(mut v, "rows", ui.Box { h: .Fill }) { mut v =>
+            for i in 0..n {
+                let chosen_here = on(i)
+                raw_stack_ix(mut v, i, ui.Box { h: .Fixed(pitch) }) { mut v =>
+                    hit(mut v, labels[i], m.radius, pick(i))
+                    if kind is .Check {
+                        raw_describe_switch(mut v, chosen_here)
+                        // Ticking is not choosing: the arrows only move the focus here.
+                        let at = list.child("rows")
+                        raw_on_key_to(mut v, .Down, ui.Mods {}, at.index(wrap_step(i, n, true)).child("hit"))
+                        raw_on_key_to(mut v, .Up, ui.Mods {}, at.index(wrap_step(i, n, false)).child("hit"))
+                        raw_on_key_to(mut v, .Home, ui.Mods {}, at.index(0).child("hit"))
+                        raw_on_key_to(mut v, .End, ui.Mods {}, at.index(n - 1).child("hit"))
+                    } else {
+                        raw_describe(mut v, if chosen_here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                        raw_on_key(mut v, .Down, ui.Mods {}, pick(wrap_step(i, n, true)))
+                        raw_on_key(mut v, .Up, ui.Mods {}, pick(wrap_step(i, n, false)))
+                        raw_on_key(mut v, .Home, ui.Mods {}, pick(0))
+                        raw_on_key(mut v, .End, ui.Mods {}, pick(n - 1))
+                    }
+                    let gap = if kind is .Nav | .Menu { 0.0 } else { m.gap * 0.5 + 4.0 }
+                    raw_row(mut v, "face", ui.Box { h: .Fill, gap, align: .Center, pad: ui.Insets.xy(m.row_pad + XXS, 0.0) }) { mut v =>
+                        raw_decorative(mut v)
+                        if kind is .Radio | .Check { indicator(mut v, kind, chosen_here, lit == .Some(i), look) }
+                        steady_label(mut v, labels[i], chosen_here, look)
+                        if kind is .Menu {
+                            raw_space(mut v)
+                            tick(mut v, chosen_here, m.icon, look.ink())
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Pick one. The filled row travels to the new choice and the dot grows in.
+pub fn radio_group<Msg>(mut v: Page<Msg>, key: str, labels: [str], chosen: Option<u64>, pick: |u64| -> Msg) {
+    let look = v.look
+    option_list(mut v, key, labels, .Radio, look, { i => chosen == .Some(i) }, pick)
+}
+
+/// Pick any. `checked` must be as long as `labels`; extra labels read as unchecked.
+pub fn checkbox_group<Msg>(mut v: Page<Msg>, key: str, labels: [str], checked: [bool], flip: |u64| -> Msg) {
+    let look = v.look
+    option_list(mut v, key, labels, .Check, look, { i => i < checked.len() && checked[i] }, flip)
+}
+
+/// Sidebar navigation: rows with no mark but the filled one.
+pub fn nav<Msg>(mut v: Page<Msg>, key: str, labels: [str], chosen: u64, pick: |u64| -> Msg) {
+    let look = v.look
+    option_list(mut v, key, labels, .Nav, look, { i => i == chosen }, pick)
+}

@@ -1,0 +1,327 @@
+/// Badges, keys, cards, accordions, tooltips and dialogs.
+namespace ichor
+
+/// `Solid` tints the whole badge, `Dot` keeps it neutral and gives the colour to the dot, and
+/// `Ghost` drops the fill and the side padding, so the dot lines up with the text around it.
+@derive(Copy, Eq, Show)
+pub enum BadgeKind { Solid, Dot, Ghost }
+
+/// A short status. On a hue the text is the one dark ink that reads on all of them, never the hue
+/// on a weaker version of itself.
+pub fn badge<Msg>(mut v: Page<Msg>, key: str, label: str, kind: BadgeKind, hue: Hue) {
+    let look = v.look
+    let h: f32 = 20.0
+    let bare = kind is .Ghost
+    let bg = if bare { ui.Color.clear() } else if kind is .Dot || hue is .Gray { look.selected() } else { hue.fill() }
+    let st = raw_style(mut v, ui.Style { bg: .Some(bg), radius: R_SM })
+    raw_row(mut v, key, ui.Box { w: .Hug, h: .Fixed(h), gap: SM, align: .Center, style: st, pad: ui.Insets.xy(if bare { 0.0 } else { MD }, 0.0) }) { mut v =>
+        if kind is .Dot | .Ghost {
+            let dot = raw_style(mut v, ui.Style { bg: .Some(hue.mark(look)), corners: .Circle })
+            raw_rect(mut v, "dot", ui.Box { w: .Fixed(SM), h: .Fixed(SM), style: dot })
+        }
+        draw_text(mut v, "label", label, .Caption, .Normal, if kind is .Solid && !(hue is .Gray) { ON_HUE } else { look.ink() }, look)
+    }
+}
+
+/// One key cap: a filled chip, the same everywhere.
+pub fn kbd<Msg>(mut v: Page<Msg>, key: str, cap: str) {
+    let look = v.look
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.selected()), radius: R_XS })
+    raw_row(mut v, key, ui.Box { w: .Hug, h: .Fixed(18.0), min_w: 18.0, align: .Center, justify: .Center, style: st, pad: ui.Insets.xy(XS, 0.0) }) { mut v =>
+        draw_text(mut v, "cap", cap, .Micro, .Normal, look.ink(), look)
+    }
+}
+
+/// A shortcut written once, as "mod+shift+p", drawn as one cap per key.
+pub fn keys<Msg>(mut v: Page<Msg>, key: str, combo: str) {
+    raw_row(mut v, key, ui.Box { w: .Hug, gap: XXS, align: .Center }) { mut v =>
+        let parts = combo.split("+")
+        for i in 0..parts.len() { raw_row_ix(mut v, i, ui.Box { w: .Hug }) { mut v => kbd(mut v, "k", cap_of(parts[i])) } }
+    }
+}
+
+priv fn cap_of(name: str) -> str {
+    match name {
+        "mod" => "⌘", "shift" => "⇧", "alt" => "⌥", "ctrl" => "⌃", "enter" => "↵", "esc" => "Esc", "tab" => "Tab"
+        "up" => "↑", "down" => "↓", "left" => "←", "right" => "→", "del" => "⌫"
+        _ => if name.len() == 1 && name.byte(0) >= 97u8 && name.byte(0) <= 122u8 {
+            let b = std.bytes.Bytes.new()
+            b.push_byte(name.byte(0) - 32u8)
+            std.text.from_utf8_lossy(b.view_of())
+        } else { name.clone() }
+    }
+}
+
+/// A key and what is held with it, from the words "mod+shift+p".
+priv fn chord(combo: str) -> (Option<ui.KeyIn>, ui.Mods) {
+    let mods = ui.Mods {}
+    let key: Option<ui.KeyIn> = .None
+    for part in combo.split("+") {
+        match part {
+            "mod" => mods.cmd = true
+            "shift" => mods.shift = true
+            "alt" => mods.opt = true
+            "ctrl" => mods.ctrl = true
+            "enter" => key = .Some(.Enter)
+            "esc" => key = .Some(.Escape)
+            "tab" => key = .Some(.Tab)
+            "up" => key = .Some(.Up)
+            "down" => key = .Some(.Down)
+            "left" => key = .Some(.Left)
+            "right" => key = .Some(.Right)
+            "del" | "backspace" => key = .Some(.Backspace)
+            "home" => key = .Some(.Home)
+            "end" => key = .Some(.End)
+            "f10" => key = .Some(.F { n: 10 })
+            "space" => key = .Some(.Space)
+            _ => if part.len() == 1 { key = .Some(.Char { ch: part.byte(0).to_u32() }) }
+        }
+    }
+    (key, mods)
+}
+
+/// Sends `msg` when the shortcut is pressed, read from the same words [[keys]] draws, so the cap
+/// on show and the key that works cannot disagree.
+pub fn on_shortcut<Msg>(mut v: Page<Msg>, combo: str, move msg: Msg) {
+    let (key, mods) = chord(combo)
+    if key is .Some(k) { raw_key(mut v, k, mods, move msg) }
+}
+
+fn Look.on_card(l: Look) -> Look { l.raise(2) }
+
+/// The look for what is drawn on a [[dialog]].
+fn Look.on_dialog(l: Look) -> Look { Look { level: 5, shade: 0.0, depth: 1, ..l } }
+
+pub struct Section { title: str, body: str }
+
+/// Sections that open in place; the rows below glide out of the way. `open` says which, so the
+/// caller decides whether one or several can be open at once.
+pub fn accordion<Msg>(mut v: Page<Msg>, key: str, sections: [Section], open: [bool], toggle: |u64| -> Msg) {
+    let look = v.look
+    let m = look.metrics()
+    let width = v.room
+    let side = m.row_pad + XXS
+    let n = sections.len()
+    raw_stack(mut v, key, ui.Box { w: .Fixed(width) }) { mut v =>
+        let list = raw_scope_id(v)
+        let ys: Vec<f32> = []
+        let tall: Vec<f32> = []
+        let y: f32 = 0.0
+        let lit: Option<u64> = .None
+        for i in 0..n {
+            let shown = i < open.len() && open[i]
+            let now = folding(mut v, "room${i}", shown, prose_height(mut v, sections[i].body, .Body, width - side * 2.0, look) + LG)
+            ys.push(y)
+            tall.push(now)
+            y += m.control + now + SEAM
+            if !shown && raw_is_hovered(mut v, list.child("rows").index(i).child("head").child("hit")) { lit = .Some(i) }
+        }
+        for i in 0..n {
+            let shown = i < open.len() && open[i]
+            let seen = raw_spring(mut v, "block${i}", if shown { 1.0 } else { 0.0 }, FAST)
+            if seen > 0.01 {
+                let block = raw_style(mut v, ui.Style { bg: .Some(look.hover()), radius: m.radius, opacity: ui.clamp01(seen) })
+                raw_col_at(mut v, "block", i, ui.Box { h: .Fill, pad: ui.Insets { top: ys[i], ..ui.Insets.zero() } }) { mut v => raw_rect(mut v, "r", ui.Box { h: .Fixed(m.control + tall[i]), style: block }) }
+            }
+        }
+        glide(mut v, "lit", lit is .Some(_), ui.Rect.new(0.0, ys[lit ?? 0], 0.0, m.control), m.radius, look.hover(), FAST)
+        raw_col(mut v, "rows", ui.Box { gap: SEAM }) { mut v =>
+            for i in 0..n {
+                let shown = i < open.len() && open[i]
+                raw_col_ix(mut v, i, ui.Box {}) { mut v =>
+                    raw_stack(mut v, "head", ui.Box { h: .Fixed(m.control) }) { mut v =>
+                        hit(mut v, sections[i].title, m.radius, toggle(i))
+                        raw_describe(mut v, if shown { ui.EXPANDED } else { 0 }, "")
+                        raw_row(mut v, "face", ui.Box { h: .Fill, gap: m.gap, align: .Center, pad: ui.Insets.xy(side, 0.0) }) { mut v =>
+                            raw_decorative(mut v)
+                            steady_label(mut v, sections[i].title, shown, look)
+                            raw_space(mut v)
+                            chevron(mut v, shown, shown || lit == .Some(i), m.icon, look.muted())
+                        }
+                    }
+                    folded(mut v, "panel", shown, tall[i]) { mut v =>
+                        raw_col(mut v, "text", ui.Box { pad: ui.Insets.xy(side, 0.0) }) { mut v => draw_lines(mut v, "t", sections[i].body, .Body, look.muted(), width - side * 2.0, look) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Points right when closed and turns a quarter down when open. It is thicker while `strong`.
+priv fn chevron<Msg>(mut v: Page<Msg>, open: bool, strong: bool, size: f32, ink: ui.Color) {
+    let width = raw_spring(mut v, "weight", if strong { 2.0 } else { 1.5 }, FAST)
+    let rad = raw_spring(mut v, "turn", if open { 1.5707964 } else { 0.0 }, FAST)
+    raw_canvas_static(mut v, "chevron", ui.Size { w: size, h: size }) { mut c =>
+        let mid = ui.canvas.Pt.new(size * 0.5, size * 0.5)
+        let pen = ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND }
+        let a = ui.canvas.Pt.new(size * 0.40, size * 0.27).rotate(mid, rad)
+        let b = ui.canvas.Pt.new(size * 0.62, size * 0.50).rotate(mid, rad)
+        let d = ui.canvas.Pt.new(size * 0.40, size * 0.73).rotate(mid, rad)
+        c.line(a, b, pen)
+        c.line(b, d, pen)
+    }
+}
+
+/// Shows `tip` beside whatever `body` draws once the pointer has rested on it. `combo` adds a
+/// shortcut's caps, or "" for none.
+@inline
+pub fn tooltip<Msg>(mut v: Page<Msg>, key: str, tip: str, combo: str, side: Side, body: |mut Page<Msg>| -> ()) {
+    let look = v.look
+    let m = look.metrics()
+    raw_stack(mut v, key, ui.Box { w: .Hug, h: .Fixed(m.control) }) { mut v =>
+        let id = raw_scope_id(v)
+        body(mut v)
+        let over = raw_hover_within(mut v, id)
+        let waited = raw_spring(mut v, "wait", if over { 1.0 } else { 0.0 }, WAIT)
+        let shown = over && waited > 0.9
+        let grow = opening(mut v, "grow", shown)
+        if shown { bubble(mut v, tip, combo, side, m.control, grow, look.float()) }
+    }
+}
+
+priv fn bubble<Msg>(mut v: Page<Msg>, tip: str, combo: str, side: Side, h: f32, grow: f32, up: Look) {
+    let g = open_beside(mut v, side, h, h, SM, grow)
+    let w = tip_width(mut v, tip, combo, up)
+    tip_face(mut v, Tip { at: ui.Rect.zero(), text: tip.clone(), combo: combo.clone(), ix: 0 }, w, grow, up)
+    end_beside(mut v, side, move g)
+}
+
+@derive(Copy, Eq, Show)
+pub enum DialogSize { Small, Medium, Large }
+
+/// Where a dialog stands in the window.
+@derive(Copy, Eq, Show)
+pub enum Hang { Middle, Top }
+
+/// A raised panel over a scrim that stops everything behind it. Escape and a click on the scrim
+/// both send `close`. Declare it last in a full-window stack. With `.Top` it hangs from the top,
+/// so a panel whose height follows its content keeps its first line still.
+@inline
+pub fn sheet<Msg: std.Clone>(
+    mut v: Page<Msg>, key: str, open: bool, size: DialogSize, from: Hang, pad: Space, move close: Msg, body: |mut Page<Msg>| -> (),
+) {
+    let look = v.look
+    let grow = opening(mut v, "${key}-grow", open)
+    if !open { return }
+    let up = look.on_dialog()
+    let high = from is .Top
+    let wide: f32 = match size {
+        .Small => 360.0
+        .Medium => 480.0
+        .Large => 800.0
+    }
+    // The dimming is part of the page and not of the layer over it, so that the glass blurs a
+    // dimmed page. The layer itself is clear and only stops the pointer and the keys.
+    let dim = raw_style(mut v, ui.Style {
+        bg: .Some(look.scrim())
+        enter_dy: 0.0
+        ..arriving(grow)
+    })
+    if v.pose is .None {
+        raw_rect(mut v, "${key}-dim", ui.Box { h: .Fill, style: dim })
+        raw_decorative(mut v)
+    }
+    let clear = raw_style(mut v, ui.Style { overlay: v.pose is .None, bg: .Some(ui.Color.clear()), ..arriving(grow) })
+    let drop = if high { raw_height(mut v) * 0.12 } else { 0.0 }
+    raw_stack(mut v, key, ui.Box { h: .Fill, style: clear }) { mut v =>
+        let away = raw_style(mut v, ui.Style { bg: .Some(ui.Color.clear()) })
+        raw_rect(mut v, "away", ui.Box { h: .Fill, style: away })
+        raw_on_click(mut v, close.clone())
+        raw_decorative(mut v)
+        raw_col(mut v, "centre", ui.Box { h: .Fill, align: .Center, justify: if high { .Start } else { .Center }, pad: ui.Insets { top: drop, ..ui.Insets.zero() } }) { mut v =>
+            floating(mut v, FloatSpec { width: wide, pad: pad.pt(), gap: MD, radius: R_XL, grow, centred: true }, up) { mut v =>
+                raw_describe_dialog(mut v)
+                raw_key(mut v, .Escape, ui.Mods {}, close.clone())
+                body(mut v)
+            }
+        }
+    }
+}
+
+/// A question that stops everything else: a title with a cross, a sentence, and the buttons that
+/// answer it.
+@inline
+pub fn dialog<Msg: std.Clone>(mut v: Page<Msg>, key: str, open: bool, title: str, detail: str, move close: Msg, actions: |mut Page<Msg>| -> ()) {
+    sheet(mut v, key, open, .Small, .Middle, .Xl, close.clone()) { mut v =>
+        let up = v.look
+        raw_row(mut v, "head", ui.Box { align: .Center }) { mut v =>
+            draw_text(mut v, "title", title, .Title, .Semibold, up.ink(), up)
+            raw_space(mut v)
+            cross(mut v, "close", "Close", close.clone())
+        }
+        draw_prose(mut v, "detail", detail, .Body, up.muted(), up)
+        raw_row(mut v, "actions", ui.Box { gap: MD, justify: .End, pad: ui.Insets { left: 0.0, top: XL, right: 0.0, bottom: 0.0 } }) { mut v =>
+            actions(mut v)
+        }
+    }
+}
+
+@derive(Eq)
+pub struct Tile { title: str, detail: str, icon: Option<Icon> = .None, hue: Option<Hue> = .None }
+
+/// Clickable cards in a grid. One highlight glides between them along both axes, and the gaps
+/// light nothing, because a click there lands nowhere. One column lays each card out in a line.
+pub fn tile_grid<Msg>(mut v: Page<Msg>, key: str, tiles: [Tile], cols: u64, chosen: Option<u64>, pick: |u64| -> Msg) {
+    let look = v.look
+    let width = v.room
+    let up = look.on_card()
+    let m = look.metrics()
+    let gap: f32 = 8.0
+    let n = tiles.len()
+    let across = std.num.max<u64>(cols, 1)
+    let w = (width - gap * (across - 1).to_f32()) / across.to_f32()
+    // Room over the words is for an icon.
+    let marked = false
+    for t in tiles { if t.icon is .Some(_) { marked = true } }
+    let h: f32 = if across == 1 { 60.0 } else if marked { 104.0 } else { 72.0 }
+    let rows = (n + across - 1) / across
+    raw_stack(mut v, key, ui.Box.fixed(width, rows.to_f32() * (h + gap) - gap)) { mut v =>
+        let list = raw_scope_id(v)
+        let lit: Option<u64> = .None
+        for i in 0..n { if raw_is_hovered(mut v, list.index(i).child("tile").child("hit")) { lit = .Some(i) } }
+        let base = raw_style(mut v, up.elevated(R_LG))
+        for i in 0..n {
+            let at = ui.Insets { left: (i % across).to_f32() * (w + gap), top: (i / across).to_f32() * (h + gap), right: 0.0, bottom: 0.0 }
+            raw_col_at(mut v, "base", i, ui.Box { h: .Fill, pad: at }) { mut v => raw_rect(mut v, "r", ui.Box { w: .Fixed(w), h: .Fixed(h), style: base }) }
+        }
+        let warm = match lit { .Some(i) => chosen != .Some(i), .None => false }
+        glide(mut v, "lit", warm, tile_rect(lit ?? 0, across, w, h, gap), R_LG, up.hover(), FAST)
+        glide(mut v, "chosen", chosen is .Some(_), tile_rect(chosen ?? 0, across, w, h, gap), R_LG, up.selected(), MODERATE)
+        for i in 0..n {
+            let r = tile_rect(i, across, w, h, gap)
+            raw_col_ix(mut v, i, ui.Box { h: .Fill, pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                raw_stack(mut v, "tile", ui.Box.fixed(w, h)) { mut v => tile_face(mut v, tiles[i], across == 1, chosen == .Some(i), m, up, pick(i)) }
+            }
+        }
+    }
+}
+
+priv fn tile_rect(i: u64, across: u64, w: f32, h: f32, gap: f32) -> ui.Rect {
+    ui.Rect.new((i % across).to_f32() * (w + gap), (i / across).to_f32() * (h + gap), w, h)
+}
+
+priv fn tile_face<Msg>(mut v: Page<Msg>, t: Tile, inline_: bool, on: bool, m: Metrics, up: Look, move msg: Msg) {
+    hit(mut v, t.title, R_LG, move msg)
+    raw_describe(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    if inline_ {
+        raw_row(mut v, "face", ui.Box { h: .Fill, gap: LG, align: .Center, pad: ui.Insets.xy(LG, 0.0) }) { mut v =>
+            raw_decorative(mut v)
+            if t.icon is .Some(mark) { draw_icon(mut v, "icon", mark, ICON_XL, up.hued(t.hue, up.ink())) }
+            tile_words(mut v, t, on, up)
+        }
+    } else {
+        raw_col(mut v, "face", ui.Box { h: .Fill, gap: MD, justify: .SpaceBetween, pad: ui.Insets.all(LG) }) { mut v =>
+            raw_decorative(mut v)
+            if t.icon is .Some(mark) { draw_icon(mut v, "icon", mark, ICON_XL, up.hued(t.hue, up.ink())) }
+            tile_words(mut v, t, on, up)
+        }
+    }
+}
+
+priv fn tile_words<Msg>(mut v: Page<Msg>, t: Tile, on: bool, up: Look) {
+    raw_col(mut v, "words", ui.Box { gap: XXS }) { mut v =>
+        draw_text(mut v, "title", t.title, .Body, if on { .Semibold } else { .Normal }, up.ink(), up)
+        draw_prose(mut v, "detail", t.detail, .Caption, up.muted(), up)
+    }
+}

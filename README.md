@@ -1,4 +1,4 @@
-# Fluid
+# Ichor
 
 A design system for native desktop apps written in [Blood](https://blood-lang.org/). It has 90 parts,
 from a button to a code review, one look in dark and light, and a public surface that an app cannot
@@ -6,7 +6,7 @@ drift from: a colour, a size or a spring of your own does not compile.
 
 ![A review of a change, with a comment under a line](docs/images/review.png)
 
-> **Early.** Blood is pre-alpha, and Fluid is pinned to Blood 0.0.19. It is built and tested on macOS.
+> **Early.** Blood is pre-alpha, and Ichor is pinned to Blood 0.0.19. It is built and tested on macOS.
 > The blur behind glass exists only there; elsewhere panels are solid.
 
 ## See it
@@ -14,11 +14,11 @@ drift from: a colour, a size or a spring of your own does not compile.
 You need [Blood](https://blood-lang.org/) 0.0.19.
 
 ```bash
-git clone https://github.com/flazouh/fluid-blood && cd fluid-blood
+git clone https://github.com/flazouh/ichor && cd ichor
 ```
 
 ```bash
-(cd gallery && blood build -o ../fluid-gallery) && ./fluid-gallery
+(cd gallery && blood build -o ../ichor-gallery) && ./ichor-gallery
 ```
 
 The gallery has a page for every part: the part to try, each of its states with a name, when to use
@@ -28,20 +28,20 @@ it and when not, its keys, and the call that draws it. Cmd+K goes to any page.
 
 ## Use it
 
-Let your app use the engine that Fluid draws with, in its `package.blood`:
+Let your app use the engine that Ichor draws with, in its `package.blood`:
 
 ```blood
     ffi: Ffi { symbols: [] }
     grants: [
-        Grant { via: ["fluid", "ui"], allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
-        Grant { via: ["fluid", "ui.app"], allow_ffi: true }
+        Grant { via: ["ichor", "ui"], allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Grant { via: ["ichor", "ui.app"], allow_ffi: true }
     ]
 ```
 
 Then add the package:
 
 ```bash
-blood pkg add github:flazouh/fluid-blood@v0.2.0 --path fluid --allow-ffi
+blood pkg add github:flazouh/ichor@v0.2.0 --path ichor --allow-ffi
 ```
 
 An app holds its state, says how each page looks and answers messages. This is all of
@@ -55,32 +55,32 @@ struct State { plan: u64 = 0, saved: bool = false }
 @derive(Eq)
 enum Msg { Plan(u64), Save }
 
-impl fluid.App<Msg> for State {
-    fn draw(s: State, mut v: fluid.Page<Msg>) {
-        fluid.scroll(mut v, "page") { mut v =>
-            fluid.text(mut v, "title", "Plan", .Title, .Semibold)
-            fluid.card(mut v, "plan", .Lg) { mut v =>
-                fluid.radio_group(mut v, "plans", PLANS, .Some(s.plan), { i => .Plan(i) })
-                fluid.button(mut v, "save", if s.saved { "Saved" } else { "Save" }, .Some(.Check), fluid.ButtonSpec { kind: .Primary }, .Save)
+impl ichor.App<Msg> for State {
+    fn draw(s: State, mut v: ichor.Page<Msg>) {
+        ichor.scroll(mut v, "page") { mut v =>
+            ichor.text(mut v, "title", "Plan", .Title, .Semibold)
+            ichor.card(mut v, "plan", .Lg) { mut v =>
+                ichor.radio_group(mut v, "plans", PLANS, .Some(s.plan), { i => .Plan(i) })
+                ichor.button(mut v, "save", if s.saved { "Saved" } else { "Save" }, .Some(.Check), ichor.ButtonSpec { kind: .Primary }, .Save)
             }
         }
     }
 
-    fn on(mut s: State, msg: Msg, mut _cmds: fluid.Cmds<Msg>) {
+    fn on(mut s: State, msg: Msg, mut _cmds: ichor.Cmds<Msg>) {
         match msg {
             .Plan(i) => { s.plan = i; s.saved = false }
             .Save => s.saved = true
         }
     }
 
-    fn writings(mut _s: State, _each: |mut fluid.Writing| -> ()) {}
+    fn writings(mut _s: State, _each: |mut ichor.Writing| -> ()) {}
 }
 
-pub fn main() -> u8 { provide { ui.WindowHost, fluid.SystemTheme } { fluid.run<State, Msg>("Plans", State {}) } }
+pub fn main() -> u8 { provide { ui.WindowHost, ichor.SystemTheme } { ichor.run<State, Msg>("Plans", State {}) } }
 ```
 
-It is dark or light with the system. To let someone choose, keep a `fluid.Theme` in the state and add
-`fn theme(s: State) -> fluid.Theme { s.theme }`.
+It is dark or light with the system. To let someone choose, keep an `ichor.Theme` in the state and add
+`fn theme(s: State) -> ichor.Theme { s.theme }`.
 
 A part with state of its own keeps it in a value you own, such as `Popup`, `Cal`, `Grid` or `Writing`.
 It sends you an event, and you hand that to the value's `apply`.

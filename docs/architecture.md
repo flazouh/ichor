@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-fluid/          the library, one namespace in six folders
+ichor/          the library, one namespace in six folders
   foundations/  the closed sets: spacing, type, colour, motion, icons, glass
   core/         the app, the sealed page, layout, and the rig for tests
   components/   buttons, fields, menus, tables, navigation, feedback
@@ -17,7 +17,7 @@ docs/           foundations, this page, and what each part does
 
 ## The layers
 
-An app sees `fluid` and never the engine, `pkg/ui`. The page it draws on is sealed: the engine's view
+An app sees `ichor` and never the engine, `pkg/ui`. The page it draws on is sealed: the engine's view
 is a private field, and every helper that takes a number, a colour or a style is `priv`. Two things
 follow. A part that lacks an option gets it here, for every app. And the library can move to another
 engine without a change in an app.
@@ -31,10 +31,10 @@ want to know: that is a value the app owns, such as `Popup` or `DiffView`, with 
 `apply`. What only the drawing needs, such as how far a fold has opened, stays in the engine.
 
 ```blood
-fluid.file_diff(mut v, "file", s.patch, s.view, s.threads, { move ev => .Diff(move ev) })
+ichor.file_diff(mut v, "file", s.patch, s.view, s.threads, { move ev => .Diff(move ev) })
 
 .Diff(ev) => {
-    let at = fluid.review(mut s.threads, ev, s.view, s.patch, me, now)
+    let at = ichor.review(mut s.threads, ev, s.view, s.patch, me, now)
     s.view.apply(ev, s.patch)
 }
 ```
@@ -47,7 +47,7 @@ pictures of it. `tools/check.sh` runs every check:
 | Check | Catches |
 |---|---|
 | types, lint | what the compiler sees |
-| `drift.py lib fluid` | a value outside the scales, a helper left public, an engine type in a signature |
+| `drift.py lib ichor` | a value outside the scales, a helper left public, an engine type in a signature |
 | `drift.py app` on the gallery and the example | an app that reaches past the library |
 | `lock.py` | a way for an app to leave the system that compiles |
 | tests | behaviour, and gaps, corners, sizes and colours as drawn on every page |

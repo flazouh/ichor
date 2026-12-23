@@ -1,0 +1,27 @@
+/// Which theme an app is drawn in. It follows the system unless the app says otherwise.
+namespace ichor
+
+@derive(Copy, Eq, Show, ui.Choice)
+pub enum Theme {
+    /// Dark while the system is, and it changes along with it.
+    System
+    Light
+    Dark
+}
+
+pub const THEMES: [Theme; 3] = [.System, .Light, .Dark]
+
+/// What is drawn while the system is set to `system`.
+fn Theme.mode(t: Theme, system: Mode) -> Mode { match t { .System => system, .Light => .Light, .Dark => .Dark } }
+
+/// What the engine does not say about the system: its own theme, and whether any of the app's windows
+/// can be seen. An app provides it beside its window, for [[run]].
+pub extern service SystemTheme {
+    fn is_dark() -> u64 = "ichor_system_is_dark"
+    fn is_seen() -> u64 = "ichor_app_is_seen"
+}
+
+priv fn system_mode() -> Mode needs { SystemTheme } { if SystemTheme.is_dark() == 1 { .Dark } else { .Light } }
+
+/// How long after the system changes an open window may take to follow.
+priv const THEME_CHECK_MS: u64 = 1000

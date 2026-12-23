@@ -1,0 +1,212 @@
+/// What changed in a file, read from the text that `git diff` writes.
+namespace ichor
+
+@derive(Copy, Eq, Show)
+pub enum Edit { Same, Added, Removed }
+
+/// One line of a file that changed.
+@derive(Eq)
+pub struct PatchLine {
+    edit: Edit = .Same
+    text: str = ""
+    /// Its number before and after, from 1. 0 where it does not exist.
+    old: u64 = 0
+    new: u64 = 0
+    /// The bytes that differ from the line it replaced or was replaced by. Equal when all of it does.
+    priv from: u64 = 0
+    priv to: u64 = 0
+}
+
+/// What happened to one file. [[read_patch]] makes these.
+@derive(Eq)
+pub struct Patch {
+    path: str = ""
+    /// The name it had, when it was moved.
+    was: str = ""
+    /// A word when it is more than an edit: "Added", "Removed", "Renamed", "Binary".
+    how: str = ""
+    added: u64 = 0
+    removed: u64 = 0
+    lines: Vec<PatchLine> = []
+}
+
+/// Reads the output of `git diff`, one [[Patch]] for each file. What it does not know it passes over.
+pub fn read_patch(text: str) -> Vec<Patch> {
+    let out: Vec<Patch> = []
+    // How many lines the hunk still has on each side: only that tells a removed "-- x" from a head.
+    let (old_left, new_left): (u64, u64) = (0, 0)
+    let (old, new): (u64, u64) = (0, 0)
+    for raw in text.split("\n") {
+        let l = raw.clone()
+        let n = l.len()
+        if out.len() > 0 && (old_left > 0 || new_left > 0) {
+            let sign: u8 = if n == 0 { 32u8 } else { l.byte(0) }
+            if sign == 92u8 { continue }
+            let words: str = ""
+            if n > 0 { words = untabbed(l[1..n]) }
+            let p = out.len() - 1
+            if sign == 43u8 {
+                out[p].lines.push(PatchLine { edit: .Added, text: move words, new })
+                out[p].added += 1
+                new += 1
+                new_left -= std.num.min<u64>(new_left, 1)
+            } else if sign == 45u8 {
+                out[p].lines.push(PatchLine { edit: .Removed, text: move words, old })
+                out[p].removed += 1
+                old += 1
+                old_left -= std.num.min<u64>(old_left, 1)
+            } else {
+                out[p].lines.push(PatchLine { text: move words, old, new })
+                old += 1
+                new += 1
+                old_left -= std.num.min<u64>(old_left, 1)
+                new_left -= std.num.min<u64>(new_left, 1)
+            }
+            continue
+        }
+        if l.starts_with("diff --git ") {
+            // "a/x b/x": the two are the same length unless it moved, and then other lines say so.
+            let half = (n - 11) / 2
+            out.push(Patch { path: if n > 14 { l[n - half + 2..n].clone() } else { "" } })
+            continue
+        }
+        if l.starts_with("--- ") {
+            // A plain diff has no line that says "git".
+            if out.len() == 0 || out[out.len() - 1].lines.len() > 0 { out.push(Patch {}) }
+            let p = out.len() - 1
+            let name = file_named(l[4..n])
+            if name == "" { out[p].how = "Added" } else { out[p].path = move name }
+            continue
+        }
+        if out.len() == 0 { continue }
+        let p = out.len() - 1
+        if l.starts_with("+++ ") {
+            let name = file_named(l[4..n])
+            if name == "" { out[p].how = "Removed" } else { out[p].path = move name }
+        } else if l.starts_with("new file") { out[p].how = "Added" }
+        else if l.starts_with("deleted file") { out[p].how = "Removed" }
+        else if l.starts_with("rename from ") { out[p].was = l[12..n].clone(); out[p].how = "Renamed" }
+        else if l.starts_with("rename to ") { out[p].path = l[10..n].clone() }
+        else if l.starts_with("Binary files ") || l.starts_with("GIT binary") { out[p].how = "Binary" }
+        else if l.starts_with("@@ ") {
+            let (old_at, old_n, next) = span_at(l, 3)
+            let (new_at, new_n, _) = span_at(l, next)
+            old = old_at
+            old_left = old_n
+            new = new_at
+            new_left = new_n
+        }
+    }
+    for i in 0..out.len() { mark_words(mut out[i].lines) }
+    move out
+}
+
+/// "-12,3 " as 12 and 3, and where the next one starts. Without the comma it is one line.
+priv fn span_at(l: str, at: u64) -> (u64, u64, u64) {
+    let n = l.len()
+    let i = at + 1
+    let first: u64 = 0
+    let many: u64 = 1
+    while i < n && is_figure(l.byte(i)) { first = first * 10 + (l.byte(i) - 48u8).to_u64(); i += 1 }
+    if i < n && l.byte(i) == 44u8 {
+        i += 1
+        many = 0
+        while i < n && is_figure(l.byte(i)) { many = many * 10 + (l.byte(i) - 48u8).to_u64(); i += 1 }
+    }
+    (first, many, i + 1)
+}
+
+/// "a/src/x.blood" without the side it stands for, and "" for no file at all.
+priv fn file_named(s: str) -> str {
+    if s.starts_with("/dev/null") { return "" }
+    let end = s.len()
+    for i in 0..s.len() { if s.byte(i) == 9u8 { end = i; break } }
+    if s.starts_with("a/") || s.starts_with("b/") { s[2..end].clone() } else { s[0..end].clone() }
+}
+
+/// Code with four spaces for a tab.
+priv fn untabbed(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 9u8 { out.push("    ") } else if b != 13u8 && s.is_char_boundary(i) { out.push(s[i..after(s, i)]) }
+    }
+    move out
+}
+
+/// Finds, in each line that replaced another, the words that differ.
+priv fn mark_words(mut lines: Vec<PatchLine>) {
+    let i: u64 = 0
+    while i < lines.len() {
+        if !(lines[i].edit is .Removed) { i += 1; continue }
+        let mid = i
+        while mid < lines.len() && lines[mid].edit is .Removed { mid += 1 }
+        let end = mid
+        while end < lines.len() && lines[end].edit is .Added { end += 1 }
+        for k in 0..std.num.min<u64>(mid - i, end - mid) {
+            let (head, tail) = shared_ends(lines[i + k].text, lines[mid + k].text)
+            let (a, b) = (lines[i + k].text.len(), lines[mid + k].text.len())
+            // Two lines with little in common are two lines, not one that was edited.
+            if (head + tail) * 3 < std.num.max<u64>(a, b) { continue }
+            lines[i + k].from = head
+            lines[i + k].to = a - tail
+            lines[mid + k].from = head
+            lines[mid + k].to = b - tail
+        }
+        i = end
+    }
+}
+
+/// How many bytes two lines share at their start and at their end, in whole words. Spaces they both
+/// start with do not count as shared when nothing else is.
+priv fn shared_ends(a: str, b: str) -> (u64, u64) {
+    let most = std.num.min<u64>(a.len(), b.len())
+    let head: u64 = 0
+    while head < most && a.byte(head) == b.byte(head) { head += 1 }
+    while head > 0 && ((head < a.len() && in_word(a, head)) || (head < b.len() && in_word(b, head))) { head -= 1 }
+    let tail: u64 = 0
+    while tail < most - head && a.byte(a.len() - 1 - tail) == b.byte(b.len() - 1 - tail) { tail += 1 }
+    while tail > 0 && (in_word(a, a.len() - tail) || in_word(b, b.len() - tail)) { tail -= 1 }
+    let bare = true
+    for i in 0..head { if !is_gap(a.byte(i)) { bare = false } }
+    if bare && tail == 0 { (0, 0) } else { (head, tail) }
+}
+
+/// Whether a cut before byte `at` would go through a word.
+priv fn in_word(s: str, at: u64) -> bool {
+    if at == 0 || at >= s.len() { return false }
+    let (a, b) = (s.byte(at - 1), s.byte(at))
+    (is_letter(a) || is_figure(a)) && (is_letter(b) || is_figure(b))
+}
+
+/// Puts in the lines a patch leaves out, from the whole text of the file as it is now. They fold away,
+/// and a press on the fold shows them.
+pub fn Patch.fill(mut p: Patch, text: str) {
+    if p.lines.len() == 0 || p.how == "Removed" { return }
+    let source: Vec<str> = []
+    for l in text.split("\n") { source.push(untabbed(l)) }
+    // A text that ends its last line has nothing after it.
+    let count = if source[source.len() - 1] == "" { source.len() - 1 } else { source.len() }
+    let was = std.mem.replace(mut p.lines, [])
+    let out: Vec<PatchLine> = []
+    let (old, new): (u64, u64) = (1, 1)
+    for l in was {
+        // How many lines were left out before this one: both sides count them the same.
+        let more = if l.edit is .Removed { l.old - std.num.min<u64>(l.old, old) } else { l.new - std.num.min<u64>(l.new, new) }
+        for _ in 0..more {
+            if new > count { break }
+            out.push(PatchLine { text: source[new - 1].clone(), old, new })
+            old += 1
+            new += 1
+        }
+        if !(l.edit is .Added) { old = l.old + 1 }
+        if !(l.edit is .Removed) { new = l.new + 1 }
+        out.push(l.clone())
+    }
+    while new <= count {
+        out.push(PatchLine { text: source[new - 1].clone(), old, new })
+        old += 1
+        new += 1
+    }
+    p.lines = move out
+}

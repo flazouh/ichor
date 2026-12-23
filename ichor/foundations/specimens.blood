@@ -1,0 +1,177 @@
+/// The foundations, drawn from the scales themselves: add a step and it shows up here.
+namespace ichor
+
+/// "Space.Md" is "Md" under a heading that already says Space.
+priv fn step_name(full: str) -> str {
+    let last = ""
+    for part in full.split(".") { last = part.clone() }
+    move last
+}
+
+/// Every distance, as a bar of its own length.
+pub fn space_specimen<Msg>(mut v: Page<Msg>, key: str) {
+    let look = v.look
+    raw_row(mut v, key, ui.Box { gap: XXL, align: .End }) { mut v =>
+        for i in 1..SPACES.len() {
+            let s = SPACES[i]
+            raw_col_ix(mut v, i, ui.Box { w: .Fixed(40.0), gap: MD, align: .Center }) { mut v =>
+                let bar = raw_style(mut v, ui.Style { bg: .Some(look.accent_ink()), radius: if s.pt() < MD { HAIR } else { R_XS } })
+                raw_rect(mut v, "bar", ui.Box { w: .Fixed(s.pt()), h: .Fixed(XXXL), style: bar })
+                figure_under(mut v, step_name("${s}"), s.pt(), look)
+            }
+        }
+    }
+}
+
+/// The nine hues and the neutral: as a fill with the ink that reads on it, as an icon, and as a dot.
+pub fn palette_specimen<Msg>(mut v: Page<Msg>, key: str) {
+    let look = v.look
+    let marks: [Icon; 10] = [.Settings, .Inbox, .Success, .Star, .Edit, .Heart, .Image, .Magic, .Layers, .Cloud]
+    raw_row(mut v, key, ui.Box { gap: MD }) { mut v =>
+        for i in 0..HUES.len() {
+            let h = HUES[i]
+            raw_col_ix(mut v, i, ui.Box { gap: MD, align: .Center }) { mut v =>
+                let tile = raw_style(mut v, ui.Style { bg: .Some(h.fill()), radius: R_MD })
+                raw_row(mut v, "tile", ui.Box { h: .Fixed(48.0), align: .Center, justify: .Center, style: tile }) { mut v => draw_icon(mut v, "i", marks[i], ICON_XL, ON_HUE) }
+                draw_text(mut v, "n", step_name("${h}"), .Caption, .Normal, look.ink(), look)
+                draw_icon(mut v, "mark", marks[i], ICON_XL, h.mark(look))
+            }
+        }
+    }
+}
+
+/// Every corner, on a tile big enough to tell them apart.
+pub fn corner_specimen<Msg>(mut v: Page<Msg>, key: str) {
+    let look = v.look
+    raw_row(mut v, key, ui.Box { gap: XXL }) { mut v =>
+        for i in 0..CORNERS.len() {
+            let c = CORNERS[i]
+            raw_col_ix(mut v, i, ui.Box { w: .Fixed(72.0), gap: MD, align: .Center }) { mut v =>
+                let tile = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Well)), radius: c.pt() })
+                raw_rect(mut v, "tile", ui.Box { w: .Fixed(72.0), h: .Fixed(56.0), style: tile })
+                figure_under(mut v, step_name("${c}"), c.pt(), look)
+            }
+        }
+    }
+}
+
+priv fn figure_under<Msg>(mut v: Page<Msg>, name: str, pt: f32, look: Look) {
+    raw_col(mut v, "words", ui.Box { w: .Hug, align: .Center }) { mut v =>
+        draw_text(mut v, "n", name, .Caption, .Semibold, look.ink(), look)
+        draw_text(mut v, "p", "${pt.to_u64()}", .Caption, .Normal, look.muted(), look)
+    }
+}
+
+/// The ladder of tints on the surface this stands on.
+pub fn tint_specimen<Msg>(mut v: Page<Msg>, key: str) {
+    let look = v.look
+    raw_row(mut v, key, ui.Box { gap: MD }) { mut v =>
+        for i in 0..TINTS.len() {
+            raw_col_ix(mut v, i, ui.Box { gap: MD }) { mut v =>
+                let tile = raw_style(mut v, ui.Style { bg: .Some(look.tint(TINTS[i])), radius: R_MD })
+                raw_rect(mut v, "tile", ui.Box { h: .Fixed(48.0), style: tile })
+                draw_text(mut v, "n", tint_name(TINTS[i]), .Caption, .Normal, look.ink(), look)
+            }
+        }
+    }
+}
+
+priv fn tint_name(t: Tint) -> str { if t is .FieldHot { "Field, lit" } else { step_name("${t}") } }
+
+/// The eight levels, each standing two above the page or more.
+pub fn surface_specimen<Msg>(mut v: Page<Msg>, key: str) {
+    let look = v.look
+    raw_row(mut v, key, ui.Box { gap: LG }) { mut v =>
+        for i in 1..=8u64 {
+            let at = Look { level: i, ..look }
+            let st = raw_style(mut v, at.elevated(R_LG))
+            raw_col_ix(mut v, i, ui.Box { h: .Fixed(76.0), justify: .End, style: st, pad: ui.Insets.all(LG) }) { mut v =>
+                draw_text(mut v, "n", "${i}", .Caption, .Normal, at.muted(), at)
+            }
+        }
+    }
+}
+
+/// The sky in both themes. It is here to be seen; the parts it belongs to draw it themselves.
+pub fn sky_specimen<Msg>(mut v: Page<Msg>, key: str) {
+    let look = v.look
+    let w = (v.room - LG) * 0.5
+    let round = raw_style(mut v, ui.Style { radius: R_MD, clip_children: true })
+    raw_row(mut v, key, ui.Box { gap: LG }) { mut v =>
+        for i in 0..2u64 {
+            let mode: Mode = if i == 0 { .Dark } else { .Light }
+            raw_col_ix(mut v, i, ui.Box { w: .Fixed(w), gap: MD }) { mut v =>
+                raw_stack(mut v, "art", ui.Box { h: .Fixed(Span.Sm.pt()), style: round }) { mut v => raw_with(mut v, Look.new(mode)) { mut v => draw_sky(mut v, "sky", w, Span.Sm.pt()) } }
+                draw_text(mut v, "n", step_name("${mode}"), .Caption, .Normal, look.muted(), look)
+            }
+        }
+    }
+}
+
+/// The six roles with their sizes.
+pub fn type_specimen<Msg>(mut v: Page<Msg>, key: str, sample: str) {
+    let look = v.look
+    raw_col(mut v, key, ui.Box { gap: LG }) { mut v =>
+        for i in 0..ROLES.len() {
+            let r = ROLES[i]
+            let weight: Weight = match r { .Display => .Bold, .Title | .Subtitle => .Semibold, _ => .Normal }
+            raw_row_ix(mut v, i, ui.Box { gap: XXL, align: .Baseline }) { mut v =>
+                let small = raw_style(mut v, ui.Style { font: look.font(.Caption, .Normal), color: .Some(look.muted()) })
+                raw_text_box(mut v, "name", "${step_name("${r}")} ${look.type_pt(r).to_u64()}", .Fixed(88.0), .Hug, small)
+                draw_text(mut v, "sample", sample, r, weight, look.ink(), look)
+            }
+        }
+    }
+}
+
+/// The four springs. Change `on` and every mark crosses on its own one.
+pub fn motion_specimen<Msg>(mut v: Page<Msg>, key: str, on: bool) {
+    let look = v.look
+    raw_col(mut v, key, ui.Box { gap: LG }) { mut v =>
+        for i in 0..MOTIONS.len() {
+            let m = MOTIONS[i]
+            let t = m.token()
+            raw_row_ix(mut v, i, ui.Box { gap: XXL, align: .Center }) { mut v =>
+                let name = raw_style(mut v, ui.Style { font: look.font(.Body, .Semibold), color: .Some(look.ink()) })
+                let quiet = raw_style(mut v, ui.Style { font: look.font(.Body, .Normal), color: .Some(look.muted()) })
+                raw_text_box(mut v, "name", step_name("${m}"), .Fixed(72.0), .Hug, name)
+                raw_stack(mut v, "lane", ui.Box.fixed(200.0, 16.0)) { mut v =>
+                    glide(mut v, "rail", true, ui.Rect.new(0.0, 6.0, 0.0, XS), XXS, look.tint(.Well), FAST)
+                    glide(mut v, "mark", true, ui.Rect.new(if on { 184.0 } else { 0.0 }, 0.0, 16.0, 16.0), R_MD, look.accent_ink(), t)
+                }
+                raw_text_box(mut v, "use", motion_use(m), .Fill, .Hug, quiet)
+            }
+        }
+    }
+}
+
+priv fn motion_use(m: Motion) -> str {
+    match m {
+        .Fast => "Hover, fades and ticks"
+        .Moderate => "Tabs, selections and switches"
+        .Reveal => "Menus, dialogs and tooltips"
+        .Slow => "Large surfaces that stay on the page"
+    }
+}
+
+/// Every icon with its name.
+pub fn icon_specimen<Msg>(mut v: Page<Msg>, key: str) {
+    let look = v.look
+    let across = std.num.max<u64>(std.f32.floor(v.room / 96.0).to_u64(), 1)
+    let rows = (ICONS.len() + across - 1) / across
+    raw_col(mut v, key, ui.Box { gap: XL }) { mut v =>
+        for r in 0..rows {
+            raw_row_ix(mut v, r, ui.Box {}) { mut v =>
+                for c in 0..across {
+                    let i = r * across + c
+                    raw_col_ix(mut v, c, ui.Box { gap: SM, align: .Center }) { mut v =>
+                        if i < ICONS.len() {
+                            draw_icon(mut v, "i", ICONS[i], ICON_XL, look.ink())
+                            draw_text(mut v, "n", step_name("${ICONS[i]}"), .Micro, .Normal, look.muted(), look)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
