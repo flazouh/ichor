@@ -1,0 +1,367 @@
+namespace fluid
+
+fn luma(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+
+fn contrast(a: ui.Color, b: ui.Color) -> f32 {
+    let x = luma(a) + 0.05
+    let y = luma(b) + 0.05
+    if x > y { x / y } else { y / x }
+}
+
+test "text keeps 4.5 to 1 on everything it is drawn on" {
+    for mode in [Mode.Dark, Mode.Light] {
+        for level in 1..=5u64 {
+            let l = Look { mode, level, depth: 2 }
+            assert contrast(l.ink(), l.selected()) >= 4.5
+            assert contrast(l.ink(), l.tint(.Bold)) >= 4.5
+            assert contrast(l.muted(), l.surface()) >= 4.5
+        }
+        // Fields and accordions stand on the page, the sidebar or a card.
+        for level in 1..=3u64 {
+            let l = Look { mode, level, depth: 2 }
+            assert contrast(l.muted(), l.hover()) >= 4.5
+            assert contrast(l.muted(), l.field_hot()) >= 4.5
+        }
+    }
+}
+
+test "the accent keeps 3 to 1 against its card and 4.5 under white text" {
+    for mode in [Mode.Dark, Mode.Light] {
+        let l = Look { mode, level: 3 }
+        assert contrast(l.accent_ink(), l.surface()) >= 3.0
+        assert contrast(ui.Color.from_rgb(0xffffff, 1.0), l.accent_ink()) >= 4.5
+    }
+}
+
+test "days count across months, years and leap days" {
+    assert (Day { y: 1970, m: 1, d: 1 }).num() == 0
+    assert (Day { y: 2026, m: 10, d: 21 }).weekday() == 2
+    assert (Day { y: 2028, m: 2, d: 28 }).plus(1) == Day { y: 2028, m: 2, d: 29 }
+    assert (Day { y: 2026, m: 12, d: 31 }).plus(1) == Day { y: 2027, m: 1, d: 1 }
+    assert (Day { y: 2027, m: 1, d: 1 }).week() == 53
+    assert (Day { y: 2026, m: 1, d: 1 }).week() == 1
+    for n in -800000i64..=-799000 { assert Day.of(n).num() == n }
+    for n in 20000i64..21500 { assert Day.of(n).num() == n }
+}
+
+test "a range takes its two ends in either order" {
+    let c = Cal { month: 24321 }
+    let spec = CalSpec { span: true }
+    let _ = c.apply(.Pick { day: Day { y: 2026, m: 10, d: 20 } }, spec)
+    let _ = c.apply(.Pick { day: Day { y: 2026, m: 10, d: 5 } }, spec)
+    assert c.from == .Some(Day { y: 2026, m: 10, d: 5 }) && c.to == .Some(Day { y: 2026, m: 10, d: 20 })
+    let _ = c.apply(.Pick { day: Day { y: 2026, m: 10, d: 9 } }, spec)
+    assert c.from == .Some(Day { y: 2026, m: 10, d: 9 }) && c.to is .None
+}
+
+test "a colour comes back the same from every format" {
+    for hex in ["#006DF0", "#11B981", "#FFFFFF", "#000000", "#7F7F7F", "#FF0001"] {
+        let c = Hsv.parse(hex, Hsv {}) ?? Hsv { a: 0.0 }
+        assert c.hex() == hex
+        let (h, s, l) = c.hsl()
+        assert Hsv.from_hsl(h, s, l, 1.0).hex() == hex
+        let (li, ch, hu) = c.oklch()
+        assert Hsv.from_oklch(li, ch, hu, c).hex() == hex
+    }
+    assert Hsv.parse("#06zz00", Hsv {}) is .None
+    assert Hsv.parse("#06f", Hsv {}) is .Some(short) && short.hex() == "#0066FF"
+}
+
+
+test "everything that floats is glass on the page, and solid over glass" {
+    for mode in [Mode.Dark, .Light] {
+        let page = Look { mode }
+        for up in [page.float(), page.on_card().float(), page.on_dialog()] {
+            assert up.is_frost() && up.glass(12.0).frost == 1.0
+            assert (up.glass(12.0).bg ?? ui.Color.clear()).a < 1.0 && up.hover().a < 0.5
+        }
+        let over = page.on_dialog().float()
+        assert !over.is_frost() && over.glass(12.0).frost == 0.0
+        assert (over.glass(12.0).bg ?? ui.Color.clear()).a == 1.0 && over.hover().a == 1.0
+    }
+}
+
+test "a shortcut reads the words its caps are drawn from" {
+    let (key, mods) = chord("mod+shift+p")
+    assert key == .Some(ui.KeyIn.Char { ch: 112u32 }) && mods == ui.Mods { cmd: true, shift: true }
+    assert chord("del").0 == .Some(ui.KeyIn.Backspace)
+}
+
+test "a step on any scale is bigger than the one before" {
+    for i in 1..SPACES.len() { assert SPACES[i].pt() > SPACES[i - 1].pt() }
+    for i in 1..CORNERS.len() { assert CORNERS[i].pt() > CORNERS[i - 1].pt() }
+    let l = Look {}
+    for i in 1..ROLES.len() { assert l.type_pt(ROLES[i]) < l.type_pt(ROLES[i - 1]) }
+}
+
+/// What the eye gets where `top` lies on `under`: the engine blends in linear light.
+fn laid(top: ui.Color, under: ui.Color) -> ui.Color {
+    let k = 1.0 - top.a
+    ui.Color { r: top.r * top.a + under.r * k, g: top.g * top.a + under.g * k, b: top.b * top.a + under.b * k, a: 1.0 }
+}
+
+test "text keeps 4.5 to 1 on the page and on a card, and a card stands off the page" {
+    for mode in [Mode.Dark, .Light] {
+        let page = Look { mode }
+        assert contrast(page.surface(), page.on_card().surface()) > 1.09
+        for look in [page, page.on_card(), page.on_card().on_card()] {
+            let on = look.surface()
+            assert on.a == 1.0
+            for bare in [on, laid(look.hover(), on), laid(look.field_hot(), on)] { assert contrast(look.muted(), bare) >= 4.5 }
+            for bare in [laid(look.selected(), on), laid(look.tint(.Fill), on)] { assert contrast(look.ink(), bare) >= 4.5 }
+        }
+    }
+}
+
+test "a path splits into its folder and its name" {
+    assert Changed { path: "a/b/c.blood" }.split() == ("a/b/", "c.blood")
+    assert Changed { path: "c.blood" }.split() == ("", "c.blood")
+}
+
+test "sizes and shares read as people write them" {
+    assert thousands(9.42) == "9.4k" && thousands(184.0) == "184k"
+    assert percent(0.404) == "40%" && percent(2.0) == "100%"
+}
+
+test "a tenth of a step leaves the grid and the next whole step comes back to it" {
+    let spec = NumberSpec { digits: 1 }
+    let n = Number { value: 4.0 }
+    n.apply(.Step { times: 0.1 }, spec)
+    n.apply(.Step { times: 0.1 }, spec)
+    assert std.f64.abs(n.value - 4.2) < 0.0001
+    n.apply(.Step { times: 1.0 }, spec)
+    assert std.f64.abs(n.value - 5.0) < 0.0001
+}
+
+test "the hues go round and opacity stops at its ends" {
+    assert std.f64.abs(along(0.005, -0.01, true) - 0.995) < 0.0001
+    assert along(0.005, -0.01, false) == 0.0 && along(0.95, 0.1, false) == 1.0
+}
+
+test "a hue offered as a swatch is the hue itself" {
+    assert Hue.Blue.swatch().hex() == "#4FB0FE" && Hue.Red.swatch().hex() == "#FF6B5F"
+}
+
+test "a wash over a picture is thin and still gives the hover of its surface" {
+    for mode in [Mode.Dark, .Light] {
+        for look in [Look { mode }, Look { mode }.on_card()] {
+            let on = laid(look.wash(), look.surface())
+            assert look.wash().a < 0.2 && std.f32.abs(on.g - look.hover().g) < 0.01
+        }
+    }
+}
+
+test "the agent mark stays in its box in every state, at every moment, and is never empty" {
+    for at in 0..4u64 {
+        for n in 0..60u64 {
+            let pose = mark_pose(at, n.to_f32() * 0.17)
+            let strokes: [Inked; 3] = [mark_inked(pose.strokes[0]), mark_inked(pose.strokes[1]), mark_inked(pose.strokes[2])]
+            let inside: u64 = 0
+            for i in 0..400u64 {
+                let (x, y) = ((i % 20).to_f32() / 9.5 - 1.0, (i / 20).to_f32() / 9.5 - 1.0)
+                let d = mark_distance(strokes, pose.melt, x, y)
+                if d < 0.0 { inside += 1; assert std.f32.sqrt(x * x + y * y) < 1.0 }
+            }
+            assert inside > 10
+        }
+    }
+}
+
+test "what the agent does has a colour each, that reads as a mark on every surface" {
+    for mode in [Mode.Dark, .Light] {
+        let page = Look { mode }
+        for look in [page, page.on_card()] {
+            for i in 0..4u64 {
+                assert contrast(WORKINGS[i].ink(look), look.surface()) > 2.8
+                for j in 0..i { assert !(WORKINGS[i].ink(look) == WORKINGS[j].ink(look)) }
+            }
+        }
+    }
+}
+
+test "a change of the agent mark starts at the one shape and lands on the other" {
+    for from in 0..3u64 {
+        for n in 0..40u64 {
+            let t = n.to_f32() * 0.23
+            let (a, b) = (mark_pose(from, t), mark_pose(from + 1, t))
+            let step = if from == 0 { ui.motion.TAU / 3.0 } else { HALF_TURN }
+            let turns = std.f32.floor((a.strokes[0].angle - b.strokes[0].angle) / step + 0.5) * step
+            for (at, want) in [(0.0f32, a), (1.0f32, b)] {
+                let got = mark_between(a, b, turns, at)
+                let (g, w): ([Inked; 3], [Inked; 3]) = ([mark_inked(got.strokes[0]), mark_inked(got.strokes[1]), mark_inked(got.strokes[2])], [mark_inked(want.strokes[0]), mark_inked(want.strokes[1]), mark_inked(want.strokes[2])])
+                // The order strokes are joined in moves a melted seam by a hair.
+                for i in 0..81u64 { let (x, y) = ((i % 9).to_f32() / 4.0 - 1.0, (i / 9).to_f32() / 4.0 - 1.0); assert std.f32.abs(mark_distance(g, got.melt, x, y) - mark_distance(w, want.melt, x, y)) < 0.03 }
+            }
+        }
+    }
+}
+
+test "a card has one mark: on the step it works on, and in its head when no step shows it" {
+    assert any_active([Step { label: "Read", detail: "" }, Step { label: "Run", state: .Active }])
+    assert !any_active([Step { label: "Read" }, Step { label: "Run", state: .Upcoming }])
+    assert !any_active([])
+}
+
+test "a card in the dark is a flat fill, on the page, on a card and on glass" {
+    let page = Look { mode: .Dark }
+    for on in [page, page.on_card(), page.float()] {
+        let card = on.on_card().elevated(R_LG)
+        assert card.border is .None && card.border_w == 0.0 && card.shadow_alpha == 0.0
+    }
+    assert page.on_card().surface() == rgb(0x2a2a2a)
+    assert contrast(page.on_card().on_card().surface(), page.on_card().surface()) > 1.2
+}
+
+priv const PATCH: str = "diff --git a/src/a.blood b/src/a.blood\nindex 1..2 100644\n--- a/src/a.blood\n+++ b/src/a.blood\n@@ -3,4 +3,5 @@ fn go() {\n same\n-let ttl = 60\n--- x\n+let ttl = 3600\n+\ttab\n+more\n end\n\\ No newline at end of file\ndiff --git a/old.md b/new.md\nsimilarity index 100%\nrename from old.md\nrename to new.md\ndiff --git a/n.txt b/n.txt\nnew file mode 100644\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+hi\ndiff --git a/p.png b/p.png\nBinary files a/p.png and b/p.png differ\n"
+
+test "a patch is read file by file with the numbers of its lines" {
+    let all = read_patch(PATCH)
+    assert all.len() == 4
+    let a: view Patch = all[0]
+    assert a.path == "src/a.blood" && a.how == "" && a.added == 3 && a.removed == 2 && a.lines.len() == 7
+    assert a.lines[0].old == 3 && a.lines[0].new == 3
+    // A removed line that starts with two dashes is not the head of a file.
+    assert a.lines[2].text == "-- x" && a.lines[2].old == 5 && a.lines[2].new == 0
+    assert a.lines[4].text == "    tab"
+    assert a.lines[6].text == "end" && a.lines[6].old == 6 && a.lines[6].new == 7
+    assert all[1].path == "new.md" && all[1].was == "old.md" && all[1].how == "Renamed"
+    assert all[2].path == "n.txt" && all[2].how == "Added" && all[2].lines[0].new == 1
+    assert all[3].path == "p.png" && all[3].how == "Binary"
+}
+
+test "only the words that differ are marked, whole" {
+    let all = read_patch(PATCH)
+    let (was, now): (view PatchLine, view PatchLine) = (all[0].lines[1], all[0].lines[3])
+    assert was.text[was.from..was.to] == "60" && now.text[now.from..now.to] == "3600"
+    assert shared_ends("let größe = 1", "let größer = 1") == (4, 4)
+    assert shared_ends("    alpha", "    beta") == (0, 0)
+}
+
+test "the rest of the file goes in where the patch left it out" {
+    let all = read_patch(PATCH)
+    all[0].fill("one\ntwo\nsame\nlet ttl = 3600\n\ttab\nmore\nend\nlast\n")
+    let l: view Vec<PatchLine> = all[0].lines
+    assert l.len() == 10 && l[0].text == "one" && l[1].new == 2 && l[2].text == "same"
+    assert l[9].text == "last" && l[9].old == 7 && l[9].new == 8
+}
+
+test "a line of code is cut into runs that leave nothing out" {
+    for s in ["fn go(a: Str) { \"it \\\" is\" + 3.5 } // done", "", "   ", "a * b", "\"open", "/* x */ let y", "größe = 'é'"] {
+        let runs = runs_of(s, .Slashes)
+        let at: u64 = 0
+        for r in runs { assert r.from == at && r.to > r.from; at = r.to }
+        assert at == s.len()
+    }
+    let r = runs_of("fn go(3) // x", .Slashes)
+    assert r[0].token is .Keyword && r[2].token is .Call && r[4].token is .Figure && r[6].token is .Note
+    let (a, b, c): (bool, bool, bool) = (tongue_of("a/b.blood") is .Slashes, tongue_of("x.yml") is .Hashes, tongue_of("a.b/README") is .None)
+    assert a && b && c
+}
+
+test "code reads in every colour on the wash of a line that changed" {
+    for mode in [Mode.Dark, Mode.Light] {
+        for level in 3..=5u64 {
+            let l = Look { mode, level }
+            for e in [Edit.Same, Edit.Added, Edit.Removed] {
+                for t in TOKENS { assert contrast(l.code_ink(t), l.edit_wash(e, false)) >= 4.5 }
+                assert contrast(l.ink(), l.edit_wash(e, true)) >= 4.5
+                for t in TOKENS { assert contrast(l.code_ink(t), l.picked_wash(e)) >= 4.0 }
+                assert contrast(l.picked_wash(e), l.edit_wash(e, false)) > 1.08
+            }
+        }
+    }
+}
+
+test "a long line goes on under its indent and leaves no letter out" {
+    let s = "    let größe = one_word another_word and_more_words_that_do_not_fit"
+    let cuts = code_cuts(s, 24)
+    let at: u64 = 0
+    for i in 0..cuts.len() {
+        assert cuts[i].from == at && letters(s, cuts[i].from, cuts[i].to) <= if i == 0 { 24 } else { 20 }
+        at = cuts[i].to
+    }
+    assert at == s.len() && code_cuts("", 24).len() == 1
+}
+
+/// The blocks of a text in one line each, to hold them against what they should be.
+fn told_blocks(text: str, growing: bool) -> str {
+    let m = read_marked(text, growing)
+    let out = ""
+    for b in m.blocks {
+        let kind = match b.shape { .Para => "p", .Heading => "h${b.level}", .Item => match b.bullet { .Figure { n } => "${n}.", .Task { done } => if done { "[x]" } else { "[ ]" }, _ => "-" }, .Code => "code ${b.lang}", .Rule => "rule", .Grid => "grid ${b.cols}" }
+        let deep = if b.level > 0 && !(b.shape is .Heading) { "+${b.level}" } else { "" }
+        out.push("${if b.quoted { "> " } else { "" }}${kind}${deep}: ${told_words(b.text)}")
+        for c in b.cells { out.push("|${told_words(c)}") }
+        out.push("\n")
+    }
+    move out
+}
+
+fn told_words(w: Worded) -> str {
+    let out = ""
+    let at: u64 = 0
+    if w.spans.len() == 0 { return w.words.clone() }
+    for s in w.spans {
+        assert s.from == at
+        at = s.to
+        let how = "${if s.strong { "b" } else { "" }}${if s.leaning { "i" } else { "" }}${if s.gone { "s" } else { "" }}${if s.code { "c" } else { "" }}${if s.link is .Some(_) { "l" } else { "" }}"
+        out.push(if how == "" { w.words[s.from..s.to].clone() } else { "<${how} ${w.words[s.from..s.to]}>" })
+    }
+    assert at == w.words.len()
+    move out
+}
+
+test "Markdown is read into blocks" {
+    assert told_blocks("# One\nwords\nmore\n\n- a\n  - b\n    still b\n- c\n\n  under c\n\n3. d\n- [x] e\n- [ ] f\n\nTwo\n---\n\n***", false) ==
+        "h1: One\np: words\nmore\n-: a\n-+1: b\nstill b\n-: c\np+1: under c\n3.: d\n[x]: e\n[ ]: f\nh2: Two\nrule: \n"
+    assert told_blocks("> said\n> - so\nafter\n\n```blood\nfn a() {\n\n}\n```\nend", false) == "> p: said\n> -: so\np: after\ncode blood: fn a() {\n\n}\np: end\n"
+    assert told_blocks("| a | b |\n|---|:-:|\n| `x|y` | 2 |\n| 3 |\nend", false) == "grid 2: |a|b|<c x|y>|2|3|\np: end\n"
+    assert told_blocks("<!-- hidden\nstill -->\nseen", false) == "p: seen\n" && told_blocks("", false) == ""
+}
+
+fn one(s: str) -> str { told_blocks(s, false) }
+
+test "marks in a line of Markdown are read, and what is not a mark stays" {
+    assert one("a **b *c*** d") == "p: a <b b ><bi c> d\n"
+    assert one("***all*** of it") == "p: <bi all> of it\n"
+    assert one("`a*b*` ~~no~~ __yes__ _so_") == "p: <c a*b*> <s no> <b yes> <i so>\n"
+    assert one("snake_case_name 2 * 3 * 4 ** x") == "p: snake_case_name 2 * 3 * 4 ** x\n"
+    assert one("see [the **docs**](https://a.b/c_(d)) now") == "p: see <l the ><bl docs> now\n"
+    assert one("at https://a.b/c. Or <https://d.e>!") == "p: at <l https://a.b/c>. Or <l https://d.e>!\n"
+    assert one("\\*as is\\* and [not] (a link)") == "p: *as is* and [not] (a link)\n"
+    assert read_marked("[a](https://x.y \"T\")", false).links[0] == "https://x.y"
+}
+
+test "a text that still comes in never shows a mark that will be read later" {
+    assert told_blocks("so **bo", true) == "p: so <b bo>\n" && told_blocks("so **", true) == "p: so \n"
+    assert told_blocks("run `blood te", true) == "p: run <c blood te>\n"
+    assert told_blocks("see [docs](https://a", true) == "p: see <l docs>\n"
+    assert told_blocks("```sh\nls", true) == "code sh: ls\n"
+    for half in ["-", "- [", "1", "1.", "##", "`", "``", ">", "| a | b |", "| a | b |\n|"] { assert told_blocks("so\n\n${half}", true) == "p: so\n" }
+    assert told_blocks("| a | b |\n|-|-|\n| 1", true) == "grid 2: |a|b|1|\n" && told_blocks("```sh\n-", true) == "code sh: -\n"
+}
+
+test "no text makes the reader of Markdown fall over" {
+    let bits = ["*", "**", "_", "`", "```", "[", "](", ")", "é", " ", "\n", "- ", "> ", "|", "|-|", "#", "\\", "https://", "<", "~~", "1. ", "a", "!"]
+    let seed: u64 = 7
+    for _ in 0..400u64 {
+        let s = ""
+        for _ in 0..12u64 { seed = (seed * 1103515245 + 12345) % 2147483648; s.push(bits[(seed / 65536) % bits.len()]) }
+        for growing in [false, true] { let _ = told_blocks(s, growing) }
+    }
+}
+
+test "a face has the letters and the colour of its name" {
+    assert initials("Dana van Brooks", 2) == "DB" && initials("émile", 2) == "é" && initials("sam  okafor", 2) == "SO" && initials("Mei Tanaka", 1) == "M" && initials("", 2) == ""
+    let a = Person { name: "Mei Tanaka" }
+    assert person_hue(a) == person_hue(Person { name: "Mei Tanaka", bot: true }) && person_hue(Person { name: "x", hue: .Some(.Gray) }) is .Gray
+    let seen: Vec<Hue> = []
+    for n in ["Ann", "Bo", "Cy", "Di", "Ed", "Flo", "Gus", "Hal", "Ida", "Jo", "Kai", "Lea"] { let h = person_hue(Person { name: n.clone() }); assert !(h is .Gray); if !seen.contains(h) { seen.push(h) } }
+    assert seen.len() > 4
+    let people = [Person { name: "A" }, Person { name: "B" }, Person { name: "C" }, Person { name: "D" }, Person { name: "E" }, Person { name: "F" }]
+    assert names_from(people, 4) == "E and F" && names_from(people, 0) == "A, B, C and 3 more" && names_from(people, 5) == "F"
+}
+
+test "a link reads on every surface" {
+    for mode in [Mode.Dark, Mode.Light] { for level in 1..=8u64 { let l = Look { mode, level }; assert contrast(l.link_ink(), l.surface()) >= 4.5 } }
+}

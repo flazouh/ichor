@@ -1,0 +1,459 @@
+/// Days, a calendar and a date picker. No date library: a day is three numbers.
+namespace fluid
+
+@derive(Copy, Eq, Show)
+pub struct Day { y: i64, m: i64, d: i64 }
+
+/// Days since 1 January 1970.
+pub fn Day.num(day: Day) -> i64 {
+    let y = if day.m <= 2 { day.y - 1 } else { day.y }
+    let era = (if y >= 0 { y } else { y - 399 }) / 400
+    let yoe = y - era * 400
+    let mp = (day.m + 9) % 12
+    let doy = (153 * mp + 2) / 5 + day.d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+pub fn Day.of(num: i64) -> Day {
+    let z = num + 719468
+    let era = (if z >= 0 { z } else { z - 146096 }) / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    Day { y: yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, d: doy - (153 * mp + 2) / 5 + 1 }
+}
+
+/// 0 is Monday.
+pub fn Day.weekday(day: Day) -> i64 { ((day.num() + 3) % 7 + 7) % 7 }
+pub fn Day.plus(day: Day, days: i64) -> Day { Day.of(day.num() + days) }
+
+/// Months counted from year 0, so stepping one is adding one.
+pub fn Day.month(day: Day) -> i64 { day.y * 12 + day.m - 1 }
+
+/// The ISO week the day falls in.
+pub fn Day.week(day: Day) -> i64 {
+    let thursday = day.plus(3 - day.weekday())
+    (thursday.num() - (Day { y: thursday.y, m: 1, d: 1 }).num()) / 7 + 1
+}
+
+priv const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+priv const WEEKDAYS: [str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+priv const DAY_NAMES: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+/// "Wed 21 Oct 2026".
+pub fn Day.long(day: Day) -> str { "${DAY_NAMES[day.weekday().to_u64()]} ${day.d} ${MONTHS[(day.m - 1).to_u64()][0..3]} ${day.y}" }
+/// "21 Oct".
+pub fn Day.short(day: Day) -> str { "${day.d} ${MONTHS[(day.m - 1).to_u64()][0..3]}" }
+
+/// What a [[calendar]] shows and what is picked. With one day picked only `from` is set.
+@derive(Copy, Eq)
+pub struct Cal {
+    month: i64
+    from: Option<Day> = .None
+    to: Option<Day> = .None
+    /// The range that a first pick started over, to go back to.
+    was: Option<(Day, Day)> = .None
+}
+
+@derive(Copy, Eq)
+pub enum CalEvent {
+    Month { by: i64 }
+    Pick { day: Day }
+    /// An arrow key moved to this day. Give [[day_id]] the focus.
+    Focus { day: Day }
+    /// Escape before the second pick: the old range comes back.
+    Undo
+}
+
+@derive(Copy, Eq)
+pub struct CalSpec {
+    /// Two picks make a range, in either order.
+    span: bool = false
+    /// Months side by side.
+    months: u64 = 1
+    weeks: bool = false
+    today: Option<Day> = .None
+}
+
+/// Returns the day that should take the focus, if there is one.
+pub fn Cal.apply(mut c: Cal, ev: CalEvent, spec: CalSpec) -> Option<Day> {
+    match ev {
+        .Month { by } => { c.month += by; .None }
+        .Focus { day } => {
+            let last = c.month + spec.months.to_i64() - 1
+            if day.month() < c.month { c.month = day.month() }
+            if day.month() > last { c.month += day.month() - last }
+            .Some(day)
+        }
+        .Pick { day } => {
+            if !spec.span { c.from = .Some(day); c.to = .None; return .Some(day) }
+            // The first pick starts over, the second sets the other end on whichever side it is.
+            if c.from is .Some(a) && c.to is .None {
+                if day.num() < a.num() { c.from = .Some(day); c.to = .Some(a) } else { c.to = .Some(day) }
+            } else {
+                c.was = match (c.from, c.to) { (.Some(a), .Some(b)) => .Some((a, b)), _ => .None }
+                c.from = .Some(day)
+                c.to = .None
+            }
+            .Some(day)
+        }
+        .Undo => {
+            match c.was { .Some(r) => { c.from = .Some(r.0); c.to = .Some(r.1) }, .None => { c.from = .None; c.to = .None } }
+            c.was = .None
+            .None
+        }
+    }
+}
+
+priv const DAY_BASE: i64 = 1000000
+
+pub fn day_id(cal: Id, day: Day) -> Id { cal.child("months").child("m").index(day.month().to_u64()).child("in").child("d").index((day.num() + DAY_BASE).to_u64()).child("cell").child("hit") }
+
+priv const MONTH_GAP: f32 = 28.0
+priv const HEAD_H: f32 = 36.0
+priv const WEEK_H: f32 = 28.0
+
+priv fn cell_of(look: Look) -> f32 { 32.0 }
+
+priv fn cal_width(spec: CalSpec, look: Look) -> f32 {
+    let one = cell_of(look) * if spec.weeks { 8.0 } else { 7.0 }
+    one * spec.months.to_f32() + MONTH_GAP * (spec.months - 1).to_f32()
+}
+
+priv fn cal_height(look: Look) -> f32 { HEAD_H + WEEK_H + cell_of(look) * 6.0 }
+
+/// Where a day stands in its own month.
+priv fn day_rect(spec: CalSpec, day: Day, look: Look) -> ui.Rect {
+    let cell = cell_of(look)
+    let slot = (Day { d: 1, ..day }).weekday() + day.d - 1
+    ui.Rect.new((if spec.weeks { cell } else { 0.0 }) + (slot % 7).to_f32() * cell, HEAD_H + WEEK_H + (slot / 7).to_f32() * cell, cell, cell)
+}
+
+/// Days to pick from. One highlight glides over every month on show, and a new month slides in from
+/// the side it is on. While a range is half picked, its far end follows the pointer and Escape goes
+/// back to the old range. `off` marks days that cannot be picked.
+pub fn calendar<Msg>(mut v: Page<Msg>, key: str, c: Cal, spec: CalSpec, off: |Day| -> bool, send: |CalEvent| -> Msg) {
+    let look = v.look
+    let cell = cell_of(look)
+    let lead: f32 = if spec.weeks { cell } else { 0.0 }
+    let one = cell * 7.0 + lead
+    let step = one + MONTH_GAP
+    // Counted from a month near now, because a small number keeps its fractions.
+    let slide = raw_spring(mut v, "${key}-slide", (c.month - MONTH_BASE).to_f32(), MODERATE)
+    let still = std.f32.abs(slide - (c.month - MONTH_BASE).to_f32()) < 0.002
+    let begin: i64 = if still { c.month } else { MONTH_BASE + std.f32.floor(slide).to_i64() }
+    let count = spec.months + if still { 0 } else { 1 }
+    let half = spec.span && c.from is .Some(_) && c.to is .None
+    raw_stack(mut v, key, ui.Box.fixed(cal_width(spec, look), cal_height(look))) { mut v =>
+        let me = Id { raw: raw_scope_id(v) }
+        if half { raw_key(mut v, .Escape, ui.Mods {}, send(.Undo)) }
+        let over: Option<Day> = .None
+        for k in 0..count {
+            let month = begin + k.to_i64()
+            for d in 1..=days_in(month) {
+                let day = Day { y: month / 12, m: month % 12 + 1, d }
+                if raw_is_hovered(mut v, day_id(me, day).raw) { over = .Some(day) }
+            }
+        }
+        // The range as it stands, or as it would be if the pointer's day were picked now.
+        let far = if half { over } else { c.to }
+        let (lo, hi): (i64, i64) = match (c.from, far) {
+            (.Some(a), .Some(b)) => (std.num.min<i64>(a.num(), b.num()), std.num.max<i64>(a.num(), b.num()))
+            _ => (0, -1)
+        }
+        for k in 0..count {
+            let month = begin + k.to_i64()
+            let x = month_x(month, slide, still, c, step)
+            let last = days_in(month)
+            for d in 1..=last {
+                let day = Day { y: month / 12, m: month % 12 + 1, d }
+                let n = day.num()
+                if n < lo || n > hi || hi <= lo { continue }
+                let r = day_rect(spec, day, look)
+                // It runs from the middle of one end to the middle of the other.
+                let from = r.x + x + if n == lo { cell * 0.5 } else { 0.0 }
+                let to = r.x + x + if n == hi { cell * 0.5 } else { cell }
+                if from < 0.0 || to > cal_width(spec, look) + 1.0 { continue }
+                let a = if day.weekday() == 0 || d == 1 { R_XS } else { 0.0 }
+                let b = if day.weekday() == 6 || d == last { R_XS } else { 0.0 }
+                let band = raw_style(mut v, ui.Style { bg: .Some(look.selected()), radii: .Some(ui.CornerRadii { tl: a, tr: b, br: b, bl: a }) })
+                raw_col_at(mut v, "band", (n + DAY_BASE).to_u64(), ui.Box { h: .Fill, pad: ui.Insets { left: from, top: r.y + HAIR, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    raw_rect(mut v, "r", ui.Box { w: .Fixed(to - from), h: .Fixed(cell - 2.0), style: band })
+                }
+            }
+        }
+        let at: Option<ui.Rect> = if still && over is .Some(day) {
+            let r = day_rect(spec, day, look)
+            .Some(inset(ui.Rect.new(r.x + month_x(day.month(), slide, still, c, step), r.y, r.w, r.h), 1.0))
+        } else { .None }
+        let end = half && at is .Some(_)
+        glide(mut v, "lit", at is .Some(_) && !end, at ?? ui.Rect.zero(), R_MD, look.tint(.Fill), FAST)
+        glide(mut v, "far", end, at ?? ui.Rect.zero(), R_MD, look.accent_ink(), FAST)
+        raw_stack(mut v, "months", ui.Box { h: .Fill }) { mut v =>
+            for k in 0..count {
+                let month = begin + k.to_i64()
+                let x = month_x(month, slide, still, c, step)
+                if x + one < 1.0 { continue }
+                // It fades past the edges and is not cut there: the engine keeps the focus out of what
+                // is cut away, and the arrows may have just sent it to a month on its way in.
+                let away = std.num.max<f32>(std.num.max<f32>(-x, x + one - cal_width(spec, look)), 0.0) / step
+                let seen = raw_style(mut v, ui.Style { opacity: std.num.max<f32>(1.0 - away * 1.6, 0.02) })
+                // Held by its right end, because a pad cannot put it to the left of the calendar.
+                raw_row_at(mut v, "m", month.to_u64(), ui.Box { w: .Fixed(x + one), h: .Fill, justify: .End, style: seen }) { mut v =>
+                    raw_stack(mut v, "in", ui.Box { w: .Fixed(one), h: .Fill }) { mut v => month_face(mut v, c, spec, month, if half { over } else { .None }, look, off, send) }
+                }
+            }
+        }
+        // The arrows stay where they are while the months pass under them.
+        raw_row(mut v, "turn", ui.Box { w: .Fixed(cal_width(spec, look)), h: .Fixed(HEAD_H), align: .Center, justify: .End }) { mut v =>
+            icon_button(mut v, "back", "Previous month", .ChevronLeft, ButtonSpec { kind: .Ghost }, send(.Month { by: -1 }))
+            icon_button(mut v, "next", "Next month", .ChevronRight, ButtonSpec { kind: .Ghost }, send(.Month { by: 1 }))
+        }
+    }
+}
+
+priv const MONTH_BASE: i64 = 24300
+
+priv fn month_x(month: i64, slide: f32, still: bool, c: Cal, step: f32) -> f32 {
+    if still { (month - c.month).to_f32() * step } else { ((month - MONTH_BASE).to_f32() - slide) * step }
+}
+
+priv fn month_face<Msg>(mut v: Page<Msg>, c: Cal, spec: CalSpec, month: i64, far: Option<Day>, look: Look, off: |Day| -> bool, send: |CalEvent| -> Msg) {
+    let cell = cell_of(look)
+    let lead: f32 = if spec.weeks { cell } else { 0.0 }
+    let first = Day { y: month / 12, m: month % 12 + 1, d: 1 }
+    raw_col(mut v, "names", ui.Box { h: .Fill }) { mut v =>
+        raw_row(mut v, "head", ui.Box { h: .Fixed(HEAD_H), align: .Center, pad: ui.Insets { left: lead + MD, ..ui.Insets.zero() } }) { mut v =>
+            draw_text(mut v, "name", "${MONTHS[(month % 12).to_u64()]} ${month / 12}", .Body, .Semibold, look.ink(), look)
+        }
+        raw_row(mut v, "week", ui.Box { h: .Fixed(WEEK_H), align: .Center, pad: ui.Insets { left: lead, ..ui.Insets.zero() } }) { mut v =>
+            for i in 0..7u64 { raw_row_ix(mut v, i, ui.Box { w: .Fixed(cell), justify: .Center }) { mut v => draw_text(mut v, "t", WEEKDAYS[i], .Caption, .Normal, look.muted(), look) } }
+        }
+        if spec.weeks {
+            let lines = (first.weekday() + days_in(month) + 6) / 7
+            for w in 0..lines.to_u64() {
+                raw_row_at(mut v, "w", w, ui.Box { w: .Fixed(cell), h: .Fixed(cell), align: .Center, justify: .Center }) { mut v =>
+                    draw_text(mut v, "t", "${first.plus(w.to_i64() * 7 - first.weekday()).week()}", .Micro, .Normal, look.muted(), look)
+                }
+            }
+        }
+    }
+    for d in 1..=days_in(month) {
+        let day = Day { d, ..first }
+        let picked = c.from == .Some(day) || c.to == .Some(day)
+        let r = day_rect(spec, day, look)
+        raw_col_at(mut v, "d", (day.num() + DAY_BASE).to_u64(), ui.Box { h: .Fill, pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+            raw_stack(mut v, "cell", ui.Box.fixed(cell, cell)) { mut v => day_cell(mut v, day, picked, far == .Some(day), spec.today == .Some(day), off(day), cell, look, send) }
+        }
+    }
+}
+
+/// `r` with `by` points taken off every side.
+priv fn inset(r: ui.Rect, by: f32) -> ui.Rect { ui.Rect.new(r.x + by, r.y + by, std.num.max<f32>(r.w - by * 2.0, 0.0), std.num.max<f32>(r.h - by * 2.0, 0.0)) }
+
+pub fn days_in(month: i64) -> i64 {
+    let a = Day { y: month / 12, m: month % 12 + 1, d: 1 }
+    let next = month + 1
+    (Day { y: next / 12, m: next % 12 + 1, d: 1 }).num() - a.num()
+}
+
+priv fn day_cell<Msg>(mut v: Page<Msg>, day: Day, picked: bool, far: bool, today: bool, off: bool, cell: f32, look: Look, send: |CalEvent| -> Msg) {
+    if picked {
+        let fill = raw_style(mut v, ui.Style { bg: .Some(look.accent_ink()), radius: R_MD })
+        let on = raw_style(mut v, ui.Style { fade_enter: true, transition: .Curve(FAST.enter) })
+        raw_col(mut v, "on", ui.Box { style: on, h: .Fill, pad: ui.Insets.all(HAIR) }) { mut v => raw_rect(mut v, "r", ui.Box { h: .Fill, style: fill }) }
+    }
+    if off { raw_describe(mut v, ui.DISABLED, day.long()) } else {
+        hit(mut v, day.long(), R_MD, send(.Pick { day }))
+        raw_describe(mut v, if picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        raw_on_key(mut v, .Left, ui.Mods {}, send(.Focus { day: day.plus(-1) }))
+        raw_on_key(mut v, .Right, ui.Mods {}, send(.Focus { day: day.plus(1) }))
+        raw_on_key(mut v, .Up, ui.Mods {}, send(.Focus { day: day.plus(-7) }))
+        raw_on_key(mut v, .Down, ui.Mods {}, send(.Focus { day: day.plus(7) }))
+        raw_on_key(mut v, .PageUp, ui.Mods {}, send(.Focus { day: same_day(day, -1) }))
+        raw_on_key(mut v, .PageDown, ui.Mods {}, send(.Focus { day: same_day(day, 1) }))
+    }
+    let ink = if picked || far { ON_COLOR } else if off { look.faded() } else { look.ink() }
+    raw_col(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        raw_decorative(mut v)
+        draw_text(mut v, "n", "${day.d}", .Body, if today { .Semibold } else { .Normal }, ink, look)
+    }
+    if off {
+        let line = raw_style(mut v, ui.Style { bg: .Some(ink), radius: HAIR })
+        raw_col(mut v, "struck", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_rect(mut v, "r", ui.Box { w: .Fixed(cell * 0.45), h: .Fixed(HAIR), style: line }) }
+    }
+    if today {
+        let dot = raw_style(mut v, ui.Style { bg: .Some(ink), corners: .Circle })
+        raw_col(mut v, "today", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: XS, ..ui.Insets.zero() } }) { mut v => raw_rect(mut v, "r", ui.Box { w: .Fixed(XS), h: .Fixed(XS), style: dot }) }
+    }
+}
+
+/// The same day a month on, or the last one of a shorter month.
+priv fn same_day(day: Day, by: i64) -> Day {
+    let month = day.month() + by
+    Day { y: month / 12, m: month % 12 + 1, d: std.num.min<i64>(day.d, days_in(month)) }
+}
+
+@derive(Eq)
+pub struct Preset { label: str, from: Day, to: Day }
+
+/// The state of a [[date_picker]].
+@derive(Eq)
+pub struct Dates {
+    cal: Cal
+    open: bool = false
+    /// Minutes since midnight.
+    time: Option<u64> = .None
+    times: Popup = Popup {}
+    /// It closed on a pick and not on Escape, so it stays a moment to show the day it landed on.
+    landed: bool = false
+}
+
+@derive(Eq)
+pub enum DateEvent {
+    Toggle
+    Close
+    Clear
+    In { ev: CalEvent }
+    Range { from: Day, to: Day }
+    Time { slot: u64 }
+    Times { ev: PopupEvent }
+}
+
+@derive(Copy, Eq)
+pub struct DateSpec {
+    cal: CalSpec = CalSpec {}
+    /// Adds a list of times, `step` minutes apart.
+    time: bool = false
+    step: u64 = 30
+    /// Hangs the panel from the right end of the field, for one near the right of a window.
+    end: bool = false
+}
+
+/// Returns the day that should take the focus, if there is one.
+pub fn Dates.apply(mut s: Dates, ev: DateEvent, spec: DateSpec) -> Option<Day> {
+    match ev {
+        .Toggle => {
+            s.open = !s.open
+            s.landed = false
+            // Open on what is picked, and the times on the one that is set or on nine o'clock.
+            if s.cal.from is .Some(d) { s.cal.month = d.month() }
+            let slot = (s.time ?? 540) / spec.step
+            s.times.top = if slot > 3 { slot - 3 } else { 0 }
+        }
+        .Close => {
+            s.open = false
+            s.landed = false
+            // Half a range is not an answer.
+            if spec.cal.span && s.cal.to is .None { let _ = s.cal.apply(.Undo, spec.cal) }
+        }
+        .Clear => { s.cal.from = .None; s.cal.to = .None; s.time = .None }
+        .In { ev: e } => {
+            let day = s.cal.apply(e, spec.cal)
+            if e is .Pick { .. } && !spec.time && (!spec.cal.span || s.cal.to is .Some(_)) { s.open = false; s.landed = true; return .None }
+            return day
+        }
+        .Range { from, to } => { s.cal.from = .Some(from); s.cal.to = .Some(to); s.cal.month = from.month(); s.open = false }
+        .Time { slot } => s.time = .Some(slot * spec.step)
+        .Times { ev: e } => s.times.apply(e)
+    }
+    .None
+}
+
+pub fn clock(minutes: u64) -> str {
+    let h = minutes / 60
+    let m = minutes % 60
+    "${if h < 10 { "0" } else { "" }}${h}:${if m < 10 { "0" } else { "" }}${m}"
+}
+
+priv fn said(s: Dates, spec: DateSpec) -> str {
+    let .Some(a) = s.cal.from else { return "" }
+    let out = if spec.cal.span {
+        match s.cal.to { .Some(b) => "${a.short()} → ${b.short()} ${b.y}", .None => "${a.short()} → …" }
+    } else { a.long() }
+    if spec.time && s.time is .Some(t) { out.push(", ${clock(t)}") }
+    out
+}
+
+/// A field that opens a calendar, with ready ranges beside it and, if asked, a list of times.
+pub fn date_picker<Msg>(
+    mut v: Page<Msg>, key: str, label: str, s: Dates, spec: DateSpec, presets: [Preset], off: |Day| -> bool, send: |move DateEvent| -> Msg,
+) {
+    let look = v.look
+    let m = look.metrics()
+    let width = std.num.min<f32>(v.room, Span.Md.pt())
+    let shown = said(s, spec)
+    raw_stack(mut v, key, ui.Box.fixed(width, m.control)) { mut v =>
+        let me = raw_scope_id(v)
+        let warm = s.open || raw_hover_within(mut v, me)
+        let fill = raw_style(mut v, ui.Style { bg: .Some(if warm { look.field_hot() } else { look.field() }), radius: m.radius, transition: .Curve(FAST.enter) })
+        raw_rect(mut v, "fill", ui.Box { h: .Fill, style: fill })
+        // The day, the time and the cross are parts of one field, under one highlight.
+        let cross_w: f32 = 24.0
+        let on_cross = raw_is_hovered(mut v, me.child("face").child("clear").child("hit"))
+        let on_field = raw_is_hovered(mut v, me.child("hit"))
+        let rest = width - if shown != "" { cross_w + SM * 2.0 } else { SM }
+        glide(mut v, "part", on_cross || on_field, if on_cross { ui.Rect.new(width - cross_w - SM, XXS, cross_w, m.control - XS) } else { ui.Rect.new(XXS, XXS, rest - XXS, m.control - XS) }, R_XS, look.hover(), FAST)
+        hit(mut v, label, m.radius, send(.Toggle))
+        raw_describe(mut v, if s.open { ui.EXPANDED } else { 0 }, shown)
+        raw_row(mut v, "face", ui.Box { h: .Fill, gap: m.gap, align: .Center, pad: ui.Insets { left: m.pad_x - XS, top: 0.0, right: SM, bottom: 0.0 } }) { mut v =>
+            draw_icon(mut v, "icon", .Calendar, m.icon, look.muted())
+            draw_text(mut v, "t", if shown == "" { label } else { shown }, .Body, .Normal, if shown == "" { look.muted() } else { look.ink() }, look)
+            raw_space(mut v)
+            if shown != "" { quiet_cross(mut v, "clear", "Clear ${label}", cross_w, on_cross, look, send(.Clear)) }
+        }
+        let kept = raw_spring(mut v, "kept", if s.open { 1.0 } else { 0.0 }, LANDS) > 0.5
+        let open = s.open || (s.landed && kept)
+        let grow = opening(mut v, "grow", open)
+        if open {
+            let up = look.float()
+            let wide = cal_width(spec.cal, up) + 24.0 + if presets.len() > 0 { 140.0 } else { 0.0 } + if spec.time { 112.0 } else { 0.0 }
+            let st = raw_style(mut v, arriving(grow))
+            let pad = ui.Insets { top: m.control + SM, ..ui.Insets.zero() }
+            let align: ui.Align = if spec.end { .End } else { .Start }
+            raw_col(mut v, "drop", ui.Box { style: st, w: .Fixed(if spec.end { width } else { 0.0 }), pad, align }) { mut v =>
+                floating(mut v, FloatSpec { width: wide, pad: LG, radius: R_XL, grow, end: spec.end }, up) { mut v =>
+                    if s.open && !(spec.cal.span && s.cal.from is .Some(_) && s.cal.to is .None) { raw_key(mut v, .Escape, ui.Mods {}, send(.Close)) }
+                    raw_row(mut v, "two", ui.Box { gap: LG }) { mut v =>
+                        calendar(mut v, "cal", s.cal, spec.cal, off, { ev => send(.In { ev }) })
+                        if presets.len() > 0 {
+                            raw_col(mut v, "presets", ui.Box { w: .Fixed(128.0) }) { mut v =>
+                                let names: Vec<str> = []
+                                let on: u64 = presets.len()
+                                for i in 0..presets.len() {
+                                    names.push(presets[i].label.clone())
+                                    if s.cal.from == .Some(presets[i].from) && s.cal.to == .Some(presets[i].to) { on = i }
+                                }
+                                nav(mut v, "list", names, on, { i => send(.Range { from: presets[i].from, to: presets[i].to }) })
+                            }
+                        }
+                        if spec.time {
+                            let slots: Vec<MenuItem> = []
+                            let rows: Vec<u64> = []
+                            for i in 0..1440 / spec.step { slots.push(MenuItem { label: clock(i * spec.step) }); rows.push(i) }
+                            let now: Option<u64> = match s.time { .Some(t) => .Some(t / spec.step), .None => .None }
+                            menu_rows(mut v, "times", slots, rows, s.times, ListLook { width: 100.0, eager: false }, "", up, { i => now == .Some(i) }, { move e => send(match e { .Pick { i } => .Time { slot: i }, .Popup { ev } => .Times { ev: move ev } }) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Where the calendar of an open [[date_picker]] is, for [[day_id]].
+pub fn picker_calendar(id: Id) -> Id { id.child("drop").child("float").child("panel").child("two").child("cal") }
+
+/// A cross whose highlight belongs to the field it is in.
+priv fn quiet_cross<Msg>(mut v: Page<Msg>, key: str, name: str, side: f32, warm: bool, look: Look, move msg: Msg) {
+    raw_stack(mut v, key, ui.Box.fixed(side, side)) { mut v =>
+        hit(mut v, name, R_SM, move msg)
+        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            raw_decorative(mut v)
+            draw_icon(mut v, "icon", .Close, ICON_SM, if warm { look.ink() } else { look.muted() })
+        }
+    }
+}

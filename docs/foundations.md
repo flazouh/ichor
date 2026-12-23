@@ -1,0 +1,65 @@
+# Foundations
+
+Each is a closed set, and an app picks from it by name. The Foundations pages of the gallery are drawn from the same lists.
+
+| Set | Steps |
+|---|---|
+| `Space` | None 0, Hair 1, Xxs 2, Xs 4, Sm 6, Md 8, Lg 12, Xl 16, Xxl 24, Xxxl 32 |
+| `Corner` | Xs 4, Sm 6, Md 8, Lg 12, Xl 16 |
+| `Span`, for widths and heights | Fill, Hug, Xxs 104, Xs 160, Sm 200, Md 280, Lg 400, Xl 520, Xxl 640 |
+| `Role` | Display 24, Title 15, Subtitle 13, Body 12, Caption 11, Micro 10 |
+| `Weight` | Normal, Semibold, Bold |
+| `Ink` | Main, Muted, Danger |
+| `Tint` | Hover, Field, FieldHot, Selected, Fill, Well, Press, Bold |
+| `Motion` | Fast 80 ms, Moderate 160 ms, Reveal 220 ms, Slow 240 ms |
+| `Hue` | Gray, Blue, Green, Amber, Orange, Red, Pink, Purple, Teal, Cyan |
+| `Icon` | 94 rounded, filled icons in 12, 16, 18 and 20 pt |
+
+There is one density, the compact one. An app picks from `Space`, `Span`, `Role`, `Weight`, `Ink`, `Hue` and `Icon`.
+A hue is a full fill under dark ink, or the ink of an icon on a neutral surface, never a tint under itself. Corners, tints, surfaces and
+motion are picked by the parts, and an app has no way to name one in a call.
+
+![The 94 icons with their names](images/icons.png)
+
+To add an icon, name it in `tools/icons.py` and run it on a copy of Hugeicons' free set. `--add` keeps the icons that are there and adds the new ones.
+
+## Rules
+
+- One highlight per list. It glides to the row under the pointer; it is never redrawn per row.
+- What is lit is what a click hits. Hit areas meet, with no dead gap between rows.
+- Selecting never moves a neighbour. Labels reserve the width of their bold form.
+- The window is plain. The sky shows only in `news`, `changelog` and `tip`, which draw it themselves;
+  an app that asks for it does not compile. Words never stand on it.
+- What floats is frosted glass: menus, pickers, dialogs and tooltips.
+  Everything on it turns to thin ink that lets the glass through.
+- Glass is white at 4% in the dark and 60% in the light, in a hairline of ink at 12%.
+- What is under way shows one sign, the agent mark: in a button, a field, a tone or a ring.
+- Glass never stands on glass. A menu opened from a dialog is solid. A list that
+  opens beside a menu is the same surface as the menu.
+- What floats arrives one way. It fades in, rises 4 pt and its glass grows from 90%, settling in
+  220 ms; it fades out in 160 ms.
+- On the page, bigger things move slower: 80, 160 and 240 ms. Exits are a tier quicker.
+- A tint is mixed with the surface it stands on, and the page keeps track of which one that is.
+
+## Where it differs from Fluid Functionalism
+
+- No outlined button, and inputs and checkboxes are filled instead of bordered.
+- The light page is one step darker, so white cards stand off it by fill.
+- There is one card. In the dark it is a flat fill with no hairline and no shadow, and a tile is the same card.
+- The accent is `#006DF0` and also fills the primary button, which is neutral in the reference.
+- The light secondary grey is darker, for contrast.
+- Floating surfaces are frosted glass, and open and close one way. The reference raises them on solid surfaces and inverts its tooltips.
+- The system font instead of Inter. A selected label crossfades between two weights.
+- The focus ring is the engine's own, in neutral ink.
+- A context menu opens with Control and a click, or Shift+F10. On macOS the engine does not pass
+  the right mouse button to an app.
+- The table of contents marks the section you pass as `current`; it does not watch the scroll.
+
+## What the engine leaves out
+
+- It cannot scale what is drawn. Glass grows, and the contents only fade and rise.
+- It moves on springs, not curves.
+- The blur has one fixed strength, and exists only on the Mac.
+- The glass takes the colour of what it covers, so in the dark its grey text is weak over a bright
+  picture. Tint such a page before you float a menu on it.
+- It does not tell an app that files are held over its window, so the app says so to `drop_target`.

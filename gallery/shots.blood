@@ -1,0 +1,342 @@
+/// Renders the gallery offscreen, driving it with the same pointer and key input a person sends.
+namespace gallery
+
+/// Writes the pictures of one part into `dir`, or all of them. The parts share nothing, so several
+/// processes can take one each. Returns the steps that failed, or "".
+fn shoot(dir: str, part: Option<u64>) -> str needs { ui.WindowHost } {
+    // Taller than the window, so a whole page fits in one picture.
+    // The states of these are whole files or texts, one under the other.
+    let tall: f32 = if part is .Some(p) && p > 99 && PARTS[p % 100] is .Diff | .Review | .Formatted { 5200.0 } else { 1500.0 }
+    let g = fluid.Studio.new<State, Msg>(State { theme: .Dark }, W, tall, dir)
+    if g.failed > 0 { return "no window" }
+    // One page alone, light from 100 and dark from 200.
+    if part is .Some(p) && p > 99 {
+        g.app.state.theme = if p > 199 { .Dark } else { .Light }
+        turn(mut g, PARTS[p % 100])
+        g.shot("${if p > 199 { "dark" } else { "light" }}-${p % 100}")
+        g.close()
+        return g.missed.clone()
+    }
+    for m in 0..2u64 {
+        if part is .Some(p) && p % 2 != m { continue }
+        // The pages take the longest, so each theme is four parts of its own: 4 to 11.
+        if part is .Some(p) && p < 4 { continue }
+        g.app.state.theme = if m == 0 { .Dark } else { .Light }
+        for i in 0..PARTS.len() {
+            if part is .Some(p) && i * 4 / PARTS.len() != (p - 4) / 2 { continue }
+            g.app.state.go(PARTS[i])
+            g.redraw()
+            g.settle()
+            g.shot("${if m == 0 { "dark" } else { "light" }}-${i}")
+        }
+    }
+    if part is .Some(p) && p > 3 { g.close(); return g.missed.clone() }
+    if part is .None | .Some(2) { moments(mut g) }
+    if part is .None | .Some(3) { bright(mut g) }
+    g.close()
+    g.missed.clone()
+}
+
+fn moments(mut g: fluid.Studio<State, Msg>) needs { ui.WindowHost } {
+    g.app.state = State { theme: .Dark }
+    turn(mut g, .Radio)
+
+    // The highlight halfway between two rows, then at rest on the second.
+    let plan = demo(.Radio).child("plan")
+    g.point(fluid.row_id(plan, 1))
+    g.settle()
+    g.shot("hover-1-rest")
+    g.point(fluid.row_id(plan, 3))
+    g.frame()
+    g.frame()
+    g.shot("hover-2-between")
+    g.settle()
+    g.shot("hover-3-landed")
+    g.click(fluid.row_id(plan, 2))
+    g.settle()
+    g.press("down")
+    g.settle()
+    g.move_to(215.0, 5.0)
+    g.settle()
+    g.shot("keyboard-focus")
+
+    turn(mut g, .Select)
+    g.click(demo(.Select).child("region").child("hit"))
+    g.settle()
+    g.shot("select-open")
+    // A click outside the menu closes it.
+    g.click_at(700.0, 60.0)
+    g.settle()
+    if g.app.state.menu_open { g.fail() }
+
+    turn(mut g, .Tooltip)
+    let acts = demo(.Tooltip).child("acts")
+    g.point(acts.child("tip").child("copy").child("hit"))
+    g.settle()
+    g.shot("tooltip")
+    turn(mut g, .Dialog)
+    g.click(demo(.Dialog).child("acts").child("delete").child("hit"))
+    g.settle()
+    g.shot("dialog")
+    g.press("esc")
+    g.settle()
+    if g.app.state.asking { g.fail() }
+    popups(mut g, "")
+    reveal(mut g)
+}
+
+fn bright(mut g: fluid.Studio<State, Msg>) needs { ui.WindowHost } {
+    g.app.state = State { theme: .Light }
+    popups(mut g, "light-")
+    turn(mut g, .Dialog)
+    g.click(demo(.Dialog).child("acts").child("delete").child("hit"))
+    g.settle()
+    g.shot("light-dialog")
+}
+
+fn turn(mut g: fluid.Studio<State, Msg>, p: Part) needs { ui.WindowHost } { g.app.state.go(p); g.redraw(); g.settle() }
+
+fn open(mut g: fluid.Studio<State, Msg>, id: fluid.Id, name: str) needs { ui.WindowHost } {
+    g.click(id)
+    g.settle()
+    g.shot(name)
+}
+
+fn shut(mut g: fluid.Studio<State, Msg>) needs { ui.WindowHost } { g.app.state.d.shut(); g.redraw(); g.settle() }
+
+/// A menu on its way in and out, one picture every 25 ms.
+fn reveal(mut g: fluid.Studio<State, Msg>) needs { ui.WindowHost } {
+    turn(mut g, .DatePicker)
+    g.click(demo(.DatePicker).child("one").child("hit"))
+    for i in 0..6u64 { g.shot("reveal-in-${i}"); for _ in 0..3 { g.frame() } }
+    g.settle()
+    g.press("esc")
+    for i in 0..4u64 { g.shot("reveal-out-${i}"); for _ in 0..3 { g.frame() } }
+    shut(mut g)
+}
+
+/// Every part that opens, open, in the theme the stage is in.
+fn popups(mut g: fluid.Studio<State, Msg>, pre: str) needs { ui.WindowHost } {
+    turn(mut g, .Finder)
+    g.point(fluid.finder_id(demo(.Finder).child("find")))
+    g.settle()
+    g.settle()
+    g.shot("${pre}finder-card")
+    turn(mut g, .Button)
+    g.shot("${pre}button-rest")
+    g.hold(demo(.Button).child("acts").child("draft").child("hit"))
+    g.settle()
+    g.shot("${pre}button-held")
+    g.let_go()
+    for i in 0..12u64 { g.shot("${pre}button-loads-${i}"); g.frame(); g.frame() }
+    g.settle()
+    g.shot("${pre}button-loads-done")
+    // A press in a message opens it where it stands.
+    turn(mut g, .Chat)
+    let mine = fluid.message_id(demo(.Chat).child("said"), 0)
+    g.point(fluid.message_act(mine, 1))
+    g.settle()
+    g.shot("${pre}message-hover")
+    g.hold(fluid.message_field(mine))
+    g.let_go()
+    for i in 0..6u64 { g.shot("${pre}message-opens-${i}"); g.frame(); g.frame() }
+    g.settle()
+    g.shot("${pre}message-open")
+    // A link under the pointer, and an answer on its way.
+    turn(mut g, .Formatted)
+    let text = demo(.Formatted).child("all").child("text")
+    g.point(fluid.formatted_link(text, 1, 0, 3))
+    g.settle()
+    g.settle()
+    g.shot("${pre}text-link")
+    turn(mut g, .Avatar)
+    g.point(demo(.Avatar).child("all").child("team").child("at").index(4).child("one"))
+    g.settle()
+    g.settle()
+    g.shot("${pre}faces")
+    turn(mut g, .Answer)
+    g.app.state.d.told += 1
+    g.app.state.d.reply = .Streaming
+    g.app.state.d.out = 0
+    g.redraw()
+    for i in 0..6u64 {
+        g.app.state.d.out = std.num.min<u64>(REPLY.len(), 90 + i * 70)
+        g.redraw()
+        for _ in 0..40u64 { g.frame() }
+        g.shot("${pre}answer-${i}")
+    }
+    g.app.state.d.reply = .Done
+    // Lines picked, side by side, and a fold on its way open.
+    turn(mut g, .Diff)
+    let file = body_id(.Diff).child("files").child("file-0")
+    g.app.state.d.diffs[0].picked = .Some(fluid.Picked { from: 5, to: 8 })
+    g.redraw()
+    g.shot("${pre}diff-picked")
+    g.app.state.d.diffs[0].picked = .None
+    g.redraw()
+    g.point(fluid.diff_fold(file, 12))
+    g.settle()
+    g.shot("${pre}diff-fold-hover")
+    g.click(fluid.diff_fold(file, 12))
+    for i in 0..6u64 { g.shot("${pre}diff-opens-${i}"); g.frame(); g.frame() }
+    g.settle()
+    g.app.state.d.diffs[0].split = true
+    g.app.state.d.diffs[0].picked = .Some(fluid.Picked { from: 6, to: 8, side: .Added })
+    g.redraw()
+    g.shot("${pre}diff-split")
+    // A comment that starts on picked lines, filmed as it opens.
+    g.click(fluid.diff_act(file, "comment"))
+    for i in 0..5u64 { g.shot("${pre}comment-opens-${i}"); g.frame(); g.frame() }
+    g.settle()
+    g.type_text("Say where the **3600** comes from.")
+    g.redraw()
+    g.shot("${pre}comment-split")
+    g.app.state.d.diffs[0] = fluid.DiffView { comments: true }
+    turn(mut g, .Dropdown)
+    open(mut g, demo(.Dropdown).child("shown").child("button").child("hit"), "${pre}open-dropdown")
+    shut(mut g)
+    turn(mut g, .ContextMenu)
+    g.app.state.d.context.apply(.OpenAt { x: 40.0, y: 30.0 })
+    g.redraw()
+    g.shot("${pre}open-context")
+    g.app.state.d.context.apply(.Lit { row: 3, over: .None })
+    g.app.state.d.context.apply(.Deep { row: .Some(0) })
+    g.redraw()
+    g.shot("${pre}open-beside")
+    shut(mut g)
+    turn(mut g, .Combobox)
+    open(mut g, demo(.Combobox).child("country").child("in").child("line").child("hit"), "${pre}open-combobox")
+    g.press("down")
+    g.settle()
+    g.shot("${pre}open-combobox-down")
+    shut(mut g)
+    open(mut g, demo(.Combobox).child("tags").child("in").child("line").child("hit"), "${pre}open-tags")
+    shut(mut g)
+    turn(mut g, .Autocomplete)
+    g.click(demo(.Autocomplete).child("city").child("search").child("field"))
+    g.type_text("br")
+    g.settle()
+    g.shot("${pre}open-autocomplete")
+    shut(mut g)
+    turn(mut g, .CommandMenu)
+    open(mut g, demo(.CommandMenu).child("acts").child("open").child("hit"), "${pre}open-command")
+    g.press("esc")
+    g.settle()
+    if g.app.state.d.command.open { g.fail() }
+
+    turn(mut g, .Calendar)
+    g.click(fluid.day_id(cal_id(), fluid.Day { y: 2026, m: 10, d: 14 }))
+    g.point(fluid.day_id(cal_id(), fluid.Day { y: 2026, m: 11, d: 5 }))
+    g.settle()
+    g.shot("${pre}calendar-half")
+    g.click(cal_id().child("turn").child("next").child("hit"))
+    g.frame()
+    g.frame()
+    g.shot("${pre}calendar-sliding")
+    g.settle()
+    turn(mut g, .DatePicker)
+    open(mut g, demo(.DatePicker).child("one").child("hit"), "${pre}open-date")
+    shut(mut g)
+    open(mut g, demo(.DatePicker).child("stay").child("hit"), "${pre}open-range")
+    shut(mut g)
+    turn(mut g, .ColourPicker)
+    open(mut g, demo(.ColourPicker).child("ink").child("hit"), "${pre}open-color")
+    shut(mut g)
+
+    turn(mut g, .DataTable)
+    let bar = grid_id().child("bar")
+    g.click(fluid.grid_row(grid_id(), 1))
+    g.click(fluid.grid_row(grid_id(), 2))
+    g.settle()
+    g.shot("${pre}table-chosen")
+    g.click(fluid.grid_title(grid_id(), g.app.state.d.grid, 3))
+    open(mut g, bar.child("filter").child("button").child("hit"), "${pre}open-filter")
+    shut(mut g)
+    open(mut g, fluid.grid_cell(grid_id(), g.app.state.d.grid, 4, 1), "${pre}table-edit")
+
+    g.press("esc")
+    g.app.state.d.grid = fluid.Grid { open: [10], pinned: [0], sizes: [fluid.ColumnSize { col: 1, w: 260.0 }, fluid.ColumnSize { col: 4, w: 200.0 }], page: 1, shift: 90.0 }
+    g.redraw()
+    g.click(fluid.grid_row(grid_id(), 9))
+    g.press("shift+f10")
+    g.settle()
+    g.shot("${pre}table-menu")
+
+    turn(mut g, .Breadcrumb)
+    open(mut g, demo(.Breadcrumb).child("mid").child("way").child("steps").child("more").child("b").child("hit"), "${pre}open-breadcrumb")
+    shut(mut g)
+    turn(mut g, .Toolbar)
+    g.point(fluid.tool_id(demo(.Toolbar).child("tools"), 1))
+    g.settle()
+    g.shot("${pre}toolbar-tip")
+    turn(mut g, .Contents)
+    g.point(demo(.Contents).child("toc"))
+    g.settle()
+    g.shot("${pre}open-contents")
+
+    turn(mut g, .Queue)
+    g.point(fluid.queue_id(demo(.Queue).child("queue"), 1))
+    g.settle()
+    g.shot("${pre}queue-open")
+
+    turn(mut g, .Toast)
+    let push = demo(.Toast).child("acts")
+    g.click(push.child("info").child("hit"))
+    g.settle()
+    g.click(push.child("good").child("hit"))
+    g.settle()
+    g.click(push.child("bad").child("hit"))
+    for _ in 0..4 { g.frame() }
+    g.shot("${pre}toast-coming")
+    g.settle()
+    g.shot("${pre}toast-pile")
+    g.point(fluid.toast_id(fluid.root().child("toasts"), 3))
+    g.settle()
+    g.shot("${pre}toast-spread")
+    turn(mut g, .DropTarget)
+    open(mut g, demo(.DropTarget).child("hold").child("hit"), "${pre}drop-held")
+    g.app.state.d = Demos.new()
+    turn(mut g, .Meter)
+    open(mut g, demo(.Meter).child("meter").child("hit"), "${pre}open-meter")
+    shut(mut g)
+
+    turn(mut g, .News)
+    open(mut g, demo(.News).child("acts").child("open").child("hit"), "${pre}open-news")
+    g.press("esc")
+    g.settle()
+    turn(mut g, .Changelog)
+    open(mut g, demo(.Changelog).child("acts").child("open").child("hit"), "${pre}open-changelog")
+    g.press("esc")
+    g.settle()
+
+    turn(mut g, .Sidebar)
+    g.app.state.d.settings = true
+    g.redraw()
+    g.shot("${pre}settings")
+    g.app.state.d.settings = false
+    g.app.state.d.rail.apply(.Toggle)
+    g.app.state.d.alert = true
+    g.redraw()
+    g.settle()
+    g.point(fluid.rail_id(rail_at()))
+    g.settle()
+    g.shot("${pre}sidebar-peek")
+}
+
+/// The parts are numbers, so that several can run at once.
+fn part_of(s: str) -> Option<u64> { for i in 2..300u64 { if s == "${i}" { return .Some(i) } }; .None }
+
+/// `--shots DIR` renders pictures, and `--shots DIR N` only part N, from 2 to 11, or one page; with no arguments the gallery opens in a window.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() >= 2 && args[0] == "--shots" {
+            let part: Option<u64> = if args.len() < 3 { .None } else { part_of(args[2]) }
+            let missed = provide { ui.WindowHost } { shoot(args[1], part) }
+            if missed == "" { return 0 }
+            // Two for a step that failed when it cannot even be said which.
+            return provide { std.os.Libc } { try { std.os.print("Failed:${missed}\n")?; 1u8 } catch { std.os.Errno { .. } => 2u8 } }
+        }
+    }
+    provide { ui.WindowHost, fluid.SystemTheme } { fluid.run<State, Msg>("Fluid", State {}) }
+}

@@ -1,0 +1,379 @@
+/// The shared pieces under every component: an invisible hit target that owns the name and the
+/// action, and a fill that glides. Everything else a component draws is decoration.
+namespace fluid
+
+/// Fills the enclosing box with a button that draws nothing but owns the label, the click, the
+/// focus and the accessibility node. `ring` names the shape that shows keyboard focus.
+priv fn hit<Msg>(mut v: Page<Msg>, label: str, radius: f32, move msg: Msg) {
+    let id = raw_scope_id(v).child("hit")
+    let st = raw_style(mut v, ui.Style {
+        font: NO_FONT
+        bg: .Some(ui.Color.clear())
+        pad: ui.Insets.zero()
+        radius
+        focus_for: id
+    })
+    raw_button_box(mut v, "hit", label, .Fill, .Fill, st, move msg)
+    posed_ring(mut v, radius)
+}
+
+/// The ring of a control that is shown focused in a [[posed]] picture.
+priv fn posed_ring<Msg>(mut v: Page<Msg>, radius: f32) {
+    if v.ring {
+        v.ring = false
+        let look = v.look
+        let ring = raw_style(mut v, ui.Style { radius, border_w: XXS, border: .Some(look.muted()) })
+        raw_rect(mut v, "ring", ui.Box { h: .Fill, style: ring })
+        raw_decorative(mut v)
+    }
+}
+
+/// A fill at `at` inside the enclosing stack. When `at` moves, it travels on `token` from where
+/// it is. When `show` turns on it fades in where it lands, and it fades out where it was: it
+/// never slides over from an old position. A zero width fills the stack.
+priv fn glide<Msg>(mut v: Page<Msg>, key: str, show: bool, at: ui.Rect, radius: f32, color: ui.Color, token: ui.motion.Token) {
+    raw_col(mut v, key, ui.Box { h: .Fill, pad: ui.Insets { left: at.x, top: at.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        raw_decorative(mut v)
+        if show {
+            let st = raw_style(mut v, ui.Style {
+                bg: .Some(color)
+                radius
+                transition: .Curve(token.enter)
+                fade_enter: true
+                fade_exit: true
+            })
+            let w: ui.Sizing = if at.w > 0.0 { .Fixed(at.w) } else { .Fill }
+            raw_rect(mut v, "fill", ui.Box { w, h: .Fixed(at.h), style: st })
+            raw_spring_size(mut v)
+        }
+    }
+}
+
+/// One line of text in one of the six roles.
+priv fn draw_text<Msg>(mut v: Page<Msg>, key: str, s: str, role: Role, weight: Weight, color: ui.Color, look: Look) {
+    let st = raw_style(mut v, ui.Style { font: look.font(role, weight), color: .Some(color) })
+    raw_text_box(mut v, key, s, .Hug, .Hug, st)
+}
+
+/// Text that wraps to the width it is given.
+priv fn draw_prose<Msg>(mut v: Page<Msg>, key: str, s: str, role: Role, color: ui.Color, look: Look) {
+    let st = raw_style(mut v, ui.Style { font: look.font(role, .Normal), color: .Some(color) })
+    raw_text_box(mut v, key, s, .Fill, .Hug, st)
+}
+
+/// The label at both weights in one place, crossfading. The box is as wide as the semibold
+/// one, so selecting a row never moves its neighbours.
+priv fn steady_label<Msg>(mut v: Page<Msg>, s: str, on: bool, look: Look) {
+    let strong = look.font(.Body, .Semibold)
+    let w = std.f32.ceil(raw_measure_text(mut v, s, strong)) + 1.0
+    raw_stack(mut v, "label", ui.Box { w: .Fixed(w) }) { mut v =>
+        let rest = raw_style(mut v, ui.Style {
+            font: look.font(.Body, .Normal)
+            color: .Some(look.muted())
+            hover_color: .Some(look.ink())
+            inherit_hover: true
+            opacity: if on { 0.0 } else { 1.0 }
+            transition: .Curve(FAST.enter)
+        })
+        let lit = raw_style(mut v, ui.Style {
+            font: strong
+            color: .Some(look.ink())
+            opacity: if on { 1.0 } else { 0.0 }
+            transition: .Curve(FAST.enter)
+        })
+        raw_text_box(mut v, "rest", s, .Fill, .Hug, rest)
+        raw_text_box(mut v, "lit", s, .Fill, .Hug, lit)
+    }
+}
+
+/// A tick that draws itself, from the short arm to the long one.
+priv fn tick<Msg>(mut v: Page<Msg>, on: bool, size: f32, ink: ui.Color) {
+    let t = raw_spring(mut v, "tick", if on { 1.0 } else { 0.0 }, if on { FAST } else { WIPE })
+    raw_canvas_static(mut v, "tick", ui.Size { w: size, h: size }) { mut c =>
+        if t > 0.001 {
+            let a = ui.canvas.Pt.new(size * 0.20, size * 0.54)
+            let b = ui.canvas.Pt.new(size * 0.42, size * 0.75)
+            let d = ui.canvas.Pt.new(size * 0.81, size * 0.28)
+            let pen = ui.canvas.StrokeStyle { width: size * 0.115, ink, caps: ui.CAP_ROUND }
+            c.line(a, b, pen.sliced(0.0, ui.clamp01(t / 0.35)))
+            if t > 0.35 { c.line(b, d, pen.sliced(0.0, ui.clamp01((t - 0.35) / 0.65))) }
+        }
+    }
+    raw_decorative(mut v)
+}
+
+/// Where a list stands: a thin thumb that says how much is above and below. Give it the rows on
+/// show, the first of them and the total. It keeps to the right edge of the stack it is in.
+priv fn scroll_thumb<Msg>(mut v: Page<Msg>, key: str, first: u64, shown: u64, total: u64, height: f32) {
+    let look = v.look
+    if total <= shown { return }
+    let size = std.num.max<f32>(height * shown.to_f32() / total.to_f32(), 20.0)
+    let y = (height - size) * first.to_f32() / (total - shown).to_f32()
+    raw_row(mut v, key, ui.Box { h: .Fill, justify: .End }) { mut v =>
+        raw_decorative(mut v)
+        raw_stack(mut v, "lane", ui.Box { w: .Fixed(4.0), h: .Fixed(height) }) { mut v =>
+            glide(mut v, "thumb", true, ui.Rect.new(0.0, y, 4.0, size), XXS, look.tint(.Well), FAST)
+        }
+    }
+}
+
+/// Which side of its trigger something opens on.
+@derive(Copy, Eq, Show)
+pub enum Side { Bottom, Top, Left, Right }
+
+/// Opens a place beside the trigger whose stack this is called in. It takes no room there, so
+/// nothing next to the trigger moves. `w` and `h` are the trigger's size. Close it with
+/// [[end_beside]].
+priv fn open_beside<Msg>(mut v: Page<Msg>, side: Side, w: f32, h: f32, gap: f32, grow: f32) -> ui.Group {
+    let none = ui.Insets.zero()
+    let style = raw_style(mut v, arriving(grow))
+    match side {
+        .Bottom => raw_open_col(mut v, "drop", ui.Box { style, w: .Fixed(0.0), pad: ui.Insets { top: h + gap, ..none } })
+        .Top => raw_open_col(mut v, "drop", ui.Box { style, w: .Fixed(0.0), h: .Fixed(0.0), gap, justify: .End })
+        .Right => raw_open_row(mut v, "drop", ui.Box { style, w: .Fixed(0.0), h: .Fixed(h), align: .Center, pad: ui.Insets { left: w + gap, ..none } })
+        .Left => raw_open_row(mut v, "drop", ui.Box { style, w: .Fixed(0.0), h: .Fixed(h), gap, align: .Center, justify: .End })
+    }
+}
+
+priv fn end_beside<Msg>(mut v: Page<Msg>, side: Side, move g: ui.Group) {
+    if side is .Top | .Left { raw_spacer(mut v, "gap", .Fixed(0.0), .Fixed(0.0)) }
+    raw_end(mut v, move g)
+}
+
+priv fn has(list: [u64], x: u64) -> bool { for i in list { if i == x { return true } }; false }
+
+/// The fills of the chosen rows of a list. Neighbours are one block. A row that joins two blocks is
+/// filled from both sides until they meet in its middle, and taking it off plays that back; a row
+/// on its own fades in where it is. `ys` are the tops of the rows, `h` their height, and
+/// `joined(i)` says whether row `i` directly follows the one before it.
+priv fn runs<Msg>(mut v: Page<Msg>, key: str, ys: [f32], h: f32, radius: f32, color: ui.Color, look: Look, on: |u64| -> bool, joined: |u64| -> bool) {
+    let n = ys.len()
+    raw_stack(mut v, key, ui.Box { h: .Fill }) { mut v =>
+        raw_decorative(mut v)
+        let t: Vec<f32> = []
+        for i in 0..n { t.push(raw_spring(mut v, "t${i}", if on(i) { 1.0 } else { 0.0 }, MODERATE)) }
+        // Thin ink that overlapped would show a seam; opaque ink that only met could.
+        let over: f32 = if look.is_sheer() { 0.0 } else { 1.0 }
+        for i in 0..n {
+            if t[i] < 0.01 { continue }
+            let above = i > 0 && joined(i) && t[i - 1] >= 0.01
+            let below = i + 1 < n && joined(i + 1) && t[i + 1] >= 0.01
+            let seam: f32 = if below { ys[i + 1] - ys[i] - h } else { 0.0 }
+            let from_above = above && t[i - 1] > t[i] + 0.001
+            let from_below = below && t[i + 1] > t[i] + 0.001
+            if t[i] > 0.995 || !(from_above || from_below) {
+                run_part(mut v, i * 2, ys[i], h + seam + if below { over } else { 0.0 }, if above { 0.0 } else { radius }, if below { 0.0 } else { radius }, color, t[i])
+            } else {
+                let share: f32 = if from_above && from_below { t[i] * 0.5 } else { t[i] }
+                if from_above { run_part(mut v, i * 2, ys[i], h * share, 0.0, radius, color, 1.0) }
+                if from_below { run_part(mut v, i * 2 + 1, ys[i] + h * (1.0 - share), h * share + seam, radius, 0.0, color, 1.0) }
+            }
+        }
+    }
+}
+
+priv fn run_part<Msg>(mut v: Page<Msg>, ix: u64, y: f32, h: f32, top: f32, foot: f32, color: ui.Color, opacity: f32) {
+    let r = h * 0.5
+    let a = std.num.min<f32>(top, r)
+    let b = std.num.min<f32>(foot, r)
+    let st = raw_style(mut v, ui.Style { bg: .Some(color), radii: .Some(ui.CornerRadii { tl: a, tr: a, br: b, bl: b }), opacity })
+    raw_col_at(mut v, "part", ix, ui.Box { h: .Fill, pad: ui.Insets { top: y, ..ui.Insets.zero() } }) { mut v =>
+        raw_rect(mut v, "r", ui.Box { h: .Fixed(h), style: st })
+    }
+}
+
+/// The surface of a button under its [[hit]]. Pressed, it gives up exactly one point a side at any
+/// width, where a scale would warp a wide one. Call it in the stack that holds the hit area.
+priv fn surface<Msg>(mut v: Page<Msg>, w: f32, h: f32, radius: f32, rest: ui.Color, press: ui.Color) {
+    if v.pose == .Some(.Press) {
+        let st = raw_style(mut v, ui.Style { bg: .Some(press), radius })
+        raw_col(mut v, "full", ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(w, h) }) { mut v => raw_decorative(mut v); raw_rect(mut v, "r", ui.Box { style: st, ..ui.Box.fixed(w - 2.0, h - 2.0) }) }
+        return
+    }
+    let full = raw_style(mut v, ui.Style { bg: .Some(rest), radius, pressed_opacity: .Some(0.0), inherit_hover: true, transition: .Curve(FAST.enter) })
+    let held = raw_style(mut v, ui.Style { opacity: 0.0, pressed_opacity: .Some(1.0), inherit_hover: true, transition: .Curve(FAST.enter) })
+    let small = raw_style(mut v, ui.Style { bg: .Some(press), radius })
+    raw_rect(mut v, "full", ui.Box { w: .Fixed(w), h: .Fixed(h), style: full })
+    raw_decorative(mut v)
+    // A stack puts what is smaller than itself in its top left corner, so the point is given here.
+    raw_col(mut v, "held", ui.Box { style: held, pad: ui.Insets.all(1.0), ..ui.Box.fixed(w, h) }) { mut v =>
+        raw_decorative(mut v)
+        raw_rect(mut v, "r", ui.Box { h: .Fill, style: small })
+    }
+}
+
+/// The height of a line of prose in `role`.
+priv fn line_pt(role: Role) -> f32 { match role { .Body | .Subtitle => 18.0, .Title => 22.0, .Display => 32.0, .Caption | .Micro => 16.0 } }
+
+/// How tall `s` is once it wraps at `width`, for what has to open to its real height.
+priv fn prose_height<Msg>(mut v: Page<Msg>, s: str, role: Role, width: f32, look: Look) -> f32 {
+    lay_out(mut v, s, look.font(role, .Normal), width).lines.len().to_f32() * line_pt(role)
+}
+
+/// Text wrapped here and not by the engine, so that it is exactly [[prose_height]] tall.
+priv fn draw_lines<Msg>(mut v: Page<Msg>, key: str, s: str, role: Role, ink: ui.Color, width: f32, look: Look) {
+    let font = look.font(role, .Normal)
+    let laid = lay_out(mut v, s, font, width)
+    let st = raw_style(mut v, ui.Style { font, color: .Some(ink) })
+    raw_col(mut v, key, ui.Box { w: .Fixed(width) }) { mut v =>
+        for i in 0..laid.lines.len() {
+            let l = laid.lines[i]
+            raw_row_ix(mut v, i, ui.Box { h: .Fixed(line_pt(role)), align: .Center }) { mut v => raw_text_box(mut v, "t", s[l.from..l.to], .Fill, .Hug, st) }
+        }
+    }
+}
+
+/// Opens and closes a place `height` tall without overshoot. Room comes first and goes last, and
+/// what is in it fades ahead, so nothing is seen being cut. Returns how tall it is now.
+priv fn folding<Msg>(mut v: Page<Msg>, name: str, open: bool, height: f32) -> f32 { raw_spring(mut v, name, if open { height } else { 0.0 }, FAST) }
+
+@inline
+priv fn folded<Msg>(mut v: Page<Msg>, key: str, open: bool, now: f32, body: |mut Page<Msg>| -> ()) {
+    let clip = raw_style(mut v, ui.Style { clip_children: true })
+    let seen = raw_spring(mut v, "${key}-seen", if open { 1.0 } else { 0.0 }, if open { FAST } else { WIPE })
+    if now > 0.5 {
+        raw_col(mut v, key, ui.Box { h: .Fixed(now), style: clip }) { mut v =>
+            let st = raw_style(mut v, ui.Style { opacity: ui.clamp01(seen) })
+            raw_col(mut v, "in", ui.Box { style: st }) { mut v => body(mut v) }
+        }
+    }
+}
+
+/// Whether something that opens under a resting pointer is open. The pointer may leave it for a
+/// moment, to cross a gap.
+priv fn resting<Msg>(mut v: Page<Msg>, name: str, over: bool) -> bool { raw_spring(mut v, name, if over { 1.0 } else { 0.0 }, REST) > 0.5 }
+
+/// What one of several parts says in the bubble they share.
+priv struct Tip { at: ui.Rect, text: str, combo: str = "", ix: u64 }
+
+/// One bubble for a group of parts, called in the stack that holds them. It waits before the
+/// first, then glides from part to part and changes its width on the way.
+priv fn shared_tip<Msg>(mut v: Page<Msg>, tip: Option<Tip>, above: bool, look: Look) {
+    let waited = raw_spring(mut v, "wait", if tip is .Some(_) { 1.0 } else { 0.0 }, SHARED)
+    let shown = tip is .Some(_) && waited > 0.5
+    let grow = opening(mut v, "tip-grow", shown)
+    if tip is .Some(t) {
+        let up = look.float()
+        let wide = tip_width(mut v, t.text, t.combo, up)
+        let how = if shown { FAST } else { AT_ONCE }
+        let mid = raw_spring(mut v, "tip-x", t.at.x + t.at.w * 0.5, how)
+        let w = raw_spring(mut v, "tip-w", wide, how)
+        let y = raw_spring(mut v, "tip-y", if above { t.at.y - TIP_H - SM } else { t.at.y + t.at.h + SM }, how)
+        if shown {
+            let come = raw_style(mut v, arriving(grow))
+            let x = std.num.max<f32>(mid - w * 0.5, 0.0)
+            // A pad cannot be negative, so a bubble above hangs from a place that ends at the parts.
+            if above {
+                raw_col(mut v, "tip", ui.Box { style: come, w: .Fixed(0.0), h: .Fixed(t.at.y), justify: .End, pad: ui.Insets { left: x, ..ui.Insets.zero() } }) { mut v => tip_face(mut v, t, w, grow, up); raw_spacer(mut v, "gap", .Fixed(HAIR), .Fixed(SM)) }
+            } else {
+                raw_col(mut v, "tip", ui.Box { style: come, w: .Fixed(0.0), pad: ui.Insets { left: x, top: y, ..ui.Insets.zero() } }) { mut v => tip_face(mut v, t, w, grow, up) }
+            }
+        }
+    }
+}
+
+priv const TIP_H: f32 = 28.0
+
+priv fn tip_width<Msg>(mut v: Page<Msg>, tip: str, combo: str, up: Look) -> f32 {
+    let caps: f32 = 0.0
+    if combo != "" {
+        caps = 6.0
+        for part in combo.split("+") {
+            caps += 2.0 + std.num.max<f32>(18.0, std.f32.ceil(raw_measure_text(mut v, cap_of(part), up.font(.Micro, .Normal))) + 9.0)
+        }
+    }
+    std.f32.ceil(raw_measure_text(mut v, tip, up.font(.Caption, .Normal))) + 17.0 + caps
+}
+
+priv fn tip_face<Msg>(mut v: Page<Msg>, t: Tip, w: f32, grow: f32, up: Look) {
+    let st = raw_style(mut v, ui.Style { overlay: v.pose is .None, blocks_input: false })
+    raw_stack(mut v, "bubble", ui.Box { w: .Fixed(w), h: .Fixed(TIP_H), style: st }) { mut v =>
+        raw_decorative(mut v)
+        pane(mut v, FloatSpec { width: w, radius: R_MD, grow, centred: true }, up)
+        let come = raw_style(mut v, ui.Style { fade_enter: true, transition: .Curve(FAST.enter) })
+        raw_row_at(mut v, "face", t.ix, ui.Box { h: .Fill, gap: SM, align: .Center, justify: .Center, style: come }) { mut v =>
+            draw_text(mut v, "text", t.text, .Caption, .Normal, up.ink(), up)
+            if t.combo != "" { keys(mut v, "keys", t.combo) }
+        }
+    }
+}
+
+/// A [[glide]] along a strip whose leading edge goes first and whose trailing edge catches up, so
+/// the fill stretches on its way.
+priv fn stretch<Msg>(mut v: Page<Msg>, key: str, show: bool, at: ui.Rect, radius: f32, color: ui.Color) {
+    let a0 = raw_spring(mut v, "${key}-a0", at.x, FAST)
+    let a1 = raw_spring(mut v, "${key}-a1", at.x, MODERATE)
+    let b0 = raw_spring(mut v, "${key}-b0", at.x + at.w, FAST)
+    let b1 = raw_spring(mut v, "${key}-b1", at.x + at.w, MODERATE)
+    let left = std.num.max<f32>(std.num.min<f32>(a0, a1), 0.0)
+    let right = std.num.max<f32>(b0, b1)
+    if !show { return }
+    let st = raw_style(mut v, ui.Style { bg: .Some(color), radius })
+    raw_col(mut v, key, ui.Box { h: .Fill, pad: ui.Insets { left, top: at.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        raw_decorative(mut v)
+        raw_rect(mut v, "fill", ui.Box { w: .Fixed(std.num.max<f32>(right - left, 0.0)), h: .Fixed(at.h), style: st })
+    }
+}
+
+/// Text at work: light runs along its letters from left to right, every 2 seconds.
+priv fn draw_lit<Msg>(mut v: Page<Msg>, key: str, s: str, role: Role, weight: Weight, look: Look) {
+    let font = look.font(role, weight)
+    let w = std.f32.ceil(raw_measure_text(mut v, s, font)) + 1.0
+    let laid = lay_out(mut v, s, font, w + 8.0)
+    raw_stack(mut v, key, ui.Box { w: .Fixed(w), h: .Fixed(line_pt(role)) }) { mut v =>
+        raw_describe(mut v, 0, s)
+        // The light is 72 wide and starts and ends out of sight.
+        let mid = raw_running(mut v, 2_000_000_000) * (w + 144.0) - 72.0
+        raw_row(mut v, "letters", ui.Box {}) { mut v =>
+            raw_decorative(mut v)
+            let i: u64 = 0
+            while i < s.len() {
+                let next = after(s, i)
+                let off = std.f32.abs(laid.x[i] - mid) / 36.0
+                let near = std.num.max<f32>(1.0 - off, 0.0)
+                let st = raw_style(mut v, ui.Style { font, color: .Some(look.ink()), opacity: 0.6 + 0.4 * near * near * (3.0 - 2.0 * near) })
+                raw_row_ix(mut v, i, ui.Box { w: .Fixed(laid.x[next] - laid.x[i]) }) { mut v => raw_text_box(mut v, "t", s[i..next], .Hug, .Hug, st) }
+                i = next
+            }
+        }
+    }
+}
+
+/// How far the thing at `i` has come in, 0 to 1, from the spring that counts them.
+priv fn landed(count: f32, i: u64) -> f32 { ui.clamp01(count - i.to_f32()) }
+
+/// One of a few icon buttons that belong together.
+@derive(Eq)
+pub struct Act { label: str, icon: Icon, combo: str = "" }
+
+/// Icon buttons side by side whose neighbours share one bubble: it glides from one to the next.
+pub fn icon_row<Msg>(mut v: Page<Msg>, key: str, list: [Act], press: |u64| -> Msg) {
+    let sends: Vec<Msg> = []
+    for i in 0..list.len() { sends.push(press(i)) }
+    acts_row(mut v, key, list, move sends)
+}
+
+/// An [[icon_row]] with what each button sends already made, one for each of `list`.
+priv fn acts_row<Msg>(mut v: Page<Msg>, key: str, list: [Act], move sends: Vec<Msg>) {
+    let look = v.look
+    let side: f32 = 24.0
+    raw_stack(mut v, key, ui.Box.fixed(list.len().to_f32() * (side + XXS), side)) { mut v =>
+        let lit: Option<u64> = .None
+        for i in 0..list.len() { if raw_is_hovered(mut v, act_id(Id { raw: raw_scope_id(v) }, i).raw) { lit = .Some(i) } }
+        glide(mut v, "lit", lit is .Some(_), ui.Rect.new((lit ?? 0).to_f32() * (side + XXS), 0.0, side, side), R_SM, look.hover(), FAST)
+        raw_row(mut v, "acts", ui.Box { h: .Fill, gap: XXS }) { mut v =>
+            for i in 0..list.len() {
+                raw_stack_ix(mut v, i, ui.Box.fixed(side, side)) { mut v =>
+                    let next: Option<Msg> = try { .Some(sends.remove(0)?) } catch { std.NotFound { .. } => .None }
+                    if move next is .Some(msg) { hit(mut v, list[i].label, R_SM, move msg) }
+                    raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); draw_icon(mut v, "i", list[i].icon, 14.0, if lit == .Some(i) { look.ink() } else { look.muted() }) }
+                }
+            }
+        }
+        let tip: Option<Tip> = match lit { .Some(i) => .Some(Tip { at: ui.Rect.new(i.to_f32() * (side + XXS), 0.0, side, side), text: list[i].label.clone(), combo: list[i].combo.clone(), ix: i }), .None => .None }
+        shared_tip(mut v, tip, false, look)
+    }
+}
+
+/// A button of an [[icon_row]].
+pub fn act_id(row: Id, i: u64) -> Id { row.child("acts").index(i).child("hit") }

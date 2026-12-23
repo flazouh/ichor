@@ -1,0 +1,228 @@
+/// References to one thing: a chip for a file, a change or a task, a file on its way, and the place
+/// files are dropped on.
+namespace fluid
+
+/// What a chip stands for. It picks the icon.
+@derive(Copy, Eq, Show)
+pub enum Ref { File, Picture, Folder, Text, Change, Task, Session, Link }
+
+fn Ref.icon(r: Ref) -> Icon {
+    match r { .File => .Document, .Picture => .Image, .Folder => .Folder, .Text => .Edit, .Change => .Branch, .Task => .Bookmark, .Session => .Message, .Link => .Globe }
+}
+
+/// Whether what a chip names could be read yet.
+@derive(Copy, Eq, Show)
+pub enum Known { Yes, Loading, Unread }
+
+@derive(Eq)
+pub struct Chip {
+    kind: Ref = .File
+    label: str
+    detail: str = ""
+    /// Colours the icon. Leave it out for a file and its extension picks one.
+    hue: Option<Hue> = .None
+    /// Takes the place of the icon.
+    tone: Option<Tone> = .None
+    added: u64 = 0
+    removed: u64 = 0
+    known: Known = .Yes
+}
+
+priv const CHIP_H: f32 = 20.0
+
+/// The hue of a file is its extension's, so one kind of file looks the same everywhere.
+fn Chip.shade(c: Chip) -> Hue {
+    if c.hue is .Some(h) { return h }
+    if !(c.kind is .File) { return .Gray }
+    let end = c.label.len()
+    for i in 0..end { if c.label.byte(end - 1 - i) == 46u8 { return Hue.of(c.label[end - i..end]) } }
+    .Gray
+}
+
+fn Chip.width<Msg>(c: Chip, mut v: Page<Msg>, look: Look) -> f32 {
+    let w = XS * 2.0 + ICON_SM + XS + text_w(mut v, c.label, look.font(.Caption, .Normal)) + XXS
+    match c.known {
+        .Loading => w += XS + 44.0
+        .Unread => w += XS + text_w(mut v, "unread", look.font(.Caption, .Normal))
+        .Yes => if c.detail != "" { w += XS + text_w(mut v, c.detail, look.font(.Caption, .Normal)) }
+    }
+    if c.added + c.removed > 0 { w += XS + lines_w(mut v, c.added, c.removed, look) }
+    w
+}
+
+priv fn text_w<Msg>(mut v: Page<Msg>, s: str, font: ui.Font) -> f32 { std.f32.ceil(raw_measure_text(mut v, s, font)) + 1.0 }
+
+/// `s` cut to `width` with an ellipsis, whole when it fits.
+priv fn cut_to<Msg>(mut v: Page<Msg>, s: str, font: ui.Font, width: f32) -> str {
+    if text_w(mut v, s, font) <= width { return s.clone() }
+    let laid = lay_out(mut v, s, font, 100_000.0)
+    let end = s.len()
+    let room = width - text_w(mut v, "…", font)
+    let at: u64 = 0
+    while at < end { let next = after(s, at); if laid.x[next] > room { break }; at = next }
+    "${s[0..at].trim()}…"
+}
+
+priv fn chip_face<Msg>(mut v: Page<Msg>, c: Chip, look: Look) {
+    raw_row(mut v, "face", ui.Box { w: .Hug, h: .Fill, gap: XS, align: .Center, pad: ui.Insets { left: XS, top: 0.0, right: XS + XXS, bottom: 0.0 } }) { mut v =>
+        raw_decorative(mut v)
+        if c.tone is .Some(t) { tone_mark(mut v, "mark", t, ICON_SM, look) } else { draw_icon(mut v, "mark", c.kind.icon(), ICON_SM, c.shade().mark(look)) }
+        draw_text(mut v, "label", c.label, .Caption, .Normal, look.ink(), look)
+        match c.known {
+            .Loading => {
+                // A bar where the words will be, so nothing jumps far when they come.
+                let on = v.look
+                let pen = waiting_pen(mut v, on)
+                raw_canvas_static(mut v, "wait", ui.Size { w: 44.0, h: MD }) { mut k =>
+                    k.line(ui.canvas.Pt.new(MD * 0.5, MD * 0.5), ui.canvas.Pt.new(44.0 - MD * 0.5, MD * 0.5), pen)
+                }
+            }
+            .Unread => draw_text(mut v, "detail", "unread", .Caption, .Normal, look.muted(), look)
+            .Yes => if c.detail != "" { draw_text(mut v, "detail", c.detail, .Caption, .Normal, look.muted(), look) }
+        }
+        if c.added + c.removed > 0 { line_counts(mut v, "lines", c.added, c.removed) }
+    }
+}
+
+/// A compact reference to one thing: what it is, its name, and a word about it.
+pub fn chip<Msg>(mut v: Page<Msg>, key: str, c: Chip) {
+    let look = v.look
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.selected()), radius: R_XS })
+    raw_stack(mut v, key, ui.Box { w: .Hug, h: .Fixed(CHIP_H), style: st }) { mut v => chip_face(mut v, c, look) }
+    raw_describe(mut v, 0, c.label)
+}
+
+/// A [[chip]] that opens what it names.
+pub fn chip_link<Msg>(mut v: Page<Msg>, key: str, c: Chip, move open: Msg) {
+    let look = v.look
+    let w = c.width(mut v, look)
+    raw_stack(mut v, key, ui.Box.fixed(w, CHIP_H)) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        surface(mut v, w, CHIP_H, R_XS, if warm { look.tint(.Fill) } else { look.selected() }, look.tint(.Well))
+        hit(mut v, c.label, R_XS, move open)
+        chip_face(mut v, c, look)
+    }
+}
+
+/// Chips side by side, going on to another line where there is no more room.
+pub fn chips<Msg>(mut v: Page<Msg>, key: str, list: [Chip]) {
+    let look = v.look
+    let room = v.room
+    let starts: Vec<u64> = [0]
+    let x: f32 = 0.0
+    for i in 0..list.len() {
+        let w = list[i].width(mut v, look)
+        if x > 0.0 && x + w > room { starts.push(i); x = 0.0 }
+        x += w + XS
+    }
+    starts.push(list.len())
+    raw_col(mut v, key, ui.Box { gap: XS }) { mut v =>
+        for r in 0..starts.len() - 1 {
+            raw_row_ix(mut v, r, ui.Box { gap: XS }) { mut v => for i in starts[r]..starts[r + 1] { chip(mut v, "chip-${i}", list[i]) } }
+        }
+    }
+}
+
+/// Lines added in green and removed in red, in figures that line up.
+pub fn line_counts<Msg>(mut v: Page<Msg>, key: str, added: u64, removed: u64) {
+    let look = v.look
+    let plus = raw_style(mut v, ui.Style { font: look.mono(), color: .Some(Hue.Green.mark(look)) })
+    let minus = raw_style(mut v, ui.Style { font: look.mono(), color: .Some(Hue.Red.mark(look)) })
+    raw_row(mut v, key, ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v =>
+        if added > 0 { raw_text_box(mut v, "plus", "+${added}", .Hug, .Hug, plus) }
+        if removed > 0 { raw_text_box(mut v, "minus", "−${removed}", .Hug, .Hug, minus) }
+    }
+}
+
+priv fn lines_w<Msg>(mut v: Page<Msg>, added: u64, removed: u64, look: Look) -> f32 {
+    let w: f32 = 0.0
+    if added > 0 { w += text_w(mut v, "+${added}", look.mono()) }
+    if removed > 0 { w += text_w(mut v, "−${removed}", look.mono()) }
+    if added > 0 && removed > 0 { w += XS }
+    w
+}
+
+/// Where a file is on its way to the assistant.
+@derive(Copy, Eq, Show)
+pub enum Sending {
+    Ready
+    /// From 0 to 1.
+    Uploading { share: f32 }
+    Reading
+    /// It can be sent again.
+    Failed
+    /// It cannot.
+    Refused
+    Done
+}
+
+/// A file on its way, as a card. `detail` says its size or what went wrong, in a word or two. A
+/// failure outlines the card, because the whole of it failed. `again` arrives from Retry.
+pub fn attachment<Msg>(mut v: Page<Msg>, key: str, name: str, detail: str, at: Sending, move again: Msg) {
+    let look = v.look
+    let w: f32 = 224.0
+    let bad = at is .Failed | .Refused
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.field()), radius: R_MD, clip_children: true, border_w: if bad { 1.0 } else { 0.0 }, border: if bad { .Some(look.danger_text()) } else { .None } })
+    raw_stack(mut v, key, ui.Box { w: .Fixed(w), h: .Fixed(48.0), style: st }) { mut v =>
+        raw_row(mut v, "face", ui.Box { h: .Fill, gap: MD, align: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+            let well = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Fill)), radius: R_SM })
+            raw_row(mut v, "well", ui.Box { align: .Center, justify: .Center, style: well, ..ui.Box.fixed(32.0, 32.0) }) { mut v =>
+                raw_decorative(mut v)
+                match at {
+                    .Uploading { share } => draw_ring(mut v, "ring", .Some(share), ICON_LG, look.accent_ink(), look)
+                    .Reading => tone_mark(mut v, "mark", .Working, ICON_MD, look)
+                    .Refused => tone_mark(mut v, "mark", .Error, ICON_MD, look)
+                    _ => draw_icon(mut v, "mark", .Document, ICON_MD, look.ink())
+                }
+            }
+            raw_col(mut v, "words", ui.Box {}) { mut v =>
+                let room = w - MD * 3.0 - 32.0
+                draw_text(mut v, "name", cut_to(mut v, name, look.font(.Caption, .Semibold), room), .Caption, .Semibold, look.ink(), look)
+                let under = match at { .Uploading { share } => "Uploading, ${percent(share)}", .Reading => "Reading", _ => detail.clone() }
+                draw_text(mut v, "detail", under, .Caption, .Normal, if bad { look.danger_text() } else { look.muted() }, look)
+            }
+            if at is .Failed { tap(mut v, "again", "Retry", .Refresh, look.ink(), move again) } else { let _ = move again }
+        }
+        if at is .Uploading { share } {
+            raw_col(mut v, "foot", ui.Box { h: .Fill, justify: .End }) { mut v => raw_decorative(mut v); draw_bar(mut v, "bar", .Some(share), w, XXS, look) }
+        }
+    }
+    raw_describe(mut v, 0, "${name}, ${detail}")
+}
+
+/// A page that takes files dropped on it. While `over` says what is held above it, as "2 pictures",
+/// a veil comes down over `body` with a card that says so.
+@inline
+pub fn drop_target<Msg>(mut v: Page<Msg>, key: str, over: Option<str>, body: |mut Page<Msg>| -> ()) {
+    let look = v.look
+    raw_stack(mut v, key, ui.Box {}) { mut v =>
+        let held = over is .Some(_)
+        let come = raw_spring(mut v, "come", if held { 1.0 } else { 0.0 }, MODERATE)
+        let under = raw_style(mut v, ui.Style { opacity: 1.0 - ui.clamp01(come) * 0.7 })
+        raw_col(mut v, "body", ui.Box { style: under }) { mut v => body(mut v) }
+        if over is .Some(what) {
+            let veil = raw_style(mut v, ui.Style { bg: .Some(look.field()), radius: R_LG, border_w: 1.5, border: .Some(look.accent_ink()), ..ui.Style { fade_enter: true, fade_exit: true, transition: .Curve(MODERATE.enter) } })
+            raw_col(mut v, "veil", ui.Box { h: .Fill, align: .Center, justify: .Center, style: veil }) { mut v =>
+                raw_decorative(mut v)
+                let up = look.raise(3)
+                let card = raw_style(mut v, up.solid(R_LG))
+                raw_col(mut v, "card", ui.Box { w: .Hug, gap: XS, align: .Center, pad: ui.Insets.xy(XL, LG), style: card }) { mut v =>
+                    draw_icon(mut v, "mark", .Attach, ICON_XL, up.accent_ink())
+                    draw_text(mut v, "say", "Drop to attach", .Body, .Semibold, up.ink(), up)
+                    draw_text(mut v, "what", what, .Caption, .Normal, up.muted(), up)
+                }
+            }
+        }
+    }
+}
+
+/// A small button that is only an icon in a given ink, for the end of a row.
+priv fn tap<Msg>(mut v: Page<Msg>, key: str, name: str, icon: Icon, ink: ui.Color, move msg: Msg) {
+    let look = v.look
+    raw_stack(mut v, key, ui.Box.fixed(24.0, 24.0)) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        surface(mut v, 24.0, 24.0, R_SM, if warm { look.tint(.Fill) } else { ui.Color.clear() }, look.tint(.Press))
+        hit(mut v, name, R_SM, move msg)
+        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); draw_icon(mut v, "icon", icon, 14.0, ink) }
+    }
+}

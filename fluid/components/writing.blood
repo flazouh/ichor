@@ -1,0 +1,553 @@
+/// Text that runs over several lines. The engine's own field holds one line, so this keeps the
+/// text, the caret and the selection itself and draws them.
+namespace fluid
+
+/// What a [[text_area]] holds. Keep one in your state and pass every [[Stroke]] to `apply`.
+@derive(Eq)
+pub struct Writing {
+    text: str = ""
+    /// Byte offsets into `text`. They are equal when nothing is selected.
+    caret: u64 = 0
+    anchor: u64 = 0
+    focused: bool = false
+    /// The pointer went down here and has not come up.
+    held: bool = false
+    /// The first line on show, once the text is taller than the box.
+    top: u64 = 0
+    /// Set by a wheel: show `top` even if the caret is elsewhere.
+    adrift: bool = false
+    /// Text the input method has not committed yet.
+    pending: str = ""
+    clip: Clip = .Idle
+    /// Parts of the text that were picked from a list. Each is one piece: the caret goes round it
+    /// and Backspace takes all of it.
+    pieces: Vec<Piece> = []
+    /// What to offer while nothing is typed. Tab takes it.
+    hint: str = ""
+    /// The messages sent before, oldest first. See [[Writing.sent]].
+    past: Vec<str> = []
+    /// Which of them is back in the field.
+    recalled: Option<u64> = .None
+    /// The row the arrows are on in a list beside the field.
+    lit: Option<u64> = .None
+    /// Escape closed that list, until the text changes.
+    hushed: bool = false
+}
+
+@derive(Copy, Eq)
+pub struct Piece { from: u64, to: u64 }
+
+/// Takes the text out to send it, and keeps it for the Up key.
+pub fn Writing.sent(mut w: Writing) -> str {
+    let out = w.text.trim().clone()
+    let past = std.mem.replace(mut w.past, [])
+    if out != "" { past.push(out.clone()) }
+    w = Writing { focused: w.focused, past: move past }
+    out
+}
+
+/// What the text wants from the clipboard. [[settle_clip]] carries it out.
+@derive(Eq)
+pub enum Clip { Idle, Put { text: str }, Take }
+
+@derive(Eq)
+pub enum Stroke {
+    Type { text: str }
+    Compose { text: str }
+    Back
+    Delete
+    BackWord
+    Step { right: bool, word: bool, extend: bool }
+    /// Moves the caret to a byte offset; the component knows the lines, so it works out which.
+    Place { at: u64, extend: bool, hold: bool }
+    Word { at: u64 }
+    All
+    Copy
+    Cut
+    Paste
+    Release
+    Wheel { top: u64 }
+    Focus { on: bool }
+    /// Enter, in a box where Enter sends.
+    Submit
+    /// An arrow moved to a row of the list beside the field.
+    Light { row: Option<u64> }
+    /// A row of that list takes the place of `from..to`, as one piece if it names something.
+    Take { from: u64, to: u64, text: str, piece: bool }
+    /// Brings back the message before, or the one after.
+    Past { back: bool }
+    Hush
+}
+
+pub fn Writing.of(move text: str) -> Writing {
+    let n = text.len()
+    Writing { text: move text, caret: n, anchor: n }
+}
+
+pub fn Writing.span(w: Writing) -> (u64, u64) {
+    if w.caret < w.anchor { (w.caret, w.anchor) } else { (w.anchor, w.caret) }
+}
+
+priv fn before(s: str, at: u64) -> u64 { if at == 0 { 0 } else { s.floor_char_boundary(at - 1) } }
+
+priv fn after(s: str, at: u64) -> u64 {
+    if at >= s.len() { return s.len() }
+    let i = at + 1
+    while i < s.len() && !s.is_char_boundary(i) { i += 1 }
+    i
+}
+
+priv fn is_gap(b: u8) -> bool { b == 32u8 || b == 10u8 || b == 9u8 }
+
+priv fn word_left(s: str, from: u64) -> u64 {
+    let i = from
+    while i > 0 && is_gap(s.byte(i - 1)) { i -= 1 }
+    while i > 0 && !is_gap(s.byte(i - 1)) { i -= 1 }
+    i
+}
+
+priv fn word_right(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && is_gap(s.byte(i)) { i += 1 }
+    while i < s.len() && !is_gap(s.byte(i)) { i += 1 }
+    i
+}
+
+priv fn Writing.swap(mut w: Writing, a: u64, b: u64, with: str) {
+    let kept: Vec<Piece> = []
+    for p in w.pieces {
+        if p.to <= a { kept.push(p) } else if p.from >= b { kept.push(Piece { from: p.from + with.len() - (b - a), to: p.to + with.len() - (b - a) }) }
+    }
+    w.pieces = move kept
+    w.lit = .None
+    w.recalled = .None
+    w.hushed = false
+    let out = w.text[0..a].clone()
+    out.push(with)
+    out.push(w.text[b..w.text.len()])
+    w.text = move out
+    w.caret = a + with.len()
+    w.anchor = w.caret
+}
+
+/// The piece that ends at `at`, or starts there.
+priv fn Writing.piece(w: Writing, at: u64, ends: bool) -> Option<Piece> {
+    for p in w.pieces { if (if ends { p.to } else { p.from }) == at { return .Some(p) } }
+    .None
+}
+
+/// Out of a piece, to the end of it.
+priv fn Writing.clear_of(w: Writing, at: u64) -> u64 {
+    for p in w.pieces { if at > p.from && at < p.to { return p.to } }
+    at
+}
+
+pub fn Writing.apply(mut w: Writing, stroke: Stroke) {
+    let (a, b) = w.span()
+    match stroke {
+        .Release => { w.held = false; return }
+        .Wheel { top } => { w.top = top; w.adrift = true; return }
+        .Focus { on } => { w.focused = on; w.held = false; if !on { w.pending = "" }; return }
+        .Submit => return
+        .Compose { text: t } => { w.pending = t.clone(); w.adrift = false; return }
+        .Copy => { if b > a { w.clip = .Put { text: w.text[a..b].clone() } }; return }
+        .Paste => { w.clip = .Take; return }
+        .Type { text: t } => { w.pending = ""; w.swap(a, b, t) }
+        .Cut => if b > a { w.clip = .Put { text: w.text[a..b].clone() }; w.swap(a, b, "") }
+        .Back => { let from = if a != b { a } else if w.piece(a, true) is .Some(p) { p.from } else { before(w.text, a) }; w.swap(from, b, "") }
+        .Delete => { let to = if a != b { b } else if w.piece(b, false) is .Some(p) { p.to } else { after(w.text, b) }; w.swap(a, to, "") }
+        .Light { row } => { w.lit = row; return }
+        .Hush => { w.hushed = true; w.lit = .None; return }
+        .Take { from, to, text: t, piece } => {
+            w.swap(from, to, t)
+            if piece {
+                w.pieces.push(Piece { from, to: from + t.len() })
+                w.swap(w.caret, w.caret, " ")
+            }
+        }
+        .Past { back } => {
+            let n = w.past.len()
+            let next: Option<u64> = match w.recalled {
+                .None => if back && n > 0 { .Some(n - 1) } else { .None }
+                .Some(i) => if back { .Some(if i > 0 { i - 1 } else { 0 }) } else if i + 1 < n { .Some(i + 1) } else { .None }
+            }
+            let t: str = match next { .Some(i) => w.past[i].clone(), .None => "" }
+            w.swap(0, w.text.len(), t)
+            w.recalled = next
+        }
+        .BackWord => { let from = if a == b { word_left(w.text, a) } else { a }; w.swap(from, b, "") }
+        .Step { right, word, extend } => {
+            w.caret = if a != b && !extend && !word { if right { b } else { a } }
+                else if w.piece(w.caret, !right) is .Some(p) { if right { p.to } else { p.from } }
+                else if right { if word { word_right(w.text, w.caret) } else { after(w.text, w.caret) } }
+                else { if word { word_left(w.text, w.caret) } else { before(w.text, w.caret) } }
+            w.caret = w.clear_of(w.caret)
+            if !extend { w.anchor = w.caret }
+        }
+        .Place { at, extend, hold } => {
+            w.caret = w.clear_of(std.num.min<u64>(at, w.text.len()))
+            if !extend { w.anchor = w.caret }
+            if hold { w.held = true }
+        }
+        .Word { at } => {
+            let p = std.num.min<u64>(at, w.text.len())
+            w.anchor = if p > 0 && !is_gap(w.text.byte(p - 1)) { word_left(w.text, p) } else { p }
+            w.caret = word_right(w.text, w.anchor)
+        }
+        .All => { w.anchor = 0; w.caret = w.text.len() }
+    }
+    w.adrift = false
+}
+
+/// Moves text between `w` and the system clipboard. Call it once per turn of the run loop with
+/// `Runner.window_handle`; it says whether the text changed, so the window can be redrawn.
+priv fn settle_clip(mut w: Writing, host: u64) -> bool needs { ui.WindowHost } {
+    let ask = std.mem.replace(mut w.clip, .Idle)
+    match ask {
+        .Idle => false
+        .Put { text: t } => { let _ = ui.engine.host_clipboard_write(host, t); false }
+        .Take => {
+            if ui.engine.host_clipboard_read(host) is .Some(t) { w.apply(.Type { text: t.clone() }); true } else { false }
+        }
+    }
+}
+
+/// One drawn line: the bytes `from..to`. A line break or the space it wrapped at is not in it.
+@derive(Copy, Eq)
+priv struct Line { from: u64, to: u64, width: f32 = 0.0 }
+
+/// The lines of a text and, for every byte offset, how far into its line it stands.
+priv struct Laid { lines: Vec<Line>, x: Vec<f32> }
+
+/// Breaks `s` into lines no wider than `width`, at spaces where it can and inside a word where
+/// one word is wider than the box. Whole words are measured, and the letters inside one share its
+/// width in proportion: the engine measures a limited number of new strings a frame, and a text
+/// has far fewer words than places for a caret.
+priv fn lay_out<Msg>(mut v: Page<Msg>, s: str, font: ui.Font, width: f32) -> Laid {
+    let n = s.len()
+    let lines: Vec<Line> = []
+    // First how far every offset stands along its paragraph, then the lines cut out of that.
+    let along: Vec<f32> = Vec.with_capacity(n + 1)
+    for _ in 0..=n { along.push(0.0) }
+    let space = raw_measure_text(mut v, " ", font)
+    let i: u64 = 0
+    while i < n {
+        let b = s.byte(i)
+        if b == 10u8 { i += 1; along[i] = 0.0; continue }
+        if b == 32u8 { along[i + 1] = along[i] + space; i += 1; continue }
+        let end = i
+        let sum: f32 = 0.0
+        while end < n && s.byte(end) != 32u8 && s.byte(end) != 10u8 {
+            let next = after(s, end)
+            sum += raw_measure_text(mut v, s[end..next], font)
+            end = next
+        }
+        let fit = raw_measure_text(mut v, s[i..end], font) / std.num.max<f32>(sum, 0.01)
+        let start = along[i]
+        let part: f32 = 0.0
+        let at = i
+        while at < end {
+            let next = after(s, at)
+            part += raw_measure_text(mut v, s[at..next], font) * fit
+            along[next] = start + part
+            at = next
+        }
+        i = end
+    }
+    let x: Vec<f32> = Vec.with_capacity(n + 1)
+    for _ in 0..=n { x.push(0.0) }
+    let from: u64 = 0
+    // A paragraph starts at 0 even where the break before it had a width of its own.
+    let base: f32 = 0.0
+    let last_gap: Option<u64> = .None
+    i = 0
+    while i < n {
+        if s.byte(i) == 10u8 {
+            lines.push(Line { from, to: i, width: x[i] })
+            i += 1
+            from = i
+            base = 0.0
+            x[i] = 0.0
+            last_gap = .None
+            continue
+        }
+        let next = after(s, i)
+        let gap = s.byte(i) == 32u8
+        let right = along[next] - base
+        // A trailing space may hang past the edge: it draws nothing.
+        if !gap && right > width && i > from {
+            let (to, start) = match last_gap { .Some(g) => (g, g + 1), .None => (i, i) }
+            lines.push(Line { from, to, width: x[to] })
+            from = start
+            base = along[start]
+            x[start] = 0.0
+            i = start
+            last_gap = .None
+            continue
+        }
+        if gap { last_gap = .Some(i) }
+        x[next] = right
+        i = next
+    }
+    lines.push(Line { from, to: n, width: x[n] })
+    Laid { lines: move lines, x: move x }
+}
+
+priv fn line_at(lines: [Line], at: u64) -> u64 {
+    let found: u64 = 0
+    for i in 0..lines.len() { if lines[i].from <= at { found = i } }
+    found
+}
+
+fn Laid.x_of(l: Laid, line: u64, at: u64) -> f32 {
+    let n = l.lines[line]
+    if at <= n.from { 0.0 } else if at >= n.to { n.width } else { l.x[at] }
+}
+
+/// The offset in a line whose edge is nearest to `x`.
+fn Laid.offset(l: Laid, s: str, line: u64, x: f32) -> u64 {
+    let n = l.lines[line]
+    let at = std.num.min<u64>(n.from, s.len())
+    let end = std.num.min<u64>(n.to, s.len())
+    while at < end {
+        let next = after(s, at)
+        if x < (l.x_of(line, at) + l.x_of(line, next)) * 0.5 { return at }
+        at = next
+    }
+    end
+}
+
+@derive(Copy, Eq)
+pub struct AreaSpec {
+    /// It grows with the text between these two, then scrolls.
+    min_lines: u64 = 3
+    max_lines: u64 = 10
+    /// Enter sends [[Stroke]]`.Submit`, and Shift and Enter breaks the line.
+    enter_sends: bool = false
+    bad: bool = false
+    /// No fill of its own, for a box inside another surface.
+    bare: bool = false
+    /// It fills a bubble, padding and all, so a press anywhere in it finds the text.
+    bubble: bool = false
+    /// In the letters of code.
+    mono: bool = false
+    /// Shows a dot for every letter, and copies nothing.
+    masked: bool = false
+}
+
+/// A list beside a text, which the arrows walk while the text keeps the focus.
+@derive(Eq)
+priv struct Docked { words: Vec<str> = [], lit: Option<u64> = .None, from: u64 = 0, piece: bool = false }
+
+/// Three bytes, as in the text drawn for a masked one.
+priv const DOT: str = "•"
+
+priv fn dotted(s: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < s.len() { out.push(DOT); at = after(s, at) }
+    out
+}
+
+/// From an offset in the text to the same place in its dots, and back.
+priv fn to_dots(s: str, at: u64) -> u64 {
+    let (n, i): (u64, u64) = (0, 0)
+    while i < at && i < s.len() { i = after(s, i); n += DOT.len() }
+    n
+}
+/// From an offset in what is drawn to one in the text.
+priv fn real(s: str, masked: bool, at: u64) -> u64 { if masked { from_dots(s, at) } else { at } }
+priv fn from_dots(s: str, at: u64) -> u64 {
+    let i: u64 = 0
+    for _ in 0..at / DOT.len() { i = after(s, i) }
+    i
+}
+
+pub fn text_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w: Writing, spec: AreaSpec, send: |move Stroke| -> Msg) {
+    docked_area(mut v, key, label, example, w, spec, Docked {}, send)
+}
+
+priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w: Writing, spec: AreaSpec, dock: Docked, send: |move Stroke| -> Msg) {
+    let look = v.look
+    let width = v.room
+    let m = look.metrics()
+    let font = if spec.mono { look.mono() } else { look.font(.Body, .Normal) }
+    let lh: f32 = 18.0
+    let pad_x: f32 = if spec.bubble { LG } else if spec.bare { 0.0 } else { m.pad_x - 4.0 }
+    let pad_y: f32 = if spec.bubble { MD } else if spec.bare { 0.0 } else { (m.control - lh) * 0.5 }
+    let inner = width - pad_x * 2.0 - 8.0
+    // The composition shows in place, underlined, until the input method commits it.
+    let (sel_a, sel_b) = w.span()
+    let shown = if w.pending == "" { w.text.clone() } else {
+        let t = w.text[0..sel_a].clone()
+        t.push(w.pending)
+        t.push(w.text[sel_b..w.text.len()])
+        move t
+    }
+    let caret = if w.pending == "" { w.caret } else { sel_a + w.pending.len() }
+    if spec.masked {
+        caret = to_dots(shown, caret)
+        sel_a = to_dots(w.text, sel_a)
+        sel_b = to_dots(w.text, sel_b)
+        shown = dotted(shown)
+    }
+    let laid = lay_out(mut v, shown, font, inner)
+    let n = laid.lines.len()
+    let caret_line = line_at(laid.lines, caret)
+    let room = std.num.clamp<u64>(n, spec.min_lines, spec.max_lines)
+    let top = std.num.min<u64>(w.top, n - std.num.min<u64>(n, room))
+    if !w.adrift && w.focused {
+        if caret_line < top { top = caret_line }
+        if caret_line >= top + room { top = caret_line + 1 - room }
+    }
+    let h = room.to_f32() * lh + pad_y * 2.0
+    raw_stack(mut v, key, ui.Box { w: .Fixed(width), h: .Fixed(h) }) { mut v =>
+        let red = look.danger_text()
+        let fill = raw_style(mut v, ui.Style {
+            bg: if spec.bare { .Some(ui.Color.clear()) } else { .Some(look.field()) }
+            hover_bg: if spec.bare { .None } else { .Some(if w.focused { look.field() } else { look.field_hot() }) }
+            radius: if spec.bubble { R_XL } else { m.radius }
+            border_w: if spec.bad { 1.0 } else { 0.0 }
+            border: if spec.bad { .Some(red) } else { .None }
+            clip_children: true
+        })
+        raw_stack(mut v, "page", ui.Box { h: .Fill, style: fill, pad: ui.Insets.xy(pad_x, pad_y) }) { mut v =>
+            raw_stack(mut v, "lines", ui.Box { h: .Fill }) { mut v =>
+                for row in 0..room {
+                    let i = top + row
+                    if i < n {
+                        let l = laid.lines[i]
+                        let y = row.to_f32() * lh
+                        if w.pending == "" && !spec.masked {
+                            for k in 0..w.pieces.len() {
+                                let p = w.pieces[k]
+                                if p.to <= l.from || p.from >= l.to { continue }
+                                let (x0, x1) = (laid.x_of(i, p.from), laid.x_of(i, p.to))
+                                let chip = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Fill)), radius: R_XS })
+                                raw_col_at(mut v, "piece", row * 64 + k, ui.Box { h: .Fill, pad: ui.Insets { left: std.num.max<f32>(x0 - HAIR, 0.0), top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                                    raw_rect(mut v, "r", ui.Box { w: .Fixed(x1 - x0 + XXS), h: .Fixed(lh), style: chip })
+                                }
+                            }
+                        }
+                        if sel_b > sel_a && w.pending == "" && sel_b >= l.from && sel_a <= l.to {
+                            let x0 = laid.x_of(i, sel_a)
+                            let x1 = laid.x_of(i, sel_b)
+                            let wash = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Press)), radius: R_XS })
+                            // A selected line break shows as a small tail past the last letter.
+                            let tail: f32 = if sel_b > l.to { 4.0 } else { 0.0 }
+                            raw_col_at(mut v, "sel", row, ui.Box { h: .Fill, pad: ui.Insets { left: x0, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                                raw_rect(mut v, "r", ui.Box { w: .Fixed(std.num.max<f32>(x1 - x0 + tail, 0.0)), h: .Fixed(lh), style: wash })
+                            }
+                        }
+                        let ink = raw_style(mut v, ui.Style { font, color: .Some(look.ink()) })
+                        raw_col_at(mut v, "line", row, ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                            raw_row(mut v, "r", ui.Box { h: .Fixed(lh), align: .Center }) { mut v =>
+                                raw_text_box(mut v, "t", shown[l.from..l.to], .Fixed(inner + 8.0), .Hug, ink)
+                            }
+                        }
+                    }
+                }
+                if shown == "" && example != "" {
+                    raw_row(mut v, "example", ui.Box { h: .Fixed(lh), align: .Center }) { mut v =>
+                        draw_text(mut v, "t", if w.hint != "" { w.hint } else { example }, .Body, .Normal, look.muted(), look)
+                        if w.hint != "" { raw_spacer(mut v, "s", .Fixed(SM), .Fixed(HAIR)); kbd(mut v, "tab", "Tab") }
+                    }
+                }
+                if w.focused && caret_line >= top && caret_line < top + room {
+                    let x = laid.x_of(caret_line, caret)
+                    let y = (caret_line - top).to_f32() * lh
+                    raw_col(mut v, "caret", ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y + XXS, right: 0.0, bottom: 0.0 } }) { mut v =>
+                        raw_canvas_static(mut v, "bar", ui.Size { w: 2.0, h: lh - 4.0 }) { mut c =>
+                            c.line(ui.canvas.Pt.new(1.0, 0.0), ui.canvas.Pt.new(1.0, lh - 4.0), ui.canvas.StrokeStyle { width: 1.5, ink: look.ink() })
+                        }
+                    }
+                }
+            }
+            if n > room {
+                scroll_thumb(mut v, "bar", top, room, n, h - pad_y * 2.0)
+            }
+        }
+        raw_describe(mut v, 0, if shown == "" { w.hint } else { shown })
+        raw_on_input(mut v) { move e =>
+            let r = std.f32.floor((e.y - pad_y) / lh)
+            let row = std.num.min<u64>(top + if r > 0.0 { r.to_u64() } else { 0 }, n - 1)
+            match e.kind {
+                .Down { button, clicks } => {
+                    if !(button is .Left) { return .Pass }
+                    let at = real(w.text, spec.masked, laid.offset(shown, row, e.x - pad_x))
+                    if clicks >= 3u32 { .Send(send(.All)) }
+                    else if clicks == 2u32 { .Send(send(.Word { at })) }
+                    else { .Send(send(.Place { at, extend: e.mods.shift, hold: true })) }
+                }
+                .Move => {
+                    if !w.held { return .Pass }
+                    let at = real(w.text, spec.masked, laid.offset(shown, row, e.x - pad_x))
+                    if at == w.caret { .Take } else { .Send(send(.Place { at, extend: true, hold: true })) }
+                }
+                .Up { .. } => .Send(send(.Release))
+                .Cancel => .Send(send(.Release))
+                .Focus => .Send(send(.Focus { on: true }))
+                .Blur => .Send(send(.Focus { on: false }))
+                .Text { text: t } => .Send(send(.Type { text: t.clone() }))
+                .Composing { text: t, .. } => .Send(send(.Compose { text: t.clone() }))
+                .Wheel { dy, .. } => {
+                    if n <= room { return .Pass }
+                    let next = if dy > 0.0 { std.num.min<u64>(top + 1, n - room) } else if top > 0 { top - 1 } else { 0 }
+                    if next == top { .Pass } else { .Send(send(.Wheel { top: next })) }
+                }
+                .Key { key: k, .. } => {
+                    let md = e.mods
+                    let rows = dock.words.len()
+                    if rows > 0 && !md.shift && !md.cmd {
+                        let to: Option<u64> = match k {
+                            .Down => .Some(if dock.lit is .Some(i) { wrap_step(i, rows, true) } else { 0 })
+                            .Up => if dock.lit is .Some(i) { .Some(wrap_step(i, rows, false)) } else { .None }
+                            _ => .None
+                        }
+                        if to is .Some(i) { return .Send(send(.Light { row: .Some(i) })) }
+                        if k is .Escape { return .Send(send(.Hush)) }
+                        if k is .Enter | .Tab && dock.lit is .Some(i) { return .Send(send(.Take { from: dock.from, to: w.caret, text: dock.words[i].clone(), piece: dock.piece })) }
+                    }
+                    if k is .Tab && w.text == "" && w.hint != "" { return .Send(send(.Take { from: 0, to: 0, text: w.hint.clone(), piece: false })) }
+                    if spec.enter_sends && (w.text == "" || w.recalled is .Some(_)) {
+                        if k is .Up && w.past.len() > 0 { return .Send(send(.Past { back: true })) }
+                        if k is .Down && w.recalled is .Some(_) { return .Send(send(.Past { back: false })) }
+                    }
+                    match k {
+                        // Cmd and Return is for what the field is in, such as a form or a comment.
+                        .Enter => if spec.enter_sends && !md.shift { .Send(send(.Submit)) } else if md.cmd { .Pass } else { .Send(send(.Type { text: "\n" })) }
+                        .Backspace => if md.opt || md.cmd { .Send(send(.BackWord)) } else { .Send(send(.Back)) }
+                        .Delete => .Send(send(.Delete))
+                        .Left => if md.cmd { .Send(send(.Place { at: real(w.text, spec.masked, laid.lines[caret_line].from), extend: md.shift, hold: false })) }
+                            else { .Send(send(.Step { right: false, word: md.opt, extend: md.shift })) }
+                        .Right => if md.cmd { .Send(send(.Place { at: real(w.text, spec.masked, laid.lines[caret_line].to), extend: md.shift, hold: false })) }
+                            else { .Send(send(.Step { right: true, word: md.opt, extend: md.shift })) }
+                        .Home => .Send(send(.Place { at: real(w.text, spec.masked, laid.lines[caret_line].from), extend: md.shift, hold: false }))
+                        .End => .Send(send(.Place { at: real(w.text, spec.masked, laid.lines[caret_line].to), extend: md.shift, hold: false }))
+                        .Up => {
+                            if caret_line == 0 || md.cmd { return .Send(send(.Place { at: 0, extend: md.shift, hold: false })) }
+                            let x = laid.x_of(caret_line, caret)
+                            .Send(send(.Place { at: real(w.text, spec.masked, laid.offset(shown, caret_line - 1, x)), extend: md.shift, hold: false }))
+                        }
+                        .Down => {
+                            if caret_line + 1 >= n || md.cmd { return .Send(send(.Place { at: w.text.len(), extend: md.shift, hold: false })) }
+                            let x = laid.x_of(caret_line, caret)
+                            .Send(send(.Place { at: real(w.text, spec.masked, laid.offset(shown, caret_line + 1, x)), extend: md.shift, hold: false }))
+                        }
+                        .Char { ch } => {
+                            if !md.cmd { return .Pass }
+                            if ch == 97u32 { .Send(send(.All)) }
+                            else if spec.masked && (ch == 99u32 || ch == 120u32) { .Take }
+                            else if ch == 99u32 { .Send(send(.Copy)) }
+                            else if ch == 120u32 { .Send(send(.Cut)) }
+                            else if ch == 118u32 { .Send(send(.Paste)) }
+                            else { .Pass }
+                        }
+                        _ => .Pass
+                    }
+                }
+                _ => .Pass
+            }
+        }
+    }
+}

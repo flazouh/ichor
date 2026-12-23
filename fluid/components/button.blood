@@ -1,0 +1,136 @@
+/// Push buttons. Pressing one shrinks its surface by exactly one point a side at any width,
+/// where a scale would warp a wide button.
+namespace fluid
+
+/// `Primary` once per view, `Secondary` for the rest, `Ghost` for quiet actions beside them,
+/// `Danger` for what cannot be undone.
+@derive(Copy, Eq, Show)
+pub enum ButtonKind { Primary, Secondary, Ghost, Danger }
+
+@derive(Copy, Eq)
+pub struct ButtonSpec {
+    kind: ButtonKind = .Secondary
+    /// Shows the [[agent_mark]] at work before the label, in the place of the icon if there is one.
+    loading: bool = false
+    disabled: bool = false
+}
+
+priv struct Paint { rest: ui.Color, hover: ui.Color, press: ui.Color, ink: ui.Color, hover_ink: ui.Color }
+
+priv fn paint_of(kind: ButtonKind, look: Look) -> Paint {
+    let ink = look.ink()
+    match kind {
+        .Primary => {
+            let brand = look.accent_ink()
+            Paint {
+                rest: brand, hover: darker(brand, 1), press: darker(brand, 2)
+                ink: ON_COLOR, hover_ink: ON_COLOR
+            }
+        }
+        .Secondary => Paint {
+            rest: look.tint(.Fill), hover: look.tint(.Well), press: look.tint(.Press)
+            ink, hover_ink: ink
+        }
+        .Ghost => Paint {
+            rest: ui.Color.clear(), hover: look.hover(), press: look.selected()
+            ink: look.muted(), hover_ink: ink
+        }
+        .Danger => {
+            let red = Hue.Red.fill()
+            Paint {
+                rest: red, hover: darker(red, 1), press: darker(red, 2)
+                ink: ON_HUE, hover_ink: ON_HUE
+            }
+        }
+    }
+}
+
+/// A button as wide as its label. Pass `.None` for no icon.
+pub fn button<Msg>(mut v: Page<Msg>, key: str, label: str, icon: Option<Icon>, spec: ButtonSpec, move msg: Msg) {
+    let look = v.look
+    press_box(mut v, key, label, icon, label, "", spec, look, move msg)
+}
+
+/// A button that shows its shortcut at the end, as "mod+enter". Bind it with [[on_shortcut]].
+pub fn button_keys<Msg>(mut v: Page<Msg>, key: str, label: str, icon: Option<Icon>, combo: str, spec: ButtonSpec, move msg: Msg) {
+    let look = v.look
+    press_box(mut v, key, label, icon, label, combo, spec, look, move msg)
+}
+
+/// A square button with only a icon. `label` is what a screen reader says.
+pub fn icon_button<Msg>(mut v: Page<Msg>, key: str, label: str, icon: Icon, spec: ButtonSpec, move msg: Msg) {
+    let look = v.look
+    press_box(mut v, key, label, .Some(icon), "", "", spec, look, move msg)
+}
+
+priv fn press_box<Msg>(mut v: Page<Msg>, key: str, name: str, icon: Option<Icon>, shown: str, combo: str, spec: ButtonSpec, look: Look, move msg: Msg) {
+    let m = look.metrics()
+    // Disabled is its own quiet paint. Fading the whole button would take the label with it.
+    let p = if spec.disabled {
+        let ink = look.faded()
+        let rest = if spec.kind is .Ghost { ui.Color.clear() } else { look.field() }
+        Paint { rest, hover: rest, press: rest, ink, hover_ink: ink }
+    } else { paint_of(spec.kind, look) }
+    let font = look.font(.Body, .Semibold)
+    // At work the mark stands where an icon would. A button without one grows to make that room, and
+    // its label glides aside.
+    let busy = ui.clamp01(raw_spring(mut v, "${key}-busy", if spec.loading { 1.0 } else { 0.0 }, MODERATE))
+    let room: f32 = if icon is .Some(_) { 1.0 } else { busy }
+    let label_w: f32 = if shown == "" { 0.0 } else { std.f32.ceil(raw_measure_text(mut v, shown, font)) + 1.0 }
+    let lead: f32 = m.pad_x - 4.0 * room
+    let icon_w: f32 = (m.icon + m.gap) * room
+    let w: f32 = if shown == "" { m.control } else { lead + icon_w + label_w + m.pad_x } + caps_width(mut v, combo, look)
+    let live = !spec.disabled && !spec.loading
+    raw_stack(mut v, key, ui.Box.fixed(w, m.control)) { mut v =>
+        let owner = raw_scope_id(v).child("hit")
+        let warm = live && raw_is_hovered(mut v, owner)
+        surface(mut v, w, m.control, m.radius, if warm { p.hover } else { p.rest }, p.press)
+        if live { hit(mut v, name, m.radius, move msg) } else {
+            let _ = move msg
+            raw_col(mut v, "off", ui.Box { h: .Fill }) { mut v => raw_describe(mut v, ui.DISABLED, name) }
+        }
+        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: if shown == "" { (w - m.icon) * 0.5 } else { lead }, ..ui.Insets.zero() } }) { mut v =>
+            raw_decorative(mut v)
+            // Stop is a quiet button with a red square on it.
+            let stops = icon is .Some(k) && k is .Stop && live
+            let shade = if warm { p.hover_ink } else { p.ink }
+            let ink = raw_style(mut v, ui.Style { font, color: .Some(shade), transition: .Curve(FAST.enter) })
+            if room > 0.0 {
+                raw_row(mut v, "lead", ui.Box { w: .Fixed(if shown == "" { m.icon } else { icon_w }), h: .Fill, align: .Center }) { mut v =>
+                    if icon is .Some(mark) && busy < 1.0 {
+                        let out = raw_style(mut v, ui.Style { opacity: ui.clamp01(1.0 - busy * 1.6) })
+                        raw_row(mut v, "still", ui.Box { w: .Fixed(m.icon), h: .Fill, align: .Center, style: out }) { mut v => draw_icon(mut v, "icon", mark, m.icon, if stops && spec.kind is .Secondary | .Ghost { look.danger_text() } else { shade }) }
+                    }
+                }
+            }
+            if shown != "" { raw_text_box(mut v, "label", shown, .Fixed(label_w), .Hug, ink) }
+            if combo != "" {
+                let cap = raw_style(mut v, ui.Style { font: look.font(.Caption, .Normal), color: .Some(shade) })
+                raw_row(mut v, "keys", ui.Box { w: .Hug, gap: XXS, align: .Center, pad: ui.Insets { left: m.gap, ..ui.Insets.zero() } }) { mut v =>
+                    let parts = combo.split("+")
+                    for i in 0..parts.len() { raw_row_ix(mut v, i, ui.Box { w: .Hug, min_w: CAP_W, justify: .Center }) { mut v => raw_text_box(mut v, "t", cap_of(parts[i]), .Hug, .Hug, cap) } }
+                }
+            }
+        }
+        // The mark keeps its distance to the label, so the two glide in from the left as one.
+        let x = if shown == "" { (w - m.icon) * 0.5 } else { lead + icon_w - m.icon - m.gap }
+        if busy > 0.0 && x >= 0.0 {
+            let come = raw_style(mut v, ui.Style { opacity: ui.clamp01(busy * 2.0 - 1.0) })
+            raw_row(mut v, "wait", ui.Box { h: .Fill, align: .Center, style: come, pad: ui.Insets { left: x, ..ui.Insets.zero() } }) { mut v =>
+                raw_decorative(mut v)
+                draw_mark_in(mut v, "mark", .Acting, m.icon, p.ink)
+            }
+        }
+    }
+}
+
+/// The least width of a key drawn on a button.
+priv const CAP_W: f32 = 12.0
+
+/// What the keys at the end of a button add to it.
+priv fn caps_width<Msg>(mut v: Page<Msg>, combo: str, look: Look) -> f32 {
+    if combo == "" { return 0.0 }
+    let w = look.metrics().gap - XXS
+    for part in combo.split("+") { w += XXS + std.num.max<f32>(CAP_W, std.f32.ceil(raw_measure_text(mut v, cap_of(part), look.font(.Caption, .Normal))) + 1.0) }
+    w
+}

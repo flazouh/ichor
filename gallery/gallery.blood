@@ -1,0 +1,373 @@
+/// The site of the system: a page for every part, drawn only with the parts themselves.
+/// `--shots DIR` renders every page to PNG without opening a window.
+namespace gallery
+
+@derive(Eq)
+pub enum Msg {
+    /// A page, by its place in [[PARTS]].
+    Page(u64)
+    /// A row of the list on the left.
+    Row(u64)
+    /// A match of the search over it.
+    Match(u64)
+    Seek(str)
+    SetTheme(u64)
+    Plan(u64)
+    Notify(u64)
+    View(u64)
+    Sound
+    Quiet
+    Radius(f32)
+    Email(str)
+    Region(u64)
+    ToggleRegion
+    Fold(u64)
+    Ask
+    Answer
+    Replay
+    Demo(Demo)
+    Nothing
+}
+
+pub struct State {
+    page: Part = .Overview
+    theme: fluid.Theme = .System
+    /// Which families show their pages on the left.
+    wide: [bool; 12] = [true, false, false, false, false, false, false, false, false, false, false, false]
+    seek: str = ""
+    plan: u64 = 0
+    notify: [bool; 4] = [true, true, false, false]
+    view_ix: u64 = 0
+    sound: bool = true
+    quiet: bool = false
+    radius: f32 = 8.0
+    email: str = ""
+    place: Option<u64> = .None
+    menu_open: bool = false
+    fold: [bool; 3] = [true, false, false]
+    asking: bool = false
+    moved: bool = false
+    d: Demos = Demos.new()
+}
+
+/// The width pictures and tests are drawn at.
+const W: f32 = 1120.0
+
+const PLANS: [str; 4] = ["Hobby", "Team", "Business", "Enterprise"]
+const NOTES: [str; 4] = ["Mentions", "Replies", "New followers", "Weekly digest"]
+const VIEWS: [str; 3] = ["Preview", "Code", "History"]
+const REGIONS: [str; 4] = ["Frankfurt", "Paris", "Virginia", "Singapore"]
+const THEMES: [str; 3] = ["System", "Light", "Dark"]
+
+fn side_at() -> fluid.Id { fluid.side_body(fluid.root().child("page").child("side")) }
+fn nav_id() -> fluid.Id { side_at().child("list").child("body").child("pages") }
+/// What a page holds. Each has a scroll of its own, so a page opens at its top.
+fn body_id(p: Part) -> fluid.Id { fluid.scroll_body(fluid.root().child("page").child("main-${p.ix()}")) }
+/// The live example of a page.
+fn demo(p: Part) -> fluid.Id { body_id(p).child("live").child("mid").child("demo") }
+
+/// A row on the left: a page, or the family over it.
+@derive(Eq)
+struct Stop { part: Option<Part>, family: u64 }
+
+fn stops() -> Vec<Stop> {
+    let out: Vec<Stop> = []
+    for i in 0..FAMILIES[0].first.ix() { out.push(Stop { part: .Some(PARTS[i]), family: 0 }) }
+    for f in 0..FAMILIES.len() {
+        out.push(Stop { part: .None, family: f })
+        for i in FAMILIES[f].first.ix()..family_end(f) { out.push(Stop { part: .Some(PARTS[i]), family: f }) }
+    }
+    move out
+}
+
+fn stop_items(all: [Stop]) -> Vec<fluid.SideItem> {
+    let out: Vec<fluid.SideItem> = []
+    for t in all {
+        match t.part {
+            .None => out.push(fluid.SideItem { label: FAMILIES[t.family].name, icon: .Some(FAMILIES[t.family].icon), hue: .Some(FAMILIES[t.family].hue), group: FAMILIES[t.family].section })
+            .Some(p) => {
+                let i = p.ix()
+                if i < FAMILIES[0].first.ix() { out.push(fluid.SideItem { label: if i == 0 { "Overview" } else { p.info().name }, icon: .Some(p.icon()), hue: .Some(p.hue()), group: if i == 0 { "" } else { "Foundations" } }) }
+                else { out.push(fluid.SideItem { label: p.info().name, group: FAMILIES[t.family].section, level: 1 }) }
+            }
+        }
+    }
+    move out
+}
+
+fn place_of(p: Part) -> u64 { let all = stops(); for i in 0..all.len() { if all[i].part == .Some(p) { return i } }; 0 }
+
+/// The pages whose name holds what is typed.
+fn found(q: str) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for p in PARTS { if !(p is .Overview) && fluid.matches(p.info().name, q) { out.push(p) } }
+    move out
+}
+
+fn side(s: State, mut v: fluid.Page<Msg>) {
+    fluid.side(mut v, "side", .Md) { mut v =>
+        fluid.column(mut v, "brand", fluid.Flow { pad: .Md }) { mut v =>
+            fluid.text(mut v, "name", "Fluid", .Title, .Semibold)
+            fluid.text(mut v, "what", "Design system for Blood", .Caption, .Normal, .Muted)
+        }
+        fluid.input_search(mut v, "seek", "Pages", .Search, "Find a page", s.seek, { move t => .Seek(move t) })
+        fluid.scroll_list(mut v, "list") { mut v => side_list(s, mut v) }
+        fluid.tabs(mut v, "theme", THEMES, match s.theme { .System => 0, .Light => 1, .Dark => 2 }, { i => .SetTheme(i) })
+    }
+}
+
+fn side_list(s: State, mut v: fluid.Page<Msg>) {
+    if s.seek.trim() == "" {
+        let all = stops()
+        let open: Vec<bool> = []
+        for t in all { open.push(t.part is .None && s.wide[t.family]) }
+        fluid.side_tree(mut v, "pages", stop_items(all), place_of(s.page), open, { i => .Row(i) })
+        return
+    }
+    let hits: Vec<fluid.SideItem> = []
+    let at: u64 = 999
+    for p in found(s.seek) { if p == s.page { at = hits.len() }; hits.push(fluid.SideItem { label: p.info().name }) }
+    if hits.len() == 0 { fluid.text(mut v, "none", "No page has that name", .Caption, .Normal, .Muted) } else { fluid.side_nav(mut v, "found", hits, at, { i => .Match(i) }) }
+}
+
+/// Up to the end of the first sentence.
+fn first_words(t: str) -> str { let parts = t.split(". "); if parts.len() > 1 { "${parts[0]}." } else { t.clone() } }
+
+fn overview(mut v: fluid.Page<Msg>) {
+    fluid.heading(mut v, "h", "Foundations", "What every part is made of. An app picks from these and cannot add to them.")
+    shelf(mut v, 100, 1, FAMILIES[0].first.ix())
+    for f in 0..FAMILIES.len() {
+        fluid.heading(mut v, "h${f}", FAMILIES[f].name, "")
+        shelf(mut v, f, FAMILIES[f].first.ix(), family_end(f))
+    }
+}
+
+/// The pages from `a` up to `b`, as cards that go there.
+fn shelf(mut v: fluid.Page<Msg>, key: u64, a: u64, b: u64) {
+    let tiles: Vec<fluid.Tile> = []
+    for i in a..b {
+        let it = PARTS[i].info()
+        tiles.push(fluid.Tile { title: it.name, detail: first_words(it.about), icon: .Some(PARTS[i].icon()), hue: .Some(PARTS[i].hue()) })
+    }
+    fluid.tile_grid(mut v, "shelf-${key}", tiles, 3, .None, { i => .Page(a + i) })
+}
+
+/// The parts that stand on the sky.
+const SKIES: [Part; 3] = [.News, .Changelog, .Tip]
+
+fn foundation(s: State, p: Part, mut v: fluid.Page<Msg>) {
+    match p {
+        .Colour => fluid.card(mut v, "palette", .None) { mut v => fluid.palette_specimen(mut v, "all") }
+        .Spacing => fluid.card(mut v, "space", .None) { mut v => fluid.space_specimen(mut v, "all") }
+        .Corners => fluid.card(mut v, "corners", .None) { mut v => fluid.corner_specimen(mut v, "all") }
+        .Surfaces => {
+            fluid.surface_specimen(mut v, "ladder")
+            fluid.heading(mut v, "tints-h", "Tints", "Hover, fields and fills are steps of one ladder.")
+            fluid.card(mut v, "tints", .None) { mut v => fluid.tint_specimen(mut v, "all") }
+        }
+        .Type => fluid.card(mut v, "type", .None) { mut v => fluid.type_specimen(mut v, "all", "A stupidly fast language") }
+        .Motion => fluid.card(mut v, "motion", .Xl) { mut v =>
+            fluid.motion_specimen(mut v, "all", s.moved)
+            fluid.button(mut v, "again", "Play", .Some(.Play), fluid.ButtonSpec {}, .Replay)
+        }
+        .Sky => {
+            fluid.card(mut v, "sky", .None) { mut v => fluid.sky_specimen(mut v, "both") }
+            fluid.heading(mut v, "where-h", "Where it stands", "These parts draw it themselves. An app cannot ask for it anywhere else.")
+            let tiles: Vec<fluid.Tile> = []
+            for q in SKIES { let it = q.info(); tiles.push(fluid.Tile { title: it.name, detail: first_words(it.about), icon: .Some(q.icon()), hue: .Some(q.hue()) }) }
+            fluid.tile_grid(mut v, "where", tiles, 3, .None, { i => .Page(SKIES[i].ix()) })
+        }
+        _ => fluid.card(mut v, "icons", .None) { mut v => fluid.icon_specimen(mut v, "grid") }
+    }
+}
+
+/// One page: what the part is, an example that works, its states, when to use it, its keys and
+/// the call that draws it.
+fn page(s: State, mut v: fluid.Page<Msg>) {
+    let p = s.page
+    let it = p.info()
+    fluid.column(mut v, "head", fluid.Flow { gap: .Sm }) { mut v =>
+        if !(p is .Overview) { fluid.text(mut v, "in", match p.family() { .Some(f) => "${FAMILIES[f].section} / ${FAMILIES[f].name}", .None => "Foundations" }, .Caption, .Normal, .Muted) }
+        fluid.text(mut v, "title", it.name, .Display, .Bold)
+        fluid.prose(mut v, "about", it.about, .Subtitle)
+    }
+    if p is .Overview { overview(mut v); return }
+    if p.family() is .None { foundation(s, p, mut v) } else {
+        if p.bare() { live(s, p, mut v) } else {
+            fluid.card(mut v, "live", .None) { mut v =>
+                fluid.row(mut v, "mid", fluid.Flow { main: .Center }) { mut v =>
+                    fluid.column(mut v, "demo", fluid.Flow { w: it.w, gap: .Lg, cross: if it.w is .Hug && !(p is .Switch) { .Center } else { .Start } }) { mut v => live(s, p, mut v) }
+                }
+            }
+        }
+        fluid.heading(mut v, "states", "States", "")
+        shows(p, it, "row", it.states, it.cols, it.h, mut v)
+        // What opens too wide for half a page has a row of its own.
+        let half: Vec<str> = []
+        let whole: Vec<str> = []
+        for k in it.open { if it.cols == 1 || spreads(p, k) { whole.push(k.clone()) } else { half.push(k.clone()) } }
+        shows(p, it, "half", half, 2, it.tall, mut v)
+        shows(p, it, "whole", whole, 1, it.tall, mut v)
+    }
+    if it.good.len() > 0 {
+        fluid.heading(mut v, "use", "How to use it", "")
+        fluid.card_row(mut v, "advice", 2, if it.bad.len() > 0 { 2 } else { 1 }, .Md) { mut v, i =>
+            let list: view Vec<str> = if i == 0 { it.good } else { it.bad }
+            advice(i == 0, list, mut v)
+        }
+    }
+    if it.keys.len() > 0 {
+        fluid.heading(mut v, "keys-h", "Keyboard", "")
+        fluid.card(mut v, "keys", .Md) { mut v =>
+            for i in 0..it.keys.len() {
+                fluid.row(mut v, "key-${i}", fluid.Flow { cross: .Center }) { mut v =>
+                    fluid.row(mut v, "cap", fluid.Flow { w: .Xxs }) { mut v => fluid.keys(mut v, "k", it.keys[i].combo) }
+                    fluid.text(mut v, "does", it.keys[i].does)
+                }
+            }
+        }
+    }
+    if it.code != "" {
+        fluid.heading(mut v, "code-h", "In an app", "")
+        fluid.code_block(mut v, "code", "app.blood", it.code, false, s.d.copied == .Some(p.ix() + 3), .Demo(.Copy { what: p.ix() + 3 }))
+    }
+    turn_page(p, mut v)
+}
+
+fn advice(good: bool, list: Vec<str>, mut v: fluid.Page<Msg>) {
+    fluid.tone(mut v, "head", if good { .Done } else { .Error }, if good { "Do" } else { "Avoid" })
+    for i in 0..list.len() { fluid.prose(mut v, "line-${i}", list[i], .Body, .Main) }
+}
+
+/// The pages before and after this one.
+fn turn_page(p: Part, mut v: fluid.Page<Msg>) {
+    let i = p.ix()
+    fluid.row(mut v, "turn", fluid.Flow { cross: .Center }) { mut v =>
+        if i > 1 { fluid.button(mut v, "back", PARTS[i - 1].info().name, .Some(.ArrowLeft), fluid.ButtonSpec { kind: .Ghost }, .Page(i - 1)) }
+        fluid.space(mut v)
+        if i + 1 < PARTS.len() { fluid.button(mut v, "on", PARTS[i + 1].info().name, .Some(.ArrowRight), fluid.ButtonSpec { kind: .Ghost }, .Page(i + 1)) }
+    }
+}
+
+/// Whether what state `k` opens is wider than half a page.
+fn spreads(p: Part, k: str) -> bool { p is .Models | .DatePicker && k != "Open" || p is .Dropdown && k == "With a list beside" }
+
+/// States side by side, each on a card with its name under it. Those of `it.open` start at the top
+/// left, with room for what they open.
+fn shows(p: Part, it: Info, key: str, names: [str], cols: u64, h: fluid.Span, mut v: fluid.Page<Msg>) {
+    let n = names.len()
+    let opens = key != "row"
+    let w: fluid.Span = if cols > 2 && it.w is .Md { .Fill } else { it.w }
+    for r in 0..(n + cols - 1) / cols {
+        fluid.card_row(mut v, "${key}-${r}", cols, n - r * cols, .Md) { mut v, c =>
+            let k = names[r * cols + c]
+            fluid.posed(mut v, "demo", pose_of(p, k), h) { mut v =>
+                fluid.column(mut v, "in", fluid.Flow { h: .Fill, main: if opens { .Start } else { .Center }, cross: if opens { .Start } else { .Center } }) { mut v =>
+                    fluid.column(mut v, "w", fluid.Flow { w }) { mut v => state(p, k, mut v) }
+                }
+            }
+            fluid.space(mut v)
+            fluid.text(mut v, "name", k, .Caption, .Normal, .Muted)
+        }
+    }
+}
+
+/// Every page, for the search that opens over everything.
+fn commands_all() -> Vec<fluid.MenuItem> {
+    let out: Vec<fluid.MenuItem> = []
+    for i in 0..PARTS.len() {
+        let p = PARTS[i]
+        let (icon, hue) = (p.icon(), p.hue())
+        let group = match p.family() { .Some(f) => FAMILIES[f].section.clone(), .None => "Foundations" }
+        out.push(fluid.MenuItem { label: if i == 0 { "Overview" } else { p.info().name }, icon: .Some(icon), hue: .Some(hue), group, suggested: p is .Overview | .Colour | .Button | .Mark | .Composer })
+    }
+    move out
+}
+
+fn State.go(mut s: State, p: Part) {
+    s.page = p
+    s.menu_open = false
+    s.d.shut()
+    if p.family() is .Some(f) { s.wide[f] = true }
+}
+
+const SPOTS: [str; 4] = ["All", "Foundations", "Components", "Patterns"]
+
+impl fluid.App<Msg> for State {
+    fn theme(s: State) -> fluid.Theme { s.theme }
+
+    fn draw(s: State, mut v: fluid.Page<Msg>) {
+        if s.menu_open { fluid.dismiss_layer(mut v, "away", .ToggleRegion) }
+        if s.d.any_open() { fluid.dismiss_layer(mut v, "shut", .Demo(.Away)) }
+        fluid.on_shortcut(mut v, "mod+k", .Demo(.Command { ev: .Toggle }))
+        fluid.row(mut v, "page", fluid.Flow { h: .Fill }) { mut v =>
+            side(s, mut v)
+            fluid.scroll(mut v, "main-${s.page.ix()}") { mut v => page(s, mut v) }
+        }
+        fluid.dialog(mut v, "ask", s.asking, "Delete this project?", "Its deployments stop at once and its domains are released. This cannot be undone.", .Answer) { mut v =>
+            fluid.button(mut v, "keep", "Keep it", .None, fluid.ButtonSpec {}, .Answer)
+            fluid.button(mut v, "go", "Delete project", .None, fluid.ButtonSpec { kind: .Danger }, .Answer)
+        }
+        settings_dialog(s, mut v)
+        fluid.news(mut v, "news", s.d.news is .Some(_), news_pages(), s.d.news ?? 0, "Try it", { ev => .Demo(.News { ev }) }) { mut v, i => news_picture(mut v, i) }
+        fluid.changelog(mut v, "log", s.d.log, releases(!s.d.read), .Ready, "", { ev => .Demo(.Log { ev }) })
+        let at = s.d.stage ?? 0
+        let n: u64 = if s.page is .Browser { 4 } else { 1 }
+        fluid.stage(mut v, "stage", s.d.stage is .Some(_), if n > 1 { "localhost:3000" } else { "flow.png" }, at, n, .Demo(.Stage { at: .None }), .Demo(.Stage { at: .Some(if at > 0 { at - 1 } else { 0 }) }), .Demo(.Stage { at: .Some(std.num.min<u64>(at + 1, n - 1)) })) { mut v => web_page(mut v) }
+        fluid.toasts(mut v, "toasts", s.d.toasts, { id => .Demo(.Untoast { id }) })
+        fluid.command_dialog(mut v, "command", "Go to a page", commands_all(), SPOTS, s.d.command, { move ev => .Demo(.Command { ev: move ev }) }, { i => .Page(i) })
+    }
+
+    fn writings(mut s: State, each: |mut fluid.Writing| -> ()) {
+        each(mut s.d.bio)
+        each(mut s.d.secret)
+        each(mut s.d.say)
+        each(mut s.d.line)
+        each(mut s.d.draft)
+        each(mut s.d.talk.words)
+        each(mut s.d.mailbox.words)
+        each(mut s.d.quote.note)
+        each(mut s.d.box.note)
+        for i in 0..s.d.reviews.len() { each(mut s.d.reviews[i].note) }
+        for i in 0..2u64 { for k in 0..s.d.threads[i].len() { each(mut s.d.threads[i][k].note) } }
+    }
+
+    fn on(mut s: State, msg: Msg, mut cmds: fluid.Cmds<Msg>) {
+        match msg {
+            .Page(i) => { s.d.command.apply(.Close); s.go(PARTS[i]); s.wake(mut cmds) }
+            .Row(i) => {
+                let all = stops()
+                match all[i].part {
+                    .Some(p) => { s.go(p); s.wake(mut cmds) }
+                    .None => s.wide[all[i].family] = !s.wide[all[i].family]
+                }
+                cmds.focus(fluid.side_id(nav_id(), i))
+            }
+            .Match(i) => { s.go(found(s.seek)[i]); s.wake(mut cmds); cmds.focus(fluid.side_id(side_at().child("list").child("body").child("found"), i)) }
+            .Seek(t) => s.seek = t.clone()
+            .SetTheme(i) => s.theme = fluid.THEMES[i]
+            .Plan(i) => { s.plan = i; cmds.focus(fluid.row_id(demo(.Radio).child("plan"), i)) }
+            .Notify(i) => s.notify[i] = !s.notify[i]
+            .View(i) => { s.view_ix = i; cmds.focus(fluid.row_id(demo(.Tabs).child("views"), i)) }
+            .Sound => s.sound = !s.sound
+            .Quiet => s.quiet = !s.quiet
+            .Radius(r) => s.radius = r
+            .Email(t) => s.email = t.clone()
+            .Region(i) => { s.place = .Some(i); s.menu_open = false }
+            .ToggleRegion => s.menu_open = !s.menu_open
+            .Fold(i) => s.fold[i] = !s.fold[i]
+            .Ask => s.asking = true
+            .Answer => s.asking = false
+            .Replay => s.moved = !s.moved
+            .Demo(m) => s.d.on(m, mut cmds)
+            .Nothing => {}
+        }
+    }
+}
+
+/// Starts what runs by itself on the page that was just opened.
+fn State.wake(mut s: State, mut cmds: fluid.Cmds<Msg>) {
+    if s.page is .Mark { s.d.beat = 1 }
+    if s.page is .Thinking { cmds.after(std.time.seconds(4), .Demo(.Beat { turn: s.d.beat + 1 })) }
+    if s.page is .Answer { s.d.tell(mut cmds) }
+}

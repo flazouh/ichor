@@ -1,0 +1,24 @@
+/// Drawing one icon. The shapes are in `icons.blood`.
+namespace fluid
+
+/// One icon in a square of `size` points. Every icon is a filled shape with its details cut out, so
+/// it takes one ink and shows what is under it through the cuts.
+priv fn draw_icon<Msg>(mut v: Page<Msg>, key: str, icon: Icon, size: f32, ink: ui.Color) {
+    raw_stack(mut v, key, ui.Box.fixed(size, size)) { mut v =>
+        raw_decorative(mut v)
+        let at = icon.ix() * 2
+        let from = ICON_STARTS[at].to_u64()
+        let k = size / 2400.0
+        for t in ICON_STARTS[at + 1].to_u64()..ICON_STARTS[at + 3].to_u64() {
+            let f = ICON_FACES[t]
+            let (a, b, c) = (icon_corner(from, f & 511u32, k), icon_corner(from, (f >> 9u32) & 511u32, k), icon_corner(from, (f >> 18u32) & 511u32, k))
+            // The three bits for the inner sides are the engine's three for a sharp edge, moved up.
+            raw_tri(mut v, ui.engine.tri_solid(a.x, a.y, b.x, b.y, c.x, c.y, ink, 1.0, ui.engine.NO_CLIP, (f >> 27u32) << 3u32))
+        }
+    }
+}
+
+priv fn icon_corner(from: u64, i: u32, k: f32) -> ui.canvas.Pt {
+    let at = (from + i.to_u64()) * 2
+    ui.canvas.Pt.new(ICON_CORNERS[at].to_f32() * k, ICON_CORNERS[at + 1].to_f32() * k)
+}

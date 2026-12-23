@@ -1,0 +1,226 @@
+/// Driving an app without a person: [[Rig]] in a test, with no window, and [[Studio]] to take
+/// pictures of it. Both send the same pointer and key input that a window does.
+namespace fluid
+
+priv const FRAME_NS: u64 = 8_333_333
+
+/// Where something is drawn, in points.
+@derive(Copy, Eq)
+pub struct Spot { x: f32, y: f32, w: f32, h: f32 }
+
+fn Spot.of(r: ui.Rect) -> Spot { Spot { x: r.x, y: r.y, w: r.w, h: r.h } }
+
+/// An app under test. Its state is `app.state`. The system is light here, whatever this computer is
+/// set to, until [[Rig.set_system]]. `drawn` counts the frames that had something to draw.
+pub struct Rig<S, Msg> { priv w: ui.Scene<Sent<Msg>>, priv sh: ui.FakeShell = ui.FakeShell {}, app: Held<S>, priv now: u64 = 500_000_000, priv beaten: u64 = 0, drawn: u64 = 0 }
+
+pub fn Rig.new<S: App<Msg>, Msg: std.Clone + std.Storable>(move state: S, width: f32, height: f32) -> Rig<S, Msg> {
+    let r = Rig<S, Msg> { w: ui.Scene.open<Sent<Msg>>(4096, width, height), app: Held<S> { state: move state } }
+    // Twice, as [[run]] does: what runs from the start is seen to on the second.
+    r.frame()
+    r.w.invalidate()
+    r.frame()
+    move r
+}
+
+/// Sets the system to dark or light, as someone does in its settings.
+pub fn Rig.set_system<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, mode: Mode) { r.app.system = mode; r.redraw() }
+
+/// The theme the page is drawn in.
+pub fn Rig.mode<S: App<Msg>, Msg>(r: Rig<S, Msg>) -> Mode { r.app.look<S, Msg>().mode }
+
+/// One frame at 120 a second.
+pub fn Rig.frame<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>) {
+    r.now += FRAME_NS
+    keep_running(mut r.w, r.now, mut r.beaten)
+    r.w.input(mut r.app, .Tick { now_ns: r.now })
+    if !(r.w.step(r.app, mut r.sh, ui.TestText.default_fractional()) is .Idle) { r.drawn += 1 }
+}
+
+/// Half a second, which is longer than any spring here.
+pub fn Rig.settle<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>) { for _ in 0..60 { r.frame() } }
+
+/// Draws again after a test has changed the state by hand.
+pub fn Rig.redraw<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>) { r.w.invalidate(); r.settle() }
+
+/// Draws again in a few long frames, for a test that goes through many pages.
+pub fn Rig.turn<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>) {
+    r.w.invalidate()
+    for _ in 0..8 { r.now += FRAME_NS * 8; keep_running(mut r.w, r.now, mut r.beaten); r.w.input(mut r.app, .Tick { now_ns: r.now }); let _ = r.w.step(r.app, mut r.sh, ui.TestText.default_fractional()) }
+}
+
+/// The first frame after a test has changed the state by hand.
+pub fn Rig.draw_once<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>) { r.w.invalidate(); r.frame() }
+
+fn Rig.put<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, ev: ui.Input) { r.w.input(mut r.app, ev); r.frame() }
+
+pub fn Rig.move_to<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, x: f32, y: f32) { r.put(.Move { x, y }) }
+pub fn Rig.press_at<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, x: f32, y: f32) { r.put(.Down { x, y }) }
+pub fn Rig.release_at<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, x: f32, y: f32) { r.put(.Up { x, y }) }
+
+/// Clicks the middle of a part, which has to be on the page.
+pub fn Rig.click<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, id: Id) {
+    let at = r.spot(id)
+    assert at.w > 0.0
+    let (x, y) = (at.x + at.w * 0.5, at.y + at.h * 0.5)
+    r.move_to(x, y)
+    r.press_at(x, y)
+    r.release_at(x, y)
+}
+
+/// Puts the pointer on the middle of `id`.
+pub fn Rig.point<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, id: Id) {
+    let at = r.spot(id)
+    r.move_to(at.x + at.w * 0.5, at.y + at.h * 0.5)
+}
+
+/// Presses a key, in the words of [[on_shortcut]]: "down", "mod+k".
+pub fn Rig.press<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, combo: str) {
+    let (key, mods) = chord(combo)
+    if key is .Some(k) { r.put(.Key { key: k, mods }) }
+}
+
+pub fn Rig.type_text<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, t: str) { r.put(.Commit { text: t.clone() }) }
+
+/// Whether the ring of keyboard focus shows.
+pub fn Rig.ringed<S, Msg>(r: Rig<S, Msg>) -> bool { r.w.focus_visible() }
+
+pub fn Rig.has<S, Msg>(r: Rig<S, Msg>, id: Id) -> bool { r.w.rect_of(id.raw) is .Some(_) }
+
+/// Where a part is, or all zeros when it is not on the page.
+pub fn Rig.spot<S, Msg>(r: Rig<S, Msg>, id: Id) -> Spot { Spot.of(r.w.rect_of(id.raw) ?? ui.Rect.zero()) }
+
+/// How much of a part shows, 0 to 1, on its way in or out.
+pub fn Rig.shown<S, Msg>(r: Rig<S, Msg>, id: Id) -> f32 {
+    for i in 0..r.w.slab.v.decl.len() { if r.w.slab.v.decl.id[i] == id.raw { return r.w.slab.shown.alpha[i] } }
+    0.0
+}
+
+/// Every value on the page that is not one of the system's: a corner, a size of text, a distance or
+/// a colour. It reads what was drawn, so a test that finds none has proof and not a promise. A
+/// colour a person picks is data and not design: name those a [[color_picker]] has on show in `own`.
+pub fn Rig.strays<S: App<Msg>, Msg>(r: Rig<S, Msg>, own: [Hsv]) -> Vec<str> {
+    let look = r.app.look<S, Msg>()
+    let out: Vec<str> = []
+    let known = palette(look.mode)
+    for c in own { for k in [c, Hsv { a: 1.0, ..c }, Hsv { h: c.h, s: 1.0, v: 1.0 }] { known.push(k.color()) } }
+    let d: view ui.engine.Decl = r.w.slab.v.decl
+    for i in 0..d.len() {
+        let at = r.w.rect_of(d.id[i]) ?? ui.Rect.zero()
+        let gap = d.gap[i]
+        if gap != 0.0 && !spaced(gap) { out.push("gap ${gap}") }
+        let st: view ui.Style = d.styles[d.style[i].to_u64()]
+        let round = std.num.min<f32>(at.w, at.h) * 0.5
+        for c in [st.radius, (st.radii ?? ui.CornerRadii { tl: 0.0, tr: 0.0, br: 0.0, bl: 0.0 }).tl, (st.radii ?? ui.CornerRadii { tl: 0.0, tr: 0.0, br: 0.0, bl: 0.0 }).br] {
+            if c > XXS && !cornered(c) && std.f32.abs(c - round) > 0.6 { out.push("corner ${c}") }
+        }
+        if d.text_len[i] > 0u32 && d.font[i].size_pt > 0.0 && !typed(d.font[i].size_pt, look) { out.push("type ${d.font[i].size_pt}") }
+        for c in [st.bg, st.hover_bg, st.pressed_bg, st.color, st.hover_color, st.border] {
+            if c is .Some(ink) && ink.a > 0.0 && !among(known, ink) { out.push("colour ${ink.r} ${ink.g} ${ink.b} ${ink.a}") }
+        }
+    }
+    out
+}
+
+priv fn spaced(gap: f32) -> bool { for s in SPACES { if s.pt() == gap { return true } }; false }
+priv fn cornered(r: f32) -> bool { for c in CORNERS { if c.pt() == r { return true } }; false }
+priv fn typed(pt: f32, look: Look) -> bool {
+    for r in ROLES { if look.type_pt(r) == pt { return true } }
+    false
+}
+priv fn among(all: [ui.Color], c: ui.Color) -> bool {
+    for k in all { if std.f32.abs(k.r - c.r) + std.f32.abs(k.g - c.g) + std.f32.abs(k.b - c.b) + std.f32.abs(k.a - c.a) < 0.002 { return true } }
+    false
+}
+
+/// Every colour the system can draw in one theme.
+priv fn palette(mode: Mode) -> Vec<ui.Color> {
+    let bare = Look { mode }
+    let out: Vec<ui.Color> = [ON_COLOR, ON_HUE, bare.accent_hot(), bare.marker()]
+    let (brand, red) = (bare.accent_ink(), Hue.Red.fill())
+    for n in 0..=2u64 { out.push(darker(brand, n)); out.push(darker(red, n)) }
+    for level in 1..=8u64 {
+        for depth in 0..=2u64 {
+            let l = Look { mode, level, depth }
+            for on in [l, l.on_banner(), l.on_strip()] {
+                out.push(on.surface())
+                for t in TINTS { out.push(on.tint(t)) }
+                for c in [on.ink(), on.muted(), on.faded(), on.danger_text(), on.scrim()] { out.push(c) }
+                for h in HUES { out.push(h.fill()); out.push(h.mark(on)) }
+                for c in [on.wash(), on.lift(), on.rim(), on.banner_fill()] { out.push(c) }
+                for t in TOKENS { out.push(on.code_ink(t)) }
+                for e in [Edit.Same, Edit.Added, Edit.Removed] { for c in [on.edit_wash(e, false), on.edit_wash(e, true), on.picked_wash(e)] { out.push(c) } }
+                let glass = on.glass(R_LG)
+                if glass.bg is .Some(c) { out.push(c) }
+                if glass.border is .Some(c) { out.push(c) }
+            }
+        }
+    }
+    out
+}
+
+/// An app in front of a camera: a real window that nobody sees.
+pub struct Studio<S, Msg> { priv w: ui.Scene<Sent<Msg>>, priv sh: ui.Window, app: Held<S>, priv now: u64 = 500_000_000, priv beaten: u64 = 0, priv dir: str, priv held_x: f32 = 0.0, priv held_y: f32 = 0.0, failed: u64 = 0, last: str = "the start", missed: str = "" }
+
+/// Pictures go to the folder `dir`. `failed` counts the steps that did not work, and
+/// `missed` says after which picture.
+pub fn Studio.new<S: App<Msg>, Msg: std.Clone + std.Storable>(move state: S, width: f32, height: f32, dir: str) -> Studio<S, Msg> needs { ui.WindowHost } {
+    let sh = ui.Window.open(width, height, "Fluid", Look.new(App.theme(state).mode(.Light)).engine_theme(), .Headless {})
+    let ok = sh.is_open()
+    Studio<S, Msg> { w: ui.Scene.open<Sent<Msg>>(4096, width, height), sh: move sh, app: Held<S> { state: move state }, dir: dir.clone(), failed: if ok { 0 } else { 1 } }
+}
+
+pub fn Studio.close<S, Msg>(mut g: Studio<S, Msg>) needs { ui.WindowHost } { g.sh.close() }
+
+pub fn Studio.frame<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>) needs { ui.WindowHost } {
+    g.now += FRAME_NS
+    keep_running(mut g.w, g.now, mut g.beaten)
+    g.w.input(mut g.app, .Tick { now_ns: g.now })
+    let kind = g.w.step_host(g.app, mut g.sh)
+    let _ = g.sh.present_offscreen(mut g.w, kind, false)
+}
+
+pub fn Studio.settle<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>) needs { ui.WindowHost } { for _ in 0..60 { g.frame() } }
+pub fn Studio.redraw<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>) needs { ui.WindowHost } { g.w.invalidate(); g.settle() }
+
+pub fn Studio.shot<S, Msg>(mut g: Studio<S, Msg>, name: str) needs { ui.WindowHost } {
+    if !g.sh.screenshot("${g.dir}/${name}.png") { g.fail() }
+    g.last = "after ${name}"
+}
+
+fn Studio.put<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>, ev: ui.Input) needs { ui.WindowHost } { g.w.input(mut g.app, ev); g.frame() }
+
+/// Notes that something is not as it should be, with the picture it came after.
+pub fn Studio.fail<S, Msg>(mut g: Studio<S, Msg>) { g.failed += 1; g.missed.push(" ${g.last}") }
+
+/// Rests the pointer on a part.
+pub fn Studio.point<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>, id: Id) needs { ui.WindowHost } {
+    if g.w.rect_of(id.raw) is .Some(r) { g.put(.Move { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 }) } else { g.fail() }
+}
+
+pub fn Studio.move_to<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>, x: f32, y: f32) needs { ui.WindowHost } { g.put(.Move { x, y }) }
+
+pub fn Studio.click_at<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>, x: f32, y: f32) needs { ui.WindowHost } {
+    g.w.input(mut g.app, .Move { x, y })
+    g.w.input(mut g.app, .Down { x, y })
+    g.w.input(mut g.app, .Up { x, y })
+    g.frame()
+}
+
+/// Puts the pointer down in the middle of `id` and keeps it there, until [[Studio.let_go]].
+pub fn Studio.hold<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>, id: Id) needs { ui.WindowHost } {
+    match g.w.rect_of(id.raw) { .Some(r) => { g.held_x = r.x + r.w * 0.5; g.held_y = r.y + r.h * 0.5; g.put(.Move { x: g.held_x, y: g.held_y }); g.put(.Down { x: g.held_x, y: g.held_y }) }, .None => g.fail() }
+}
+
+pub fn Studio.let_go<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>) needs { ui.WindowHost } { g.put(.Up { x: g.held_x, y: g.held_y }) }
+
+pub fn Studio.click<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>, id: Id) needs { ui.WindowHost } {
+    if g.w.rect_of(id.raw) is .Some(r) { g.click_at(r.x + r.w * 0.5, r.y + r.h * 0.5) } else { g.fail() }
+}
+
+pub fn Studio.press<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>, combo: str) needs { ui.WindowHost } {
+    let (key, mods) = chord(combo)
+    if key is .Some(k) { g.put(.Key { key: k, mods }) }
+}
+
+pub fn Studio.type_text<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>, t: str) needs { ui.WindowHost } { g.put(.Commit { text: t.clone() }) }

@@ -1,0 +1,449 @@
+/// Every state of every part, one function to a family. `k` is the name of the state as the
+/// [[Info]] of the part lists it.
+namespace gallery
+
+/// What is done to a part in a state.
+fn pose_of(p: Part, k: str) -> fluid.Pose {
+    match k {
+        "Hover" | "Under the pointer" | "With a cross" | "Opened" => .Hover
+        "Pressed" => .Press
+        "Focused" => .Focus
+        "Typing" => if p is .Number { .Focus } else { .Rest }
+        "Disabled" => if p is .Button | .IconButton { .Rest } else { .Off }
+        _ => if p is .Tooltip { .Hover } else { .Rest }
+    }
+}
+
+fn state(p: Part, k: str, mut v: fluid.Page<Msg>) {
+    match p.family() {
+        .Some(0) => action_state(p, k, mut v)
+        .Some(1) => text_state(p, k, mut v)
+        .Some(2) => choice_state(p, k, mut v)
+        .Some(3) => picker_state(p, k, mut v)
+        .Some(4) => menu_state(p, k, mut v)
+        .Some(5) => way_state(p, k, mut v)
+        .Some(6) => content_state(p, k, mut v)
+        .Some(7) => feedback_state(p, k, mut v)
+        .Some(8) => agent_state(p, k, mut v)
+        .Some(9) => composer_state(p, k, mut v)
+        .Some(10) => talk_state(p, k, mut v)
+        .Some(11) => work_state(p, k, mut v)
+        _ => {}
+    }
+}
+
+fn action_state(p: Part, k: str, mut v: fluid.Page<Msg>) {
+    let spec = fluid.ButtonSpec { disabled: k == "Disabled", loading: k == "Loading" }
+    match p {
+        .Button => fluid.row(mut v, "kinds", fluid.Flow { w: .Hug, gap: .Md }) { mut v =>
+            fluid.button(mut v, "p", "Primary", .None, fluid.ButtonSpec { kind: .Primary, ..spec }, .Nothing)
+            fluid.button(mut v, "s", "Secondary", .Some(.Share), spec, .Nothing)
+            fluid.button(mut v, "g", "Ghost", .None, fluid.ButtonSpec { kind: .Ghost, ..spec }, .Nothing)
+            fluid.button(mut v, "d", "Danger", .None, fluid.ButtonSpec { kind: .Danger, ..spec }, .Nothing)
+        }
+        .IconButton => fluid.row(mut v, "kinds", fluid.Flow { w: .Hug, gap: .Md }) { mut v =>
+            fluid.icon_button(mut v, "p", "Add", .Add, fluid.ButtonSpec { kind: .Primary, ..spec }, .Nothing)
+            fluid.icon_button(mut v, "s", "Share", .Share, spec, .Nothing)
+            fluid.icon_button(mut v, "g", "More", .More, fluid.ButtonSpec { kind: .Ghost, ..spec }, .Nothing)
+            fluid.icon_button(mut v, "d", "Delete", .Delete, fluid.ButtonSpec { kind: .Danger, ..spec }, .Nothing)
+        }
+        _ => {
+            let on = [k == "Tool on", false, false, false, false, false]
+            fluid.toolbar(mut v, "tools", toolbox(on, k == "Tool disabled"), { _ => .Nothing }, { _ => .Nothing })
+        }
+    }
+}
+
+fn typed(t: str, on: bool) -> fluid.Writing { fluid.Writing { focused: on, caret: t.len(), anchor: t.len(), ..fluid.Writing.of(t.clone()) } }
+
+fn text_state(p: Part, k: str, mut v: fluid.Page<Msg>) {
+    let bare = k == "Empty" || k == "Hover" || k == "Focused"
+    let bad = k == "Error"
+    match p {
+        .Input => {
+            let note: fluid.Note = if bad { .Error { text: "A domain cannot contain a space." } } else if k == "Filled" { .Hint { text: "Shown in the address bar." } } else { .None }
+            fluid.input(mut v, "f", "Domain", "example.com", if bare { "" } else if bad { "fluid blood" } else { "fluid.dev" }, note, { move _t => .Nothing })
+        }
+        .InputGroup => {
+            let fields = [
+                fluid.GroupField { label: "Name", example: "Your name", value: if bare { "" } else { "Dana Brooks" } }
+                fluid.GroupField { label: "Team", example: "Optional", value: if bad { "a/b" } else if bare { "" } else { "Interface" }, error: if bad { "A team has no slash." } else { "" } }
+            ]
+            fluid.input_group(mut v, "f", fields, { move _e => .Nothing })
+        }
+        .Secret => fluid.input_secret(mut v, "f", "Passphrase", "Four words", if bare { fluid.Writing {} } else { fluid.Writing.of("blue whale") }, k == "Shown", if bad { .Error { text: "That is not it. Two tries are left." } } else { .None }, .Nothing, { move _e => .Nothing })
+        .Search => fluid.input_search(mut v, "f", "Projects", .Search, "Find a project", if bare { "" } else { "claude" }, { move _t => .Nothing })
+        .CopyField => fluid.input_copy(mut v, "f", "Command", "blood add fluid", k == "Copied", .Nothing)
+        .TextArea => {
+            let body = "Each part is drawn from the same few tokens."
+            let w = if k == "Empty" { fluid.Writing {} } else if k == "Selected" { fluid.Writing { focused: true, anchor: 5, caret: 9, ..fluid.Writing.of(body) } } else { typed(body, k == "Focused") }
+            fluid.text_area(mut v, "f", "About", "Say something", w, fluid.AreaSpec { min_lines: 3, bad }, { move _e => .Nothing })
+        }
+        _ => {
+            if k == "With a unit" { fluid.number_unit(mut v, "f", "Font size", fluid.Number { value: 18.0 }, "pt", size_spec(), { move _e => .Nothing }) }
+            else {
+                let n = fluid.Number { value: if k == "At the end" { 50.0 } else { 4.0 }, draft: if k == "Typing" { .Some("12") } else { .None } }
+                fluid.number_field(mut v, "f", "Seats", n, seats_spec(), { move _e => .Nothing })
+            }
+        }
+    }
+}
+
+fn choice_state(p: Part, k: str, mut v: fluid.Page<Msg>) {
+    match p {
+        .Checkbox => fluid.checkbox(mut v, "c", "Run the tests", if k == "On" { .On } else if k == "Mixed" { .Mixed } else { .Off }, .Nothing)
+        .CheckboxGroup => fluid.checkbox_group(mut v, "c", NOTES, [k != "None on", k == "Some on" || k == "All on", k == "All on", k == "All on"], { _ => .Nothing })
+        .Radio => fluid.radio_group(mut v, "c", PLANS, if k == "None picked" { .None } else { .Some(1) }, { _ => .Nothing })
+        .ChoiceCard => fluid.choice_card(mut v, "c", "Keep a backup", "A copy every night, for thirty days", k == "On", .Nothing)
+        .Tiles => fluid.tile_grid(mut v, "c", kinds(), 3, if k == "None picked" || k == "Hover" { .None } else { .Some(0) }, { _ => .Nothing })
+        .Switch => fluid.switch(mut v, "c", "Sound effects", k == "On" || k == "Disabled", .Nothing)
+        .Slider => {
+            let at: f32 = if k == "At the start" { 0.0 } else if k == "At the end" { 24.0 } else { 12.0 }
+            fluid.slider(mut v, "c", "Text size", "${at.to_u64()} pt", at, fluid.Steps { max: 24.0 }, { _ => .Nothing })
+        }
+        _ => {
+            let all = k == "Full width"
+            fluid.range(mut v, "c", "Price", .Some(if all { 0.0 } else { 20.0 }), if all { 100.0 } else { 70.0 }, fluid.Steps {}, { _, _ => .Nothing })
+        }
+    }
+}
+
+fn shown(row: Option<u64>) -> fluid.Popup { fluid.Popup { open: true, active: row } }
+
+fn picker_state(p: Part, k: str, mut v: fluid.Page<Msg>) {
+    match p {
+        .Select => {
+            let picked: Option<u64> = if k == "Picked" || k == "Quiet" || k == "Open" { .Some(1) } else { .None }
+            if k == "Quiet" { fluid.select_quiet(mut v, "s", "Choose a region", REGIONS, picked, false, .Nothing, { _ => .Nothing }) }
+            else { fluid.select(mut v, "s", "Choose a region", REGIONS, picked, k == "Open", .Nothing, { _ => .Nothing }) }
+        }
+        .Combobox => {
+            let many = k == "Several picked" || k == "Offers to add"
+            let picked: Vec<u64> = if k == "Picked" { [1] } else if many { [0, 2] } else { [] }
+            let pop = if k == "Open" { shown(.Some(1)) } else if k == "Nothing found" { fluid.Popup { query: "Atlantis", ..shown(.None) } } else if k == "Offers to add" { fluid.Popup { query: "Sound", ..shown(.Some(0)) } } else { fluid.Popup {} }
+            fluid.combobox(mut v, "s", if many { "Add a tag" } else { "Choose a country" }, if many { named_items(TAGS) } else { named_items(COUNTRIES) }, picked, pop, fluid.ComboSpec { many, create: many }, { move _e => .Nothing }, { _ => .Nothing })
+        }
+        .Autocomplete => {
+            let q = if k == "Filled" { "Antwerp" } else if k == "Matches" || k == "Looking" { "b" } else { "" }
+            fluid.autocomplete(mut v, "s", "City", "Type a city", q, named_items(CITIES), if k == "Matches" || k == "Looking" { fluid.Popup { query: q.clone(), ..shown(.Some(0)) } } else { fluid.Popup {} }, k == "Looking", { move _e => .Nothing }, { _ => .Nothing })
+        }
+        .Calendar => {
+            let from = fluid.Day { y: 2026, m: 10, d: 7 }
+            let c = fluid.Cal { month: 24321, from: if k == "Nothing picked" || k == "Days off" { .None } else { .Some(from) }, to: if k == "A range" { .Some(from.plus(8)) } else { .None } }
+            let off = k == "Days off"
+            fluid.calendar(mut v, "s", c, fluid.CalSpec { span: k == "A range", weeks: k == "Week numbers", today: .Some(TODAY) }, { day => off && day.weekday() >= 5 }, { _ => .Nothing })
+        }
+        .DatePicker => {
+            let day = fluid.Day { y: 2026, m: 10, d: 7 }
+            let range = k == "With ready ranges"
+            let time = k == "With a time"
+            let s = fluid.Dates { open: k == "Open" || time || range, time: if time { .Some(570) } else { .None }, cal: fluid.Cal { month: 24321, from: if k == "Empty" || k == "Hover" || k == "Open" { .None } else { .Some(day) }, to: if range { .Some(day.plus(6)) } else { .None } } }
+            let presets: Vec<fluid.Preset> = if range { near() } else { Vec.new() }
+            fluid.date_picker(mut v, "s", if range { "Pick a range" } else { "Pick a day" }, s, fluid.DateSpec { time, cal: fluid.CalSpec { span: range, today: .Some(TODAY) } }, presets, { _ => false }, { move _e => .Nothing })
+        }
+        _ => {
+            let c = fluid.Picking { color: fluid.Hsv { h: 160.0, s: 0.91, v: 0.725 }, open: k == "Open" }
+            if k == "Panel" { fluid.color_panel(mut v, "s", c, swatches(), { move _e => .Nothing }) } else { fluid.color_picker(mut v, "s", "Accent", c, swatches(), { move _e => .Nothing }) }
+        }
+    }
+}
+
+fn menu_state(p: Part, k: str, mut v: fluid.Page<Msg>) {
+    match p {
+        .Dropdown => {
+            let open = k == "Open" || k == "With a search field" || k == "With a list beside"
+            let pop = if k == "With a list beside" { fluid.Popup { deep: .Some(0), ..shown(.Some(3)) } } else { fluid.Popup { open, active: if open { .Some(0) } else { .None }, ..fluid.Popup {} } }
+            fluid.dropdown(mut v, "m", "File", .Some(.Folder), actions(), pop, fluid.MenuSpec { search: k == "With a search field" }, { _ => false }, { move _e => .Nothing }, { _ => .Nothing })
+        }
+        .ContextMenu => fluid.column(mut v, "room", fluid.Flow { h: .Sm }) { mut v => fluid.context_area(mut v, "m", actions(), if k == "Open" { fluid.Popup { x: 40.0, y: 24.0, ..shown(.Some(0)) } } else { fluid.Popup {} }, .Fill, { move _e => .Nothing }, { _ => .Nothing }) { mut v => if k == "Closed" { context_face("none", mut v) } } }
+        .CommandMenu => {
+            let q = if k == "Typing" { "pro" } else if k == "Nothing found" { "zebra" } else { "" }
+            fluid.command_menu(mut v, "m", "Type a command", commands(), KINDS, fluid.Popup { query: q.clone(), ..shown(.Some(0)) }, { move _e => .Nothing }, { _ => .Nothing })
+        }
+        .Tooltip => {
+            let side: fluid.Side = if k == "Above" { .Top } else if k == "On the left" { .Left } else if k == "On the right" { .Right } else { .Bottom }
+            fluid.tooltip(mut v, "m", "Copy link", if k == "With a shortcut" { "mod+l" } else { "" }, side) { mut v => fluid.icon_button(mut v, "b", "Copy link", .Link, fluid.ButtonSpec {}, .Nothing) }
+        }
+        .Dialog => {
+            let hard = k == "Asks before a loss"
+            fluid.dialog(mut v, "m", true, if hard { "Delete this project?" } else { "Leave without sending?" }, if hard { "Its deployments stop at once and its domains are released. This cannot be undone." } else { "What you wrote is kept as a draft." }, .Nothing) { mut v =>
+                fluid.button(mut v, "keep", if hard { "Keep it" } else { "Stay" }, .None, fluid.ButtonSpec {}, .Nothing)
+                fluid.button(mut v, "go", if hard { "Delete project" } else { "Leave" }, .None, fluid.ButtonSpec { kind: if hard { .Danger } else { .Primary } }, .Nothing)
+            }
+        }
+        .News => {
+            let all = news_pages()
+            let pages: Vec<fluid.NewsPage> = if k == "One thing" { [all[0].clone()] } else if k == "With an icon" { [fluid.NewsPage { mark: .Some(.Mic), title: "Say it instead", detail: "Press the microphone in the message box and talk. What you say is written down for you to read before it is sent." }] } else { move all }
+            fluid.news(mut v, "m", true, pages, if k == "Last of three" { 2 } else { 0 }, "Try it", { _ => .Nothing }) { mut v, i => news_picture(mut v, i) }
+        }
+        .Changelog => fluid.changelog(mut v, "m", true, releases(k == "New since last time" || k == "An update waits"), if k == "Loading" { .Loading } else if k == "Cannot load" { .Failed } else { .Ready }, if k == "An update waits" { "Restart to update" } else { "" }, { _ => .Nothing })
+        _ => fluid.sheet(mut v, "m", true, .Medium, .Middle, .Xxl, .Nothing) { mut v => sheet_face(mut v) }
+    }
+}
+
+fn way_state(p: Part, k: str, mut v: fluid.Page<Msg>) {
+    let first = k == "First picked"
+    match p {
+        .Tabs => fluid.tabs(mut v, "w", VIEWS, if first { 0 } else { 1 }, { _ => .Nothing })
+        .IconTabs => fluid.icon_tabs(mut v, "w", views(), if first { 0 } else { 1 }, { _ => .Nothing })
+        .Breadcrumb => {
+            let way = crumbs()
+            if k == "Short" { let short = [way[0].clone(), way[1].clone()]; fluid.breadcrumb(mut v, "w", short, fluid.Popup {}, { move _e => .Nothing }, { _ => .Nothing }) }
+            else { fluid.breadcrumb(mut v, "w", way, if k == "Fold open" { shown(.Some(0)) } else { fluid.Popup {} }, { move _e => .Nothing }, { _ => .Nothing }) }
+        }
+        .NavList => fluid.nav(mut v, "w", SETTINGS, if first { 0 } else { 1 }, { _ => .Nothing })
+        .Sidebar => fluid.column(mut v, "narrow", fluid.Flow { w: .Sm }) { mut v => fluid.side_tree(mut v, "w", side_items(), if k == "A row picked" { 3 } else { 1 }, [false, false, k != "A row shut", false, false], { _ => .Nothing }) }
+        .Contents => fluid.table_of_contents(mut v, "w", headings(), if k == "At the top" { 0 } else { 4 }, { _ => .Nothing })
+        _ => fluid.carousel_dots(mut v, "w", 5, if k == "First" { 0 } else if k == "Last" { 4 } else { 2 }, if k == "Part of its time gone" { 0.4 } else { 1.0 }, { _ => .Nothing })
+    }
+}
+
+fn content_state(p: Part, k: str, mut v: fluid.Page<Msg>) {
+    match p {
+        .Card => {
+            if k == "With a cross" { fluid.card_off(mut v, "c", .Xs, "Put this away", .Nothing) { mut v => card_face(mut v) } }
+            else { fluid.card(mut v, "c", .Xs) { mut v => if k == "On a card" { fluid.card(mut v, "in", .Xs) { mut v => card_face(mut v) } } else { card_face(mut v) } } }
+        }
+        .Accordion => fluid.accordion(mut v, "c", sections(), [k == "One open", false, false], { _ => .Nothing })
+        .Table => plain_table(mut v)
+        .DataTable => {
+            let g = match k {
+                "Sorted" => fluid.Grid { sort: .Some((3, true)) }
+                "Rows chosen" => fluid.Grid { chosen: [1, 2], at: .Some(2) }
+                "Rows under a row" => fluid.Grid { page: 1, open: [10] }
+                "A cell being edited" => fluid.Grid { editing: .Some((2, 1)), draft: "typography" }
+                "Nothing found" => fluid.Grid { query: "zebra" }
+                _ => fluid.Grid {}
+            }
+            fluid.data_table(mut v, "c", "Deployments", columns(), deploys(), g, fluid.GridSpec { page: 8, loading: k == "Loading" }, [], { move _e => .Nothing }) { mut v => row_acts(mut v) }
+        }
+        .SettingRow => fluid.setting_row(mut v, "c", if k == "With a button" { "Your data" } else { "Open at login" }, if k == "With a line about it" { "Start with the computer." } else { "" }) { mut v =>
+            if k == "With a button" { fluid.button(mut v, "b", "Export", .None, fluid.ButtonSpec {}, .Nothing) } else { fluid.switch(mut v, "on", "", k == "On", .Nothing) }
+        }
+        .Badge => {
+            let kind: fluid.BadgeKind = if k == "Solid" { .Solid } else if k == "Dot" { .Dot } else { .Ghost }
+            fluid.row(mut v, "c", fluid.Flow { w: .Hug, gap: .Md }) { mut v =>
+                fluid.badge(mut v, "a", "Draft", kind, .Gray)
+                fluid.badge(mut v, "b", "Live", kind, .Green)
+                fluid.badge(mut v, "c", "Queued", kind, .Amber)
+                fluid.badge(mut v, "d", "Failed", kind, .Red)
+            }
+        }
+        .Keys => {
+            if k == "In a sentence" {
+                fluid.row(mut v, "c", fluid.Flow { w: .Hug, gap: .Md, cross: .Center }) { mut v => fluid.text(mut v, "t", "Open the menu", .Body, .Normal, .Muted); fluid.keys(mut v, "k", "mod+k") }
+            } else { fluid.keys(mut v, "c", if k == "One key" { "esc" } else if k == "With a held key" { "mod+k" } else { "mod+shift+p" }) }
+        }
+        .Chip => fluid.chip(mut v, "c", chip_of(k))
+        .Code => fluid.code_block(mut v, "c", "main.blood", CODE, k != "Without them", k == "Copied", .Nothing)
+        .Formatted => fluid.formatted(mut v, "c", match k {
+            "Headings" => "# The first\n## The second\n### The third\nWords under it."
+            "Marks" => "**Strong**, *stressed*, ~~taken back~~, `code` and [a link](https://blood-lang.org) in one line."
+            "Lists" => "- One\n- Two\n  - Under two\n    - And under that\n- Three\n\n9. Nine\n10. Ten"
+            "Tasks" => "- [x] Tests\n- [x] Pictures, dark and light\n- [ ] Notes for the release"
+            "Quote" => "> It drops every hour.\n>\n> - Always on the hour\n\nThat is the store."
+            "Code" => "Run this first:\n\n```sh\nblood test session --engine native --timeout 30 --show-output --slowest 5\n```"
+            "Table" => "| Page | Before | After |\n|---|---|---|\n| Search | 140 ms | 38 ms |\n| Settings, with every account signed in | 90 ms | 85 ms |"
+            _ => "A name with no gap, https://blood-lang.org/reports/2026/12/sessions-that-drop-while-a-request-is-running, goes on below."
+        }, if k == "Code" { .Some(1) } else { .None }, { _ => .Nothing })
+        .Avatar => match k {
+            "Small" => fluid.avatar(mut v, "c", TEAM[2], .Sm)
+            "Medium" => fluid.avatar(mut v, "c", TEAM[2])
+            "Large" => fluid.avatar(mut v, "c", TEAM[2], .Lg)
+            "A bot" => fluid.avatar(mut v, "c", fluid.Person { name: "Build Helper", bot: true }, .Lg)
+            "Approved" => fluid.avatar(mut v, "c", fluid.Person { name: "Mei Tanaka", at: .Some(.Done) }, .Lg)
+            "Asked for changes" => fluid.avatar(mut v, "c", fluid.Person { name: "Mei Tanaka", at: .Some(.Error) }, .Lg)
+            "Waiting" => fluid.avatar(mut v, "c", fluid.Person { name: "Mei Tanaka", at: .Some(.Stopped) }, .Lg)
+            "Together" => fluid.avatar_stack(mut v, "c", TEAM[0..3])
+            _ => fluid.avatar_stack(mut v, "c", TEAM, 3)
+        }
+        _ => fluid.output_block(mut v, "c", LOG, k == "Copied", .Nothing)
+    }
+}
+
+fn chip_of(k: str) -> fluid.Chip {
+    match k {
+        "Picture" => fluid.Chip { kind: .Picture, label: "screenshot.png", detail: "1440 × 900" }
+        "Folder" => fluid.Chip { kind: .Folder, label: "auth" }
+        "Pasted text" => fluid.Chip { kind: .Text, label: "Pasted text", detail: "42 lines" }
+        "Change" => fluid.Chip { kind: .Change, label: "Expire sessions", detail: "4523", hue: .Some(.Green), added: 120, removed: 34 }
+        "Task" => fluid.Chip { kind: .Task, label: "Desktop setup" }
+        "Session" => fluid.Chip { kind: .Session, label: "Fix the search" }
+        "Link" => fluid.Chip { kind: .Link, label: "blood-lang.org" }
+        "Working" => fluid.Chip { kind: .Task, label: "Desktop setup", tone: .Some(.Working) }
+        "Name still loading" => fluid.Chip { kind: .Change, label: "4524", known: .Loading }
+        "Name unread" => fluid.Chip { kind: .Change, label: "4525", known: .Unread }
+        _ => fluid.Chip { label: "main.blood", detail: "L8" }
+    }
+}
+
+fn status_of(k: str) -> fluid.Status { match k { "Info" => .Info, "Success" => .Success, "Warning" => .Warning, "Error" => .Error, _ => .Neutral } }
+
+fn feedback_state(p: Part, k: str, mut v: fluid.Page<Msg>) {
+    let share: Option<f32> = match k { "At the start" => .Some(0.0), "Done" => .Some(1.0), "Nobody knows" => .None, _ => .Some(0.5) }
+    match p {
+        .Banner => fluid.banner(mut v, "f", if k == "With a button" { .Error } else { status_of(k) }, banner_title(k), "") { mut v => if k == "With a button" { fluid.button(mut v, "log", "Open the log", .None, fluid.ButtonSpec {}, .Nothing) } }
+        .Notice => {
+            let acts: Vec<str> = if k == "Across the window" { ["Dismiss"] } else { ["Later", "Restart"] }
+            fluid.notice(mut v, "f", k != "Closed", if k == "Across the window" { .Window } else { .Block }, if k == "Across the window" { .Warning } else { .Info }, if k == "Across the window" { "You are offline" } else { "A new version is ready" }, "", acts, { _ => .Nothing })
+        }
+        .Toast => {
+            let t = fluid.Toasts.new()
+            if k == "A pile" { t.push(.Info, "A new version is ready", ""); t.push(.Error, "The build failed", "One test did not pass.") }
+            t.push(.Success, "Published", "Everyone with the link can see it.")
+            fluid.toasts(mut v, "f", t, { _ => .Nothing })
+        }
+        .Tip => fluid.tip(mut v, "f", fluid.TipSpec { title: "Try the command menu", detail: "Most of what you opened today is one search away.", mark: .Some(.Magic), action: "Open it", sky: k == "On the sky" }, .Nothing, .Nothing)
+        .Progress => fluid.progress(mut v, "f", "Uploading 8 files", share, if k == "Small" { .Small } else if k == "Large" { .Large } else { .Medium })
+        .Ring => fluid.progress_ring(mut v, "f", "Uploading", share)
+        _ => fluid.tone(mut v, "f", match k { "Working" => .Working, "Done" => .Done, "Warning" => .Warning, "Error" => .Error, _ => .Stopped }, k)
+    }
+}
+
+fn banner_title(k: str) -> str {
+    match k { "Success" => "Everything is published", "Warning" => "Two people are editing this page", "Error" => "The build failed", "With a button" => "The build failed", "Info" => "A new version is ready", _ => "This page is a draft" }
+}
+
+fn agent_state(p: Part, k: str, mut v: fluid.Page<Msg>) {
+    match p {
+        .Mark => {
+            let at: fluid.Working = match k { "At rest" | "At rest, large" => .Rest, "Waiting for helpers" | "Waiting, large" => .Helped, "Working" | "Working, large" => .Acting, _ => .Thinking }
+            fluid.agent_mark(mut v, "a", at, match k { "At rest, large" | "Thinking, large" | "Working, large" | "Waiting, large" => .Large, _ => .Small })
+        }
+        .Thinking => fluid.thinking_indicator(mut v, "a", WORDS, if k == "First word" { 0 } else { 2 })
+        .ThinkingRow => fluid.thinking_row(mut v, "a", THOUGHT, "12s", if k == "Live" { .Thinking } else if k == "Stopped" { .Stopped } else { .Over }, k == "Over, open", .Nothing)
+        .ThinkingSteps => {
+            let list = steps()
+            if k == "Done" || k == "Folded" { list[2] = fluid.Step { label: "Ran the test", icon: .Some(.Terminal), hue: .Some(.Orange) } }
+            if k == "A step failed" { list[2] = fluid.Step { label: "Failed to run the old binary", icon: .Some(.Failed), state: .Failed } }
+            let works = k == "Working" || k == "Working, folded"
+            fluid.thinking_steps(mut v, "a", if works { "Looking into it" } else { "Looked into it" }, "3 steps", list, k != "Folded" && k != "Working, folded", works, .Nothing)
+        }
+        _ => {
+            let at: fluid.Pointing = match k { "Pressing" => .Pressing, "Typing" => .Typing, "Not found" => .Lost, "Done" => .Done, _ => .Moving }
+            fluid.agent_pointer(mut v, "a", "Ace", at, if k == "Pressing" { "Add" } else if k == "Typing" { "a title" } else { "" }, 0.3, 0.4, .Xs)
+        }
+    }
+}
+
+fn composer_state(p: Part, k: str, mut v: fluid.Page<Msg>) {
+    match p {
+        .Composer => {
+            let w = if k == "Typing" { typed("Make the header smaller", true) } else if k == "Names people" { typed("Ask @", true) } else { fluid.Writing {} }
+            let files: Vec<str> = if k == "With a file" { ["brief.pdf"] } else { [] }
+            fluid.input_message(mut v, "c", "Ask for a change", w, files, mentions(), [], fluid.ComposerSpec { state: if k == "While it answers" { .Streaming } else { .Ready } }, .Nothing, { _ => .Nothing }, { move _e => .Nothing }) { mut v => fluid.icon_button(mut v, "clip", "Attach a file", .Attach, fluid.ButtonSpec { kind: .Ghost }, .Nothing) }
+        }
+        .Dictation => fluid.dictation(mut v, "c", match k { "Preparing" => .Preparing { share: 0.4 }, "Listening" => .Listening, "Transcribing" => .Transcribing, "Nothing heard" => .Failed, "Mic blocked" => .Blocked, "Inserted" => .Inserted, _ => .Ready }, LEVELS, { _ => .Nothing })
+        .Attachment => fluid.attachment(mut v, "c", "quarterly-report.pdf", match k { "Ready" => "Ready to send", "Failed" => "Upload failed", "Refused" => "Too large", "Done" => "PDF, 2.4 MB", _ => "" }, match k { "Uploading" => .Uploading { share: 0.4 }, "Reading" => .Reading, "Failed" => .Failed, "Refused" => .Refused, "Done" => .Done, _ => .Ready }, .Nothing)
+        .Models => {
+            let pop = match k { "Open" => shown(.None), "With its details" => shown(.Some(1)), "Searching" => fluid.Popup { query: "mi", ..shown(.Some(0)) }, _ => fluid.Popup {} }
+            fluid.model_picker(mut v, "c", models(), 0, pop, .Bottom, { move _e => .Nothing }, { _ => .Nothing })
+        }
+        .DropTarget => fluid.drop_target(mut v, "c", if k == "Rest" { .None } else { .Some("2 pictures") }) { mut v => drop_face(mut v) }
+        .Suggestions => fluid.suggestions(mut v, "c", suggested(), if k == "One lit" { .Some(1) } else { .None }, { _ => .Nothing }, { _ => .Nothing }, .Nothing)
+        .Meter => fluid.context_meter(mut v, "c", holding(match k { "Almost empty" => 0.1, "Almost full" => 1.55, _ => 0.9 }), 400.0, k == "Open", .Nothing)
+        .Queue => {
+            let q = waiting()
+            if k == "One" { q = [q[0].clone()] }
+            fluid.queued_stack(mut v, "c", q, { _ => .Nothing })
+        }
+        _ => {
+            let at: fluid.GoalState = match k { "Checking" => .Checking, "Resting" => .Resting, "Paused" => .Paused, "Reached" => .Complete, _ => .Active }
+            fluid.goal_card(mut v, "c", goal_of(at), typed(AIM, true), k == "Being written", { move _e => .Nothing })
+        }
+    }
+}
+
+fn talk_state(p: Part, k: str, mut v: fluid.Page<Msg>) {
+    match p {
+        .Chat => {
+            let files: Vec<fluid.Chip> = if k == "With files" { [fluid.Chip { label: "search.blood" }] } else { [] }
+            let mine = k != "The assistant’s"
+            let body = if mine { "Why does the search test fail?" } else { "The stemmer drops the last letter of words that end in a double consonant." }
+            let talk = if k == "Being edited" { fluid.Talk { editing: .Some(0), words: typed(body, true) } } else if k == "Copied" { fluid.Talk { copied: .Some(0) } } else { fluid.Talk {} }
+            fluid.chat_message(mut v, "t", fluid.Said { mine, body, time: "09:41", files }, talk, { move _e => .Nothing })
+        }
+        .Sent => {
+            let at: fluid.Delivery = match k { "Sending" => .Sending, "Taking longer" => .Delayed, "Held back" => .Held, "Not sent" => .Lost, _ => .Sent }
+            fluid.chat_message(mut v, "t", fluid.Said { mine: true, body: "Refresh it a little earlier then.", time: "10:04", at }, fluid.Talk {}, { move _e => .Nothing })
+        }
+        .FromSession => {
+            if k == "Several at once" { fluid.session_digest(mut v, "t", from_sessions(), true, .Nothing) }
+            else {
+                let list = from_sessions()
+                let which: u64 = if k == "Tells how far it is" { 1 } else if k == "Is done" || k == "Open" { 2 } else { 0 }
+                let m: view fluid.FromSession = list[which]
+                fluid.session_message(mut v, "t", m, fluid.SessionBox { open: k == "Open" || k == "Being answered", replying: k == "Being answered", note: typed("Keep the old name", k == "Being answered") }, { move _e => .Nothing })
+            }
+        }
+        .Quote => {
+            let q = if k == "Nothing picked" { fluid.Quote {} } else { fluid.Quote { from: 4, to: 28, held: k == "Dragging" } }
+            fluid.quotable(mut v, "t", THOUGHT, q, ["Explain", "Why?"], { move _e => .Nothing })
+        }
+        .Finder => {
+            let turns = turns()
+            if k == "Matches found" { turns[2].found = true; turns[5].found = true; turns[9].found = true }
+            if k == "One failed" { turns[6].tone = .Some(.Error) }
+            // The card opens to the left, so the lines stand at the right of it.
+            let over = k == "Under the pointer"
+            fluid.row(mut v, "edge", fluid.Flow { w: if over { .Md } else { .Hug }, main: .End }) { mut v =>
+                fluid.message_finder(mut v, "t", turns, fluid.Finder { at: 11, y: if over { .Some(52.0) } else { .None } }, .Sm, { _ => .Nothing })
+            }
+        }
+        .Answer => {
+            let from: Vec<fluid.Source> = if k == "With sources" || k == "Sources open" { sources() } else { Vec.new() }
+            fluid.answer(mut v, "t", if k == "Coming in" { REPLY[0..150] } else { REPLY }, if k == "Coming in" { .Streaming } else if k == "Stopped" { .Stopped } else { .Done }, from, k == "Sources open", if k == "Liked" { .Some(true) } else { .None }, .None, "09:42", { _ => .Nothing })
+        }
+        .Questions => {
+            let a = fluid.Asking.of(2)
+            if k == "Several answers" { a.at = 1; a.picked[1] = [0, 1] }
+            if k == "One answer" { a.picked[0] = [0] }
+            if k == "Own words" { a.other[0] = "On my phone" }
+            fluid.ask_questions(mut v, "t", questions(), a, { move _e => .Nothing })
+        }
+        .Asked => fluid.asked(mut v, "t", if k == "Answered" { [fluid.Answered { question: "Where should sessions live?", answer: "Redis", note: "We already run it." }] } else { [fluid.Answered { question: "How long should one last?" }] })
+        _ => fluid.confirmation(mut v, "t", "Run the tests?", "", if k == "Asking" { .None } else { .Some(k == "Yes") }, { _ => .Nothing })
+    }
+}
+
+fn work_state(p: Part, k: str, mut v: fluid.Page<Msg>) {
+    match p {
+        .ToolCall => {
+            let c = match k {
+                "Running" => fluid.Call { verb: "Running", target: "blood test session", note: "14s", state: .Running, share: .Some(.None) }
+                "Failed" => fluid.Call { verb: "Ran", target: "blood test login", note: "2 tests failed", state: .Failed }
+                "Asks first" => fluid.Call { verb: "Run", target: "rm -rf build", state: .Waiting }
+                "Stopped" => fluid.Call { verb: "Searched", icon: .Search, target: "expires", state: .Stopped }
+                "Edited a file" => fluid.Call { verb: "Edited", icon: .Edit, file: .Some(fluid.Chip { label: "session.blood", added: 12, removed: 3 }) }
+                _ => fluid.Call { verb: "Ran", target: "blood test session", note: "48 passed", output: "test store.ttl ... ok\n48 passed, 0 failed" }
+            }
+            fluid.tool_call(mut v, "k", c, k == "Done, open", .Nothing, .Nothing)
+        }
+        .Changed => fluid.changed_files(mut v, "k", changed(), k == "All of them", .Nothing, .Nothing)
+        .Review => fluid.review_thread(mut v, "k", 0, thread_of(k), { move _e => .Nothing })
+        .Diff => {
+            let all = patches()
+            let i: u64 = match k { "Added" => 1, "Removed" => 2, "Renamed" => 3, "Not text" => 4, _ => 0 }
+            if i == 0 { all[0] = small_patch(k != "Part of a file") }
+            let view = fluid.DiffView { split: k == "Side by side", shut: k == "Folded away" }
+            if k == "Unfolded" { view.opened = [11] }
+            if k == "Lines picked" { view.picked = .Some(fluid.Picked { from: 5, to: 6 }) }
+            fluid.file_diff(mut v, "k", all[i], view, [], { move _e => .Nothing })
+        }
+        .ShownFile => fluid.shown_file(mut v, "k", "flow.png", if k == "Cannot be drawn" { "The file is 0 bytes long." } else { "The new flow" }, .Xs, if k == "Being drawn" { .Rendering } else if k == "Cannot be drawn" { .Failed } else { .Ready }, .Nothing) { mut v => picture(mut v) }
+        .Server => fluid.server_calls(mut v, "k", "Linear", .Database, "Acme", if k == "Signed out" { lost_calls() } else { server_list() }, k == "Running", k != "Folded", if k == "Signed out" { "Sign in again" } else { "" }, .Nothing, .Nothing)
+        .Browser => fluid.browser_view(mut v, "k", "Todo", "localhost:3000", 4, if k == "Opening the page" { "Opening the page" } else if k == "Done" { "" } else { "Typing the test account" }, k != "Opening the page", .Sm, .Nothing) { mut v => web_page(mut v) }
+        .Terminal => {
+            let one: Vec<fluid.Command> = match k {
+                "Running" => [fluid.Command { line: "blood test session --watch", at: .Running, took: "14s", output: "test store.ttl ... ok\ntest store.refresh ... ok" }]
+                "Done" => [fluid.Command { line: "blood build -o app", took: "4.2s", output: LONG }]
+                "Failed" => [fluid.Command { line: "blood test login", at: .Failed { code: 1 }, took: "2s", output: "test login.late ... FAILED\n5 passed, 1 failed" }]
+                "Stopped" => [fluid.Command { line: "blood run server", at: .Stopped, took: "1m 04s", output: "listening on 3000" }]
+                _ => []
+            }
+            fluid.terminal(mut v, "k", ["zsh"], 0, "~/fluid · main", one, [false], fluid.Writing {}, scripts(), { move _e => .Nothing })
+        }
+        _ => fluid.helpers(mut v, "k", helpers(k == "All done"), k != "Working, folded", .Nothing)
+    }
+}
+

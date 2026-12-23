@@ -1,0 +1,466 @@
+/// Reads Markdown: what an assistant, a commit or a pull request is written in. It takes the parts
+/// people use, and leaves anything else standing as it was typed, so no word is ever lost.
+namespace fluid
+
+/// How the letters `from..to` of a [[Worded]] look, and the link they are, by its place in
+/// [[Marked.links]].
+@derive(Copy, Eq, Show)
+priv struct Manner { from: u64 = 0, to: u64 = 0, strong: bool = false, leaning: bool = false, gone: bool = false, code: bool = false, link: Option<u64> = .None }
+
+/// Words without their marks, and a [[Manner]] for every letter of them.
+@derive(Eq, Show)
+priv struct Worded { words: str = "", spans: Vec<Manner> = [] }
+
+@derive(Copy, Eq, Show)
+priv enum Shape { Para, Heading, Item, Code, Rule, Grid }
+
+@derive(Copy, Eq, Show)
+priv enum Bullet { None, Dot, Figure { n: u64 }, Task { done: bool } }
+
+/// `level` is the size of a heading, 1 to 6, and how deep anything else stands in a list. Code keeps
+/// its text in `text.words`. A grid has its cells row by row, the head first, `cols` to a row.
+@derive(Eq, Show)
+priv struct Block { shape: Shape = .Para, level: u64 = 0, bullet: Bullet = .None, quoted: bool = false, lang: str = "", text: Worded = Worded {}, cells: Vec<Worded> = [], cols: u64 = 0 }
+
+@derive(Eq, Show)
+priv struct Marked { blocks: Vec<Block> = [], links: Vec<str> = [] }
+
+/// Every letter that shows, for what comes in letter by letter.
+priv fn count_in(b: Block) -> u64 {
+    let n = b.text.words.len()
+    for c in b.cells { n += c.words.len() }
+    n
+}
+priv fn count_all(m: Marked) -> u64 {
+    let n: u64 = 0
+    for b in m.blocks { n += count_in(b) }
+    n
+}
+
+/// Its first words, without their marks, for a line about it.
+priv fn first_words(m: Marked) -> str {
+    for b in m.blocks { if b.text.words != "" { return b.text.words.replace("\n", " ") } }
+    ""
+}
+
+/// Reads `text`. `growing`: more of it is on the way, so a mark at the end that has no partner yet
+/// already counts, and nothing changes its look when the partner comes.
+priv fn read_marked(text: str, growing: bool) -> Marked {
+    let out = Marked {}
+    let lines: Vec<str> = []
+    for l in text.split("\n") { lines.push(untabbed(l)) }
+    if growing && !in_code(lines) {
+        // The start of a list, a fence or a table is no word, so it waits until it can be read.
+        if is_half(lines[lines.len() - 1]) { lines[lines.len() - 1] = "" }
+        let (end, bars): (u64, u64) = (lines.len(), 0)
+        while bars < end && lines[end - 1 - bars].trim().starts_with("|") { bars += 1 }
+        if bars == 1 || (bars == 2 && !is_grid_rule(lines[end - 1])) { for k in 1..=bars { lines[end - k] = "" } }
+    }
+    // The block being read: what it is, its words, and whether there is one.
+    let head = Block {}
+    let words = ""
+    let open = false
+    // Where the words of each list we are in start, from the outermost.
+    let nest: Vec<u64> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i].clone()
+        let quoted = false
+        while line.trim_start().starts_with(">") {
+            quoted = true
+            let t = line.trim_start()
+            line = if t.starts_with("> ") { t[2..t.len()].clone() } else { t[1..t.len()].clone() }
+        }
+        if quoted != head.quoted {
+            out.close(head, words, open, false)
+            open = false
+            nest = []
+        }
+        let t = line.trim().clone()
+        let indent = line.len() - line.trim_start().len()
+        i += 1
+        if t == "" {
+            out.close(head, words, open, false)
+            open = false
+            head = Block { quoted }
+            continue
+        }
+        if t.starts_with("<!--") {
+            while i < lines.len() && !lines[i - 1].contains("-->") { i += 1 }
+            continue
+        }
+        let fence = if t.starts_with("```") { "```" } else if t.starts_with("~~~") { "~~~" } else { "" }
+        if fence != "" && !t[3..t.len()].contains("`") {
+            out.close(head, words, open, false)
+            open = false
+            let code = ""
+            let first = true
+            while i < lines.len() {
+                let l: view str = lines[i]
+                i += 1
+                if l.trim().starts_with(fence) { break }
+                if !first { code.push("\n") }
+                first = false
+                // What the fence was moved in by is not part of the code.
+                let cut: u64 = 0
+                while cut < indent && cut < l.len() && l.byte(cut) == 32u8 { cut += 1 }
+                code.push(l[cut..l.len()])
+            }
+            out.blocks.push(Block { shape: .Code, level: depth_at(nest, indent), quoted, lang: t[3..t.len()].trim().clone(), text: Worded { words: code } })
+            head = Block { quoted }
+            continue
+        }
+        let size = heading_of(t)
+        if size > 0 {
+            out.close(head, words, open, false)
+            open = false
+            nest = []
+            let end = t.len()
+            while end > size && t.byte(end - 1) == 35u8 { end -= 1 }
+            head = Block { shape: .Heading, level: size, quoted }
+            out.close(head, t[size..end].trim(), true, growing && i == lines.len())
+            continue
+        }
+        if open && head.shape is .Para && t.len() > 1 && (only(t, 61u8) || only(t, 45u8)) {
+            // A line of = or - under words makes them a heading.
+            head.shape = .Heading
+            head.level = if t.byte(0) == 61u8 { 1 } else { 2 }
+            out.close(head, words, true, false)
+            open = false
+            head = Block { quoted }
+            continue
+        }
+        if is_rule(t) {
+            out.close(head, words, open, false)
+            open = false
+            nest = []
+            out.blocks.push(Block { shape: .Rule, quoted })
+            head = Block { quoted }
+            continue
+        }
+        if !open && t.contains("|") && i < lines.len() && is_grid_rule(lines[i]) {
+            let cells: Vec<Worded> = []
+            let cols: u64 = 0
+            let row = i - 1
+            while row < lines.len() && lines[row].contains("|") {
+                if row != i {
+                    let parts = cells_of(lines[row])
+                    if cols == 0 { cols = parts.len() }
+                    for c in 0..cols { cells.push(if c < parts.len() { worded(parts[c], false, mut out.links) } else { Worded {} }) }
+                }
+                row += 1
+            }
+            i = std.num.max<u64>(row, i + 1)
+            out.blocks.push(Block { shape: .Grid, quoted, cells, cols })
+            head = Block { quoted }
+            continue
+        }
+        let (bullet, skip) = bullet_of(t)
+        if !(bullet is .None) {
+            out.close(head, words, open, false)
+            while nest.len() > 0 && nest[nest.len() - 1] > indent { drop_last(mut nest) }
+            head = Block { shape: .Item, level: nest.len(), bullet, quoted }
+            // The words after the bullet are where the next level starts, two in at the least.
+            nest.push(indent + 2)
+            words = t[skip..t.len()].trim().clone()
+            open = true
+            continue
+        }
+        if open { words.push("\n"); words.push(t); continue }
+        while nest.len() > 0 && nest[nest.len() - 1] > indent { drop_last(mut nest) }
+        head = Block { level: nest.len(), quoted }
+        words = t.clone()
+        open = true
+    }
+    out.close(head, words, open, growing)
+    move out
+}
+
+priv fn Marked.close(mut m: Marked, head: Block, words: str, open: bool, growing: bool) {
+    if !open { return }
+    m.blocks.push(Block { text: worded(words, growing, mut m.links), ..head.clone() })
+}
+
+priv fn drop_last(mut list: Vec<u64>) { let _ = try { list.pop()? } catch { std.NotFound { .. } => return } }
+priv fn depth_at(nest: [u64], indent: u64) -> u64 {
+    let n: u64 = 0
+    for at in nest { if at <= indent { n += 1 } }
+    n
+}
+priv fn only(t: str, b: u8) -> bool {
+    for i in 0..t.len() { if t.byte(i) != b { return false } }
+    true
+}
+
+/// Whether the last line stands in code whose fence has not closed.
+priv fn in_code(lines: [str]) -> bool {
+    let open = false
+    for i in 0..lines.len() - 1 { let t = lines[i].trim(); if t.starts_with("```") || t.starts_with("~~~") { open = !open } }
+    open
+}
+
+/// Whether a line is so far only signs that start something, with no word yet.
+priv fn is_half(line: str) -> bool {
+    let t = line.trim()
+    let n = t.len()
+    if n == 0 { return false }
+    if t == "- [" || t == "- [x" || t == "* [" || t == "* [x" || t == "- [ ]" || t == "- [x]" { return true }
+    let i: u64 = 0
+    while i < n && is_figure(t.byte(i)) { i += 1 }
+    if i > 0 { return i < 4 && (i == n || (i + 1 == n && t.byte(i) == 46u8)) }
+    for k in 0..n {
+        match t.byte(k) { 35u8 | 42u8 | 43u8 | 45u8 | 61u8 | 62u8 | 95u8 | 96u8 | 126u8 | 32u8 => {}, _ => return false }
+    }
+    true
+}
+
+/// 1 to 6 for a line that starts with that many # and a space, 0 for any other.
+priv fn heading_of(t: str) -> u64 {
+    let n: u64 = 0
+    while n < t.len() && t.byte(n) == 35u8 { n += 1 }
+    if n > 0 && n < 7 && n < t.len() && t.byte(n) == 32u8 { n } else { 0 }
+}
+
+priv fn is_rule(t: str) -> bool {
+    let b = t.byte(0)
+    if b != 45u8 && b != 42u8 && b != 95u8 { return false }
+    let n: u64 = 0
+    for i in 0..t.len() { if t.byte(i) == b { n += 1 } else if t.byte(i) != 32u8 { return false } }
+    n > 2
+}
+
+/// The line under the head of a grid: dashes, with a | somewhere.
+priv fn is_grid_rule(t: str) -> bool {
+    let (bars, dashes): (u64, u64) = (0, 0)
+    for i in 0..t.len() {
+        match t.byte(i) { 124u8 => bars += 1, 45u8 => dashes += 1, 58u8 | 32u8 | 13u8 => {}, _ => return false }
+    }
+    bars > 0 && dashes > 0
+}
+
+priv fn cells_of(line: str) -> Vec<str> {
+    let t = line.trim()
+    let from: u64 = if t.starts_with("|") { 1 } else { 0 }
+    let to = if t.len() > from && t.ends_with("|") && !t.ends_with("\\|") { t.len() - 1 } else { t.len() }
+    let out: Vec<str> = []
+    let cell = ""
+    let i = from
+    let code = false
+    while i < to {
+        let next = after(t, i)
+        if t.byte(i) == 96u8 { code = !code }
+        if t.byte(i) == 92u8 && i + 1 < to && t.byte(i + 1) == 124u8 { cell.push("|"); i += 2; continue }
+        if t.byte(i) == 124u8 && !code { out.push(cell.trim().clone()); cell = "" } else { cell.push(t[i..next]) }
+        i = next
+    }
+    out.push(cell.trim().clone())
+    move out
+}
+
+/// The bullet a line starts with, and how many bytes to skip for its words.
+priv fn bullet_of(t: str) -> (Bullet, u64) {
+    let n = t.len()
+    let b = t.byte(0)
+    if n > 1 && (b == 45u8 || b == 42u8 || b == 43u8) && t.byte(1) == 32u8 {
+        if n > 4 && t.byte(2) == 91u8 && t.byte(4) == 93u8 && (n == 5 || t.byte(5) == 32u8) {
+            let x = t.byte(3)
+            if x == 32u8 { return (.Task { done: false }, 5) }
+            if x == 120u8 || x == 88u8 { return (.Task { done: true }, 5) }
+        }
+        return (.Dot, 2)
+    }
+    let (i, figure): (u64, u64) = (0, 0)
+    while i < n && i < 9 && is_figure(t.byte(i)) { figure = figure * 10 + (t.byte(i) - 48u8).to_u64(); i += 1 }
+    if i > 0 && i + 1 < n && (t.byte(i) == 46u8 || t.byte(i) == 41u8) && t.byte(i + 1) == 32u8 { return (.Figure { n: figure }, i + 2) }
+    (.None, 0)
+}
+
+priv fn worded(s: str, growing: bool, mut links: Vec<str>) -> Worded {
+    let out = Worded {}
+    out.read(s, 0, s.len(), Manner {}, growing, mut links)
+    move out
+}
+
+priv fn Worded.add(mut w: Worded, s: str, how: Manner) {
+    if s == "" { return }
+    let from = w.words.len()
+    w.words.push(s)
+    let to = w.words.len()
+    let last = w.spans.len()
+    if last > 0 && (Manner { from: 0, to: 0, ..w.spans[last - 1] }) == (Manner { from: 0, to: 0, ..how }) { w.spans[last - 1].to = to } else { w.spans.push(Manner { from, to, ..how }) }
+}
+
+/// Whether `mark` stands at `i`.
+priv fn stands(s: str, i: u64, to: u64, mark: str) -> bool {
+    if i + mark.len() > to { return false }
+    for k in 0..mark.len() { if s.byte(i + k) != mark.byte(k) { return false } }
+    true
+}
+
+/// Where the partner of a mark that opened just before `from` stands. It never closes after a gap,
+/// and code in between is skipped, because a mark in code is not one.
+priv fn partner(s: str, from: u64, to: u64, mark: str) -> Option<u64> {
+    let i = from
+    while i < to {
+        let b = s.byte(i)
+        if b == 92u8 { i += 2; continue }
+        if b == 96u8 {
+            i += 1
+            while i < to && s.byte(i) != 96u8 { i += 1 }
+            i += 1
+            continue
+        }
+        if i > from && stands(s, i, to, mark) && !is_gap(s.byte(i - 1)) {
+            // One star is not half of two.
+            let two = mark.len() == 1 && i + 1 < to && s.byte(i + 1) == mark.byte(0)
+            if two { i += 2; continue }
+            // Of three, the last two are the pair, so that what opened inside closes first.
+            if mark.len() == 2 && i + 2 < to && s.byte(i + 2) == mark.byte(0) { i += 1 }
+            if mark.byte(0) != 95u8 || i + mark.len() >= to || !(is_letter(s.byte(i + mark.len())) || is_figure(s.byte(i + mark.len()))) { return .Some(i) }
+        }
+        i += 1
+    }
+    .None
+}
+
+priv const MARKS: [str; 5] = ["**", "__", "~~", "*", "_"]
+
+/// Reads `s[from..to]` onto the end of `w`, on top of the look `how`.
+priv fn Worded.read(mut w: Worded, s: str, from: u64, to: u64, how: Manner, growing: bool, mut links: Vec<str>) {
+    let (i, plain) = (from, from)
+    while i < to {
+        let b = s.byte(i)
+        let next = std.num.min<u64>(after(s, i), to)
+        // A sign after a backslash is only itself.
+        if b == 92u8 && next < to && !is_letter(s.byte(next)) && !is_figure(s.byte(next)) && !is_gap(s.byte(next)) {
+            w.add(s[plain..i], how)
+            plain = next
+            i = after(s, next)
+            continue
+        }
+        if b == 96u8 {
+            let n: u64 = 1
+            while i + n < to && s.byte(i + n) == 96u8 { n += 1 }
+            let end = code_end(s, i + n, to, n)
+            if end < to || growing {
+                w.add(s[plain..i], how)
+                w.add(s[i + n..end].trim(), Manner { code: true, ..how })
+                i = std.num.min<u64>(end + n, to)
+                plain = i
+                continue
+            }
+            i += n
+            continue
+        }
+        if b == 91u8 || (b == 33u8 && next < to && s.byte(next) == 91u8) {
+            let start = if b == 33u8 { next + 1 } else { next }
+            let mid = bracket(s, start, to)
+            if mid + 1 < to && s.byte(mid + 1) == 40u8 && how.link is .None {
+                let end = closing(s, mid + 2, to)
+                if end < to || growing {
+                    w.add(s[plain..i], how)
+                    // A title after the address is not part of it.
+                    let at: view str = s[mid + 2..end]
+                    let stop: u64 = 0
+                    while stop < at.len() && !is_gap(at.byte(stop)) { stop += 1 }
+                    links.push(at[0..stop].clone())
+                    w.read(s, start, mid, Manner { link: .Some(links.len() - 1), ..how }, growing, mut links)
+                    i = std.num.min<u64>(end + 1, to)
+                    plain = i
+                    continue
+                }
+            }
+        }
+        if (b == 104u8 || b == 60u8) && how.link is .None && (i == from || !is_letter(s.byte(i - 1))) {
+            let start = if b == 60u8 { next } else { i }
+            if stands(s, start, to, "https://") || stands(s, start, to, "http://") {
+                let end = start
+                while end < to && !is_gap(s.byte(end)) && s.byte(end) != 60u8 && s.byte(end) != 62u8 { end = after(s, end) }
+                if b == 104u8 { while end > start && ends_talk(s, start, end) { end -= 1 } }
+                w.add(s[plain..i], how)
+                links.push(s[start..end].clone())
+                w.add(s[start..end], Manner { link: .Some(links.len() - 1), ..how })
+                i = if b == 60u8 && end < to { end + 1 } else { end }
+                plain = i
+                continue
+            }
+        }
+        let took = false
+        for mark in MARKS {
+            if took || !stands(s, i, to, mark) { continue }
+            let start = i + mark.len()
+            // The start of a mark whose rest is still on its way.
+            if growing && start == to { w.add(s[plain..i], how); i = to; plain = to; took = true; continue }
+            if start >= to || is_gap(s.byte(start)) || (s.byte(start) == mark.byte(0) && (mark.len() == 1 || start + 1 >= to || s.byte(start + 1) == mark.byte(0))) { continue }
+            if mark.byte(0) == 95u8 && i > from && (is_letter(s.byte(i - 1)) || is_figure(s.byte(i - 1))) { continue }
+            let found = partner(s, start, to, mark)
+            if found is .None && !growing { continue }
+            let end = found ?? to
+            w.add(s[plain..i], how)
+            let inner = match mark { "**" | "__" => Manner { strong: true, ..how }, "~~" => Manner { gone: true, ..how }, _ => Manner { leaning: true, ..how } }
+            w.read(s, start, end, inner, growing && found is .None, mut links)
+            i = std.num.min<u64>(end + mark.len(), to)
+            plain = i
+            took = true
+        }
+        if !took {
+            // A run of one mark that opened nothing stays as it is, all of it.
+            i = next
+            while i < to && (b == 42u8 || b == 95u8 || b == 126u8) && s.byte(i) == b { i += 1 }
+        }
+    }
+    w.add(s[plain..to], how)
+}
+
+/// Where `n` backticks, no more and no fewer, stand after `from`, or `to`.
+priv fn code_end(s: str, from: u64, to: u64, n: u64) -> u64 {
+    let i = from
+    while i < to {
+        if s.byte(i) != 96u8 { i += 1; continue }
+        let k: u64 = 0
+        while i + k < to && s.byte(i + k) == 96u8 { k += 1 }
+        if k == n { return i }
+        i += k
+    }
+    to
+}
+
+/// The ] that closes a [ just before `from`, or `to`.
+priv fn bracket(s: str, from: u64, to: u64) -> u64 {
+    let (i, deep): (u64, u64) = (from, 0)
+    while i < to {
+        match s.byte(i) {
+            92u8 => i += 1
+            91u8 => deep += 1
+            93u8 => { if deep == 0 { return i }; deep -= 1 }
+            _ => {}
+        }
+        i += 1
+    }
+    to
+}
+
+/// The ) that closes a ( just before `from`, or `to`. An address may hold a pair of its own.
+priv fn closing(s: str, from: u64, to: u64) -> u64 {
+    let (i, deep): (u64, u64) = (from, 0)
+    while i < to {
+        match s.byte(i) {
+            40u8 => deep += 1
+            41u8 => { if deep == 0 { return i }; deep -= 1 }
+            _ => {}
+        }
+        i += 1
+    }
+    to
+}
+
+/// Whether an address typed in a sentence ends in a sign of the sentence.
+priv fn ends_talk(s: str, from: u64, to: u64) -> bool {
+    let b = s.byte(to - 1)
+    if b == 41u8 {
+        let deep: i64 = 0
+        for i in from..to { if s.byte(i) == 40u8 { deep += 1 } else if s.byte(i) == 41u8 { deep -= 1 } }
+        return deep < 0
+    }
+    b == 46u8 || b == 44u8 || b == 58u8 || b == 59u8 || b == 33u8 || b == 63u8 || b == 34u8 || b == 39u8 || b == 42u8 || b == 95u8
+}

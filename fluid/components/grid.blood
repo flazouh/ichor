@@ -1,0 +1,968 @@
+/// The full table: it sorts, searches, filters, selects, edits, opens rows under rows, carries rows
+/// and columns, pins, resizes, keeps views and takes steps back.
+namespace fluid
+
+/// How a table is being looked at: what [[Grid]] keeps under a name, and what an undo goes back to.
+@derive(Eq)
+pub struct GridView {
+    name: str = ""
+    sort: Option<(u64, bool)> = .None
+    query: str = ""
+    only: Vec<str> = []
+    hidden: Vec<u64> = []
+    cols: Vec<u64> = []
+    pinned: Vec<u64> = []
+    sizes: Vec<ColumnSize> = []
+    rows: Vec<u64> = []
+}
+
+@derive(Copy, Eq)
+pub struct ColumnSize { col: u64, w: f32 }
+
+/// One step back.
+@derive(Eq)
+pub enum GridStep { Look { view: GridView }, Cell { edit: CellEdit } }
+
+/// What the open context menu is about.
+@derive(Copy, Eq, Show)
+pub enum GridSpot { Row { row: u64 }, Title { col: u64 } }
+
+/// The state of a [[data_table]]. Rows and columns are always named by their place in your own
+/// data, so a choice survives sorting, searching, carrying and turning the page.
+@derive(Eq)
+pub struct Grid {
+    /// The column, and whether it runs downward.
+    sort: Option<(u64, bool)> = .None
+    query: str = ""
+    /// The [[ColumnKind]] `Status` values to keep. Empty keeps all.
+    only: Vec<str> = []
+    hidden: Vec<u64> = []
+    chosen: Vec<u64> = []
+    page: u64 = 0
+    /// Where the keyboard last was.
+    at: Option<u64> = .None
+    editing: Option<(u64, u64)> = .None
+    draft: str = ""
+    filter: Popup = Popup {}
+    columns: Popup = Popup {}
+    views: Popup = Popup {}
+    menu: Popup = Popup {}
+    spot: GridSpot = .Row { row: 0 }
+    /// The rows whose sub-rows show.
+    open: Vec<u64> = []
+    /// The columns in the order they stand in, once one was moved.
+    cols: Vec<u64> = []
+    /// They stay on the left while the rest scrolls sideways.
+    pinned: Vec<u64> = []
+    sizes: Vec<ColumnSize> = []
+    /// The rows in the order they stand in, once one was carried.
+    order: Vec<u64> = []
+    /// How far it is scrolled sideways.
+    shift: f32 = 0.0
+    saved: Vec<GridView> = []
+    past: Vec<GridStep> = []
+    /// What the last step was, so that a drag or a word typed is one step and not many.
+    stroke: u64 = 0
+}
+
+@derive(Eq)
+pub enum GridEvent {
+    Sort { col: u64 }
+    Search { text: str }
+    Filter { ev: PopupEvent }
+    /// A value of the `Status` columns, by its place among them.
+    Only { at: u64 }
+    Columns { ev: PopupEvent }
+    Hide { col: u64 }
+    Choose { row: u64 }
+    ChooseAll
+    ClearChoice
+    /// The keyboard went to a row. With `reach` every row from the last chosen one is chosen too.
+    /// Give [[grid_row]] the focus.
+    Walk { row: u64, reach: bool }
+    Page { to: u64 }
+    Edit { row: u64, col: u64 }
+    Draft { text: str }
+    Commit
+    Cancel
+    /// Shows or folds the rows under a row.
+    Open { row: u64 }
+    /// A row goes to the place of another that hangs from the same row.
+    Carry { row: u64, to: u64 }
+    /// A column goes to the place of another.
+    Shift { col: u64, to: u64 }
+    Pin { col: u64 }
+    Size { col: u64, w: f32 }
+    /// A drag ended.
+    Settled
+    /// Scrolled sideways, to this far from the left.
+    Slide { to: f32 }
+    Spot { spot: GridSpot, x: f32, y: f32 }
+    Menu { ev: PopupEvent }
+    /// A row of your own menu was picked: do it to the row in `Grid.spot`.
+    Act { item: u64 }
+    /// The same for the menu of the title in `Grid.spot`.
+    TitleAct { item: u64 }
+    Views { ev: PopupEvent }
+    View { at: u64 }
+    Undo
+}
+
+/// A cell the reader rewrote, or took back: put it into your data.
+@derive(Eq)
+pub struct CellEdit { row: u64, col: u64, text: str }
+
+@derive(Copy, Eq)
+pub struct GridSpec {
+    page: u64 = 8
+    /// Grey bars stand where the rows will be.
+    loading: bool = false
+    /// Rows can be carried to another place while nothing sorts them.
+    carry: bool = false
+}
+
+priv const PICK_W: f32 = 40.0
+priv const LEAST_W: f32 = 80.0
+
+/// The row each row hangs from: the last one before it that is less deep.
+priv fn row_parents(rows: [Row]) -> Vec<Option<u64>> {
+    let out: Vec<Option<u64>> = []
+    for r in 0..rows.len() {
+        let up: Option<u64> = .None
+        let k = r
+        while k > 0 && up is .None { k -= 1; if rows[k].level < rows[r].level { up = .Some(k) } }
+        out.push(up)
+    }
+    out
+}
+
+priv fn full_order(part: [u64], n: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for x in part { if x < n { out.push(x) } }
+    for i in 0..n { if !has(part, i) { out.push(i) } }
+    out
+}
+
+/// `what` goes to where `to` is, and those between make room.
+priv fn carried(list: [u64], what: u64, to: u64) -> Vec<u64> {
+    let (a, b) = (spot_of(list, what), spot_of(list, to))
+    let out: Vec<u64> = []
+    for x in list {
+        if x == what { continue }
+        if x == to && a > b { out.push(what) }
+        out.push(x)
+        if x == to && a <= b { out.push(what) }
+    }
+    out
+}
+
+priv fn spot_of(list: [u64], x: u64) -> u64 { for i in 0..list.len() { if list[i] == x { return i } }; list.len() }
+
+/// Every row that shows, in order: it passes the search and the filter or holds one that does, and
+/// what it hangs from is open.
+pub fn Grid.rows(g: Grid, cols: [Column], rows: [Row]) -> Vec<u64> {
+    let parents = row_parents(rows)
+    let keep: Vec<bool> = []
+    for r in 0..rows.len() {
+        let all = ""
+        let kept = g.only.len() == 0
+        for c in 0..cols.len() {
+            all.push(rows[r].cells[c])
+            all.push(" ")
+            if cols[c].kind is .Status { for o in g.only { if o == rows[r].cells[c] { kept = true } } }
+        }
+        keep.push(kept && matches(all, g.query))
+    }
+    for k in 0..rows.len() { let r = rows.len() - 1 - k; if keep[r] && parents[r] is .Some(up) { keep[up] = true } }
+    let base = full_order(g.order, rows.len())
+    if g.sort is .Some(by) {
+        // Insertion keeps equal rows in the order they came.
+        for i in 1..base.len() {
+            let j = i
+            while j > 0 && comes_after(rows[base[j - 1]], rows[base[j]], by.0, by.1, cols[by.0].kind) { base.swap(j - 1, j); j -= 1 }
+        }
+    }
+    let sifted = g.only.len() > 0 || g.query.trim() != ""
+    let out: Vec<u64> = []
+    hang(mut out, base, parents, keep, g.open, sifted, .None)
+    out
+}
+
+priv fn hang(mut out: Vec<u64>, base: [u64], parents: [Option<u64>], keep: [bool], open: [u64], sifted: bool, under: Option<u64>) {
+    for r in base {
+        if parents[r] != under || !keep[r] { continue }
+        out.push(r)
+        if sifted || has(open, r) { hang(mut out, base, parents, keep, open, sifted, .Some(r)) }
+    }
+}
+
+/// The columns that show, the pinned ones first.
+priv fn Grid.shown_cols(g: Grid, n: u64) -> Vec<u64> {
+    let order = full_order(g.cols, n)
+    let out: Vec<u64> = []
+    for c in order { if has(g.pinned, c) && !has(g.hidden, c) { out.push(c) } }
+    for c in order { if !has(g.pinned, c) && !has(g.hidden, c) { out.push(c) } }
+    out
+}
+
+fn Grid.look(g: Grid) -> GridView {
+    GridView { sort: g.sort, query: g.query.clone(), only: g.only.clone(), hidden: g.hidden.clone(), cols: g.cols.clone(), pinned: g.pinned.clone(), sizes: g.sizes.clone(), rows: g.order.clone() }
+}
+
+fn Grid.show(mut g: Grid, s: GridView) {
+    g.sort = s.sort
+    g.query = s.query.clone()
+    g.only = s.only.clone()
+    g.hidden = s.hidden.clone()
+    g.cols = s.cols.clone()
+    g.pinned = s.pinned.clone()
+    g.sizes = s.sizes.clone()
+    g.order = s.rows.clone()
+    g.page = 0
+    g.shift = 0.0
+}
+
+/// Remembers how things were. Steps of one `kind` in a row are one, unless it is 0.
+fn Grid.mark(mut g: Grid, kind: u64) {
+    if kind == 0 || g.stroke != kind { let now = g.look(); g.keep_step(.Look { view: move now }) }
+    g.stroke = kind
+}
+
+fn Grid.keep_step(mut g: Grid, move s: GridStep) {
+    if g.past.len() >= 50 {
+        let kept: Vec<GridStep> = []
+        for k in 1..g.past.len() { kept.push(g.past[k].clone()) }
+        g.past = move kept
+    }
+    g.past.push(move s)
+}
+
+/// The saved view that is showing.
+fn Grid.showing(g: Grid) -> Option<u64> {
+    let now = g.look()
+    for i in 0..g.saved.len() { if (GridView { name: "", ..g.saved[i].clone() }) == now { return .Some(i) } }
+    .None
+}
+
+/// A view is named by what it does.
+priv fn view_name(s: GridView, cols: [Column]) -> str {
+    let parts: Vec<str> = []
+    for o in s.only { parts.push(o.clone()) }
+    if s.query.trim() != "" { parts.push("“${s.query.trim()}”") }
+    if s.sort is .Some(by) { parts.push("by ${cols[by.0].title}") }
+    if parts.len() == 0 { return "${cols.len() - s.hidden.len()} columns" }
+    let out = ""
+    for i in 0..parts.len() { if i > 0 { out.push(", ") }; out.push(parts[i]) }
+    out
+}
+
+priv fn comes_after(a: Row, b: Row, col: u64, down: bool, kind: ColumnKind) -> bool {
+    let x: view str = a.cells[col]
+    let y: view str = b.cells[col]
+    if kind is .Number {
+        let p = figure(x)
+        let q = figure(y)
+        return if down { p < q } else { p > q }
+    }
+    let p = lower(x)
+    let q = lower(y)
+    if down { p < q } else { p > q }
+}
+
+/// The number in "$1,240.50" or "98%".
+priv fn figure(s: str) -> f64 {
+    let kept = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() { let c = s.byte(i); if (c >= 48u8 && c <= 57u8) || c == 46u8 || c == 45u8 { kept.push_byte(c) } }
+    let t = std.text.from_utf8_lossy(kept.view_of())
+    try { std.num.parse_f64(t)? } catch { std.Malformed { .. } => 0.0 }
+}
+
+pub fn Grid.apply(mut g: Grid, ev: GridEvent, spec: GridSpec, cols: [Column], rows: [Row]) -> Option<CellEdit> {
+    match ev {
+        // Up, then down, then as it came.
+        .Sort { col } => {
+            g.mark(0)
+            g.sort = match g.sort { .Some(by) => if by.0 != col { .Some((col, false)) } else if !by.1 { .Some((col, true)) } else { .None }, .None => .Some((col, false)) }
+            g.page = 0
+        }
+        .Search { text: t } => { g.mark(1); g.query = t.clone(); g.page = 0 }
+        .Filter { ev: e } => g.filter.apply(e)
+        .Columns { ev: e } => g.columns.apply(e)
+        .Views { ev: e } => g.views.apply(e)
+        .Menu { ev: e } => g.menu.apply(e)
+        .Spot { spot, x, y } => { g.spot = spot; g.menu.apply(.OpenAt { x, y }) }
+        .Only { at } => {
+            g.mark(0)
+            let value = kept_values(cols, rows)[at].clone()
+            let next: Vec<str> = []
+            let was = false
+            for o in g.only { if o == value { was = true } else { next.push(o.clone()) } }
+            if !was { next.push(value.clone()) }
+            g.only = move next
+            g.page = 0
+        }
+        .Hide { col } => {
+            if !has(g.hidden, col) && g.hidden.len() + 1 >= cols.len() { return .None }
+            g.mark(0)
+            flip(mut g.hidden, col)
+        }
+        .Pin { col } => { g.mark(0); flip(mut g.pinned, col) }
+        .Shift { col, to } => {
+            g.mark(1000 + col)
+            let list = full_order(g.cols, cols.len())
+            g.cols = carried(list, col, to)
+        }
+        .Size { col, w } => {
+            g.mark(2000 + col)
+            let next: Vec<ColumnSize> = [ColumnSize { col, w: std.num.clamp<f32>(w, LEAST_W, 560.0) }]
+            for s in g.sizes { if s.col != col { next.push(s) } }
+            g.sizes = move next
+        }
+        .Settled => g.stroke = 0
+        .Slide { to } => g.shift = std.num.max<f32>(to, 0.0)
+        .Open { row } => flip(mut g.open, row)
+        .Carry { row, to } => {
+            let parents = row_parents(rows)
+            if g.sort is .Some(_) || row == to || parents[row] != parents[to] { return .None }
+            g.mark(3000 + row)
+            let list = full_order(g.order, rows.len())
+            g.order = carried(list, row, to)
+        }
+        .Choose { row } => { flip(mut g.chosen, row); g.at = .Some(row) }
+        .ChooseAll => {
+            let on_show = g.on_page(spec, cols, rows)
+            let all = true
+            for r in on_show { if !has(g.chosen, r) { all = false } }
+            for r in on_show { if all || !has(g.chosen, r) { flip(mut g.chosen, r) } }
+        }
+        .ClearChoice => g.chosen = []
+        .Walk { row, reach } => {
+            if reach {
+                let on_show = g.on_page(spec, cols, rows)
+                let from = g.at ?? row
+                let a: u64 = 0
+                let b: u64 = 0
+                for i in 0..on_show.len() { if on_show[i] == from { a = i }; if on_show[i] == row { b = i } }
+                for i in std.num.min<u64>(a, b)..=std.num.max<u64>(a, b) { if !has(g.chosen, on_show[i]) { flip(mut g.chosen, on_show[i]) } }
+            }
+            g.at = .Some(row)
+        }
+        .Page { to } => { g.page = to; g.editing = .None }
+        .Edit { row, col } => { g.editing = .Some((row, col)); g.draft = rows[row].cells[col].clone() }
+        .Draft { text: t } => g.draft = t.clone()
+        .Cancel => g.editing = .None
+        .Commit => {
+            let at = g.editing
+            g.editing = .None
+            if at is .Some(e) {
+                if rows[e.0].cells[e.1] == g.draft { return .None }
+                g.keep_step(.Cell { edit: CellEdit { row: e.0, col: e.1, text: rows[e.0].cells[e.1].clone() } })
+                g.stroke = 0
+                return .Some(CellEdit { row: e.0, col: e.1, text: g.draft.clone() })
+            }
+        }
+        .Act { .. } => g.menu.apply(.Close)
+        .TitleAct { item } => {
+            g.menu.apply(.Close)
+            let .Title { col } = g.spot else { return .None }
+            match item {
+                0 | 1 => { g.mark(0); g.sort = .Some((col, item == 1)); g.page = 0 }
+                2 => { g.mark(0); flip(mut g.pinned, col) }
+                _ => if g.hidden.len() + 1 < cols.len() { g.mark(0); flip(mut g.hidden, col) }
+            }
+        }
+        .View { at } => {
+            g.views.apply(.Close)
+            let n = g.saved.len()
+            if at < n { g.mark(0); let to = g.saved[at].clone(); g.show(to) }
+            else if at == n {
+                if g.showing() is .Some(i) { 
+                    let kept: Vec<GridView> = []
+                    for k in 0..n { if k != i { kept.push(g.saved[k].clone()) } }
+                    g.saved = move kept
+                } else {
+                    let now = g.look()
+                    now.name = view_name(now, cols)
+                    g.saved.push(move now)
+                }
+            } else { g.mark(0); g.show(GridView {}) }
+        }
+        .Undo => {
+            g.stroke = 0
+            let last = try { Option.Some(g.past.pop()?) } catch { std.NotFound { .. } => .None }
+            let .Some(step) = last else { return .None }
+            match step {
+                .Look { view } => g.show(view)
+                .Cell { edit } => return .Some(edit.clone())
+            }
+        }
+    }
+    .None
+}
+
+priv fn flip(mut list: Vec<u64>, x: u64) {
+    let next: Vec<u64> = []
+    let was = false
+    for i in list { if i == x { was = true } else { next.push(i) } }
+    if !was { next.push(x) }
+    list = move next
+}
+
+priv fn Grid.on_page(g: Grid, spec: GridSpec, cols: [Column], rows: [Row]) -> Vec<u64> {
+    let all = g.rows(cols, rows)
+    let page = std.num.min<u64>(g.page, pages(all.len(), spec) - 1)
+    let out: Vec<u64> = []
+    for i in page * spec.page..std.num.min<u64>((page + 1) * spec.page, all.len()) { out.push(all[i]) }
+    out
+}
+
+priv fn pages(n: u64, spec: GridSpec) -> u64 { std.num.max<u64>((n + spec.page - 1) / spec.page, 1) }
+
+priv fn row_box(body: ui.Id, row: u64) -> ui.Id { body.child("rows").child("at").index(row).child("row") }
+
+/// One cell of a row or of the titles.
+fn Grid.cell(g: Grid, line: Id, col: u64) -> Id { if has(g.pinned, col) { line.child("pin").index(col) } else { line.child("rest").child("in").child("run").index(col) } }
+
+/// The field of the cell being edited, to give it the focus.
+pub fn grid_editor(id: Id, g: Grid, row: u64, col: u64) -> Id { g.cell(Id { raw: row_box(id.child("body").raw, row) }, col).child("edit").child("field") }
+
+/// What a click on a cell lands on, where the cell can be edited.
+pub fn grid_cell(id: Id, g: Grid, row: u64, col: u64) -> Id { g.cell(Id { raw: row_box(id.child("body").raw, row) }, col).child("hit") }
+
+/// A title, which sorts.
+pub fn grid_title(id: Id, g: Grid, col: u64) -> Id { g.cell(id.child("titles").child("head"), col).child("hit") }
+
+/// The box of a row, which holds its keys, to give it the focus.
+pub fn grid_row(id: Id, row: u64) -> Id { Id { raw: row_box(id.child("body").raw, row).child("pick").child("hit") } }
+
+/// Where the columns stand on this draw.
+priv struct Rails {
+    cols: Vec<u64>
+    pins: u64
+    /// By column, not by place.
+    ws: Vec<f32>
+    xs: Vec<f32>
+    pin_w: f32
+    rest_w: f32
+    view_w: f32
+    shift: f32
+    /// How much there is to scroll sideways.
+    over: f32
+}
+
+priv fn rails(g: Grid, cols: [Column], width: f32) -> Rails {
+    let shown = g.shown_cols(cols.len())
+    let ws: Vec<f32> = []
+    for _ in cols { ws.push(0.0) }
+    let left = width - PICK_W
+    let share: f32 = 0.0
+    for c in shown {
+        let own: Option<f32> = if cols[c].w is .Fill { .None } else { .Some(cols[c].w.pt()) }
+        for s in g.sizes { if s.col == c { own = .Some(s.w) } }
+        match own { .Some(w) => { ws[c] = w; left -= w }, .None => share += cols[c].share.to_f32() }
+    }
+    for c in shown { if ws[c] == 0.0 { ws[c] = std.num.max<f32>(std.f32.floor(left * cols[c].share.to_f32() / std.num.max<f32>(share, 1.0)), LEAST_W) } }
+    let xs: Vec<f32> = []
+    for _ in cols { xs.push(0.0) }
+    let pin_w: f32 = 0.0
+    let rest_w: f32 = 0.0
+    let pins: u64 = 0
+    for c in shown { if has(g.pinned, c) { xs[c] = pin_w; pin_w += ws[c]; pins += 1 } else { xs[c] = rest_w; rest_w += ws[c] } }
+    let view_w = std.num.max<f32>(width - PICK_W - pin_w, 0.0)
+    let over = std.num.max<f32>(rest_w - view_w, 0.0)
+    let shift = std.num.min<f32>(g.shift, over)
+    for c in shown { xs[c] += if has(g.pinned, c) { PICK_W } else { PICK_W + pin_w - shift } }
+    Rails { cols: move shown, pins, ws: move ws, xs: move xs, pin_w, rest_w, view_w, shift, over }
+}
+
+/// Which line is drawn.
+@derive(Copy)
+priv enum GridLine { Titles { bar: ui.Id }, Row { row: u64, i: u64, lit: bool, menu: bool } }
+
+priv fn line_cell<Msg>(mut v: Page<Msg>, cols: [Column], rows: [Row], g: Grid, r: Rails, at: GridLine, c: u64, holds: [u64], look: Look, send: |move GridEvent| -> Msg) {
+    match at {
+        .Titles { bar } => head_cell(mut v, cols[c], c, g, r, bar, look, send)
+        .Row { row, i, lit, menu } => grid_cell_face(mut v, cols[c], rows[row], row, c, i, g, r, c == r.cols[0], holds, menu, lit, look, send)
+    }
+}
+
+/// The cells of one line: the pinned ones, then a window on the rest. What is wholly scrolled away
+/// on the left is not drawn, and the rest hangs by its right end.
+priv fn line_cells<Msg>(mut v: Page<Msg>, cols: [Column], rows: [Row], g: Grid, r: Rails, at: GridLine, holds: [u64], look: Look, send: |move GridEvent| -> Msg) {
+    raw_row(mut v, "pin", ui.Box { w: .Fixed(r.pin_w), h: .Fill }) { mut v =>
+        for i in 0..r.pins { let c = r.cols[i]; raw_stack_ix(mut v, c, ui.Box { w: .Fixed(r.ws[c]), h: .Fill }) { mut v => line_cell(mut v, cols, rows, g, r, at, c, holds, look, send) } }
+    }
+    let clip = raw_style(mut v, ui.Style { clip_children: r.over > 0.0 })
+    raw_row(mut v, "rest", ui.Box { w: .Fixed(r.view_w), h: .Fill, style: clip }) { mut v =>
+        let gone: f32 = 0.0
+        let from = r.pins
+        while from + 1 < r.cols.len() && gone + r.ws[r.cols[from]] <= r.shift { gone += r.ws[r.cols[from]]; from += 1 }
+        let run = r.rest_w - gone
+        raw_row(mut v, "in", ui.Box { w: .Fixed(std.num.max<f32>(run - (r.shift - gone), 0.0)), h: .Fill, justify: .End }) { mut v =>
+            raw_row(mut v, "run", ui.Box { w: .Fixed(run), h: .Fill }) { mut v =>
+                for i in from..r.cols.len() { let c = r.cols[i]; raw_stack_ix(mut v, c, ui.Box { w: .Fixed(r.ws[c]), h: .Fill }) { mut v => line_cell(mut v, cols, rows, g, r, at, c, holds, look, send) } }
+            }
+        }
+    }
+}
+
+/// What every part of a table hears: a right click, and a scroll sideways. Call it right after the
+/// part. `x` and `y` are where the part is in the stack the menu opens in.
+priv fn ears<Msg>(mut v: Page<Msg>, spot: GridSpot, x: f32, y: f32, menu: bool, r: Rails, send: |move GridEvent| -> Msg) {
+    let (shift, over) = (r.shift, r.over)
+    raw_on_input(mut v) { move e =>
+        match e.kind {
+            .Down { button, .. } => if menu && (button is .Right || (button is .Left && e.mods.ctrl)) { .Send(send(.Spot { spot, x: x + e.x, y: y + e.y })) } else { .Pass }
+            .Key { key: k, .. } => if menu && e.mods.shift && k is .F { n } && n == 10u8 { .Send(send(.Spot { spot, x: x + MD, y: y + e.rect.h - XS })) } else { .Pass }
+            .Wheel { dx, dy, .. } => {
+                let by = if e.mods.shift && dx == 0.0 { dy } else { dx }
+                let to = std.num.clamp<f32>(shift - by, 0.0, over)
+                if std.f32.abs(by) < 0.01 || to == shift { .Pass } else { .Send(send(.Slide { to })) }
+            }
+            _ => .Pass
+        }
+    }
+}
+
+/// The table with everything on it. The bar above holds the search, the filter, the columns, the
+/// saved views and a step back; a click on a title sorts, a drag moves it, a drag on its right edge
+/// sizes it, and a right click pins or hides it. Tab reaches every control, the arrows walk the
+/// rows, X or Space picks one, Shift and an arrow picks on the way, Escape lets them go, Right and
+/// Left open and fold what hangs from a row, and Option and an arrow carries it. Command and Z
+/// takes a step back. Enter keeps an edit and Escape drops it. `menu` are the rows of the menu a
+/// right click opens on a row. `actions` are what can be done to the chosen rows: they stand in a
+/// bar that rises while there are any. Give it a call to a function of yours: it cannot hold blocks
+/// of its own.
+pub fn data_table<Msg>(
+    mut v: Page<Msg>, key: str, title: str, cols: [Column], rows: [Row], g: Grid, spec: GridSpec, menu: [MenuItem], send: |move GridEvent| -> Msg, actions: |mut Page<Msg>| -> (),
+) {
+    let look = v.look
+    let m = look.metrics()
+    let width = v.room
+    let r = rails(g, cols, width)
+    let all = g.rows(cols, rows)
+    let shown = g.on_page(spec, cols, rows)
+    raw_col(mut v, key, ui.Box { w: .Fixed(width) }) { mut v =>
+        grid_bar(mut v, title, cols, rows, g, look, send)
+        if g.only.len() > 0 { grid_chips(mut v, cols, rows, g, look, send) }
+        // The menu of a title falls over the rows, so the titles are drawn last and hang above.
+        raw_stack(mut v, "titles", ui.Box { h: .Fixed(m.control) }) { mut v =>
+            let head = Id { raw: raw_scope_id(v).child("head") }
+            let me = raw_scope_id(v)
+            let held = raw_memo(v, me)
+            let warm = false
+            let at = ui.Rect.zero()
+            for c in r.cols { if raw_is_hovered(mut v, g.cell(head, c).child("hit").raw) { warm = true; at = ui.Rect.new(r.xs[c], XXS, r.ws[c], m.control - XS) } }
+            // A title that is scrolled part of the way under the pinned ones is lit where it shows.
+            let left = std.num.max<f32>(at.x, if at.x < PICK_W + r.pin_w && r.shift > 0.0 && at.x != 0.0 && !(at.x >= PICK_W && at.x + at.w <= PICK_W + r.pin_w) { PICK_W + r.pin_w } else { 0.0 })
+            glide(mut v, "lit", warm && held is .None, ui.Rect.new(left, at.y, std.num.min<f32>(at.w - (left - at.x), width - left), at.h), m.radius, look.hover(), FAST)
+            raw_row(mut v, "head", ui.Box { h: .Fill }) { mut v => grid_head(mut v, cols, g, shown, r, me, look, send) }
+            if held is .Some(h) { title_in_hand(mut v, cols[noted(h)].title, h.at, r.ws[noted(h)], look) }
+            let grow = opening(mut v, "grow", g.menu.open && g.spot is .Title { .. })
+            if g.menu.open && g.spot is .Title { col } { title_menu(mut v, g, col, grow, look, send) }
+        }
+        rule(mut v, "top", look)
+        // As tall as a full page, so turning to a short last one moves nothing under it.
+        raw_stack(mut v, "body", ui.Box { h: .Fixed(std.num.min<u64>(spec.page, rows.len()).to_f32() * m.control) }) { mut v =>
+            if spec.loading { grid_wait(mut v, cols, r, std.num.min<u64>(spec.page, std.num.max<u64>(rows.len(), 1)), look) } else if shown.len() == 0 {
+                raw_col(mut v, "none", ui.Box { h: .Fill, gap: XS, align: .Center, justify: .Center }) { mut v =>
+                    draw_text(mut v, "a", "No rows match", .Body, .Semibold, look.ink(), look)
+                    draw_text(mut v, "b", "Try another word or clear the filter.", .Body, .Normal, look.muted(), look)
+                }
+            } else { grid_body(mut v, cols, rows, g, shown, r, spec, menu.len() > 0, look, send) }
+            if r.shift > 0.5 && r.pins > 0 {
+                let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Selected)), fade_enter: true, transition: .Curve(FAST.enter) })
+                raw_row(mut v, "edge", ui.Box { h: .Fill, pad: ui.Insets { left: PICK_W + r.pin_w, ..ui.Insets.zero() } }) { mut v => raw_rect(mut v, "r", ui.Box { w: .Fixed(HAIR), h: .Fill, style: st }) }
+            }
+            let grow = opening(mut v, "grow", g.menu.open && g.spot is .Row { .. })
+            if g.menu.open && g.spot is .Row { row } {
+                context_panel(mut v, menu, g.menu, grow, look, { move e => send(match e { .Pick { i } => .Act { item: i }, .Popup { ev } => .Menu { ev: move ev } }) })
+            }
+        }
+        rule(mut v, "end", look)
+        if r.over > 0.0 { slide_bar(mut v, r, look) }
+        grid_foot(mut v, g, all.len(), spec, look, send, actions)
+    }
+}
+
+/// How far along the sideways scroll is.
+priv fn slide_bar<Msg>(mut v: Page<Msg>, r: Rails, look: Look) {
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Well)), radius: XXS })
+    let long = std.num.max<f32>(r.view_w * r.view_w / r.rest_w, XXL)
+    raw_row(mut v, "slide", ui.Box { h: .Fixed(XS), align: .End, pad: ui.Insets { left: PICK_W + r.pin_w + (r.view_w - long) * r.shift / r.over, ..ui.Insets.zero() } }) { mut v => raw_rect(mut v, "r", ui.Box { w: .Fixed(long), h: .Fixed(XXS), style: st }) }
+}
+
+priv fn title_in_hand<Msg>(mut v: Page<Msg>, title: str, x: f32, w: f32, look: Look) {
+    let up = look.raise(2)
+    let st = raw_style(mut v, ui.Style { overlay: true, blocks_input: false, ..up.solid(R_SM) })
+    raw_row(mut v, "hand", ui.Box { h: .Fill, pad: ui.Insets { left: std.num.max<f32>(x, 0.0), ..ui.Insets.zero() } }) { mut v =>
+        raw_decorative(mut v)
+        raw_row(mut v, "in", ui.Box { w: .Fixed(w), h: .Fill, align: .Center, style: st, pad: ui.Insets.xy(LG, 0.0) }) { mut v => draw_text(mut v, "t", title, .Body, .Semibold, up.ink(), up) }
+    }
+}
+
+priv fn title_menu<Msg>(mut v: Page<Msg>, g: Grid, col: u64, grow: f32, look: Look, send: |move GridEvent| -> Msg) {
+    let items = [
+        MenuItem { label: "Sort up", icon: .Some(.ArrowUp) }
+        MenuItem { label: "Sort down", icon: .Some(.ArrowDown) }
+        MenuItem { label: if has(g.pinned, col) { "Let it scroll" } else { "Pin to the left" }, icon: .Some(.Pin) }
+        MenuItem { label: "Hide", icon: .Some(.Hide) }
+    ]
+    context_panel(mut v, items, g.menu, grow, look, { move e => send(match e { .Pick { i } => .TitleAct { item: i }, .Popup { ev } => .Menu { ev: move ev } }) })
+}
+
+/// What the filter keeps, each with a way to take it off.
+priv fn grid_chips<Msg>(mut v: Page<Msg>, cols: [Column], rows: [Row], g: Grid, look: Look, send: |move GridEvent| -> Msg) {
+    let values = kept_values(cols, rows)
+    raw_row(mut v, "only", ui.Box { gap: SM, pad: ui.Insets { bottom: MD, ..ui.Insets.zero() } }) { mut v =>
+        for i in 0..values.len() {
+            if !named(g.only, values[i]) { continue }
+            let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Fill)), radius: R_SM, fade_enter: true, transition: .Curve(FAST.enter) })
+            raw_row_ix(mut v, i, ui.Box { w: .Hug, h: .Fixed(24.0), gap: XS, align: .Center, style: st, pad: ui.Insets { left: MD, top: 0.0, right: XXS, bottom: 0.0 } }) { mut v =>
+                draw_text(mut v, "t", values[i], .Caption, .Normal, look.ink(), look)
+                draw_cross(mut v, "off", "Stop keeping ${values[i]}", 20.0, send(.Only { at: i }))
+            }
+        }
+    }
+}
+
+/// Bars where the words of a page of rows will be, breathing together.
+priv fn grid_wait<Msg>(mut v: Page<Msg>, cols: [Column], r: Rails, n: u64, look: Look) {
+    let h = look.metrics().control
+    let wide = PICK_W + r.pin_w + r.view_w
+    raw_describe(mut v, 0, "Loading")
+    let pen = waiting_pen(mut v, look)
+    raw_canvas_static(mut v, "wait", ui.Size { w: wide, h: n.to_f32() * h }) { mut k =>
+        for y_at in 0..n {
+                        let y = (y_at.to_f32() + 0.5) * h
+            for c in r.cols {
+                let x = r.xs[c]
+                // Lengths differ from row to row as words do, and stay the same from frame to frame.
+                let long = std.num.max<f32>((r.ws[c] - XXL) * (0.35 + ((y_at * 7 + c * 5) % 5).to_f32() * 0.09), XL)
+                let from = if cols[c].kind is .Number { x + r.ws[c] - LG - long } else { x + LG }
+                k.line(ui.canvas.Pt.new(from + XS, y), ui.canvas.Pt.new(from + long - XS, y), pen)
+            }
+        }
+    }
+    raw_decorative(mut v)
+}
+
+/// Every value of the `Status` columns, once each.
+priv fn kept_values(cols: [Column], rows: [Row]) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in rows { for c in 0..cols.len() { if cols[c].kind is .Status && !named(out, r.cells[c]) { out.push(r.cells[c].clone()) } } }
+    out
+}
+
+priv fn grid_bar<Msg>(mut v: Page<Msg>, title: str, cols: [Column], rows: [Row], g: Grid, look: Look, send: |move GridEvent| -> Msg) {
+    let values: Vec<MenuItem> = []
+    for t in kept_values(cols, rows) { values.push(MenuItem { label: t.clone() }) }
+    let names: Vec<MenuItem> = []
+    for c in cols { names.push(MenuItem { label: c.title.clone() }) }
+    raw_row(mut v, "bar", ui.Box { gap: MD, align: .Center, pad: ui.Insets { bottom: MD, ..ui.Insets.zero() } }) { mut v =>
+        draw_text(mut v, "title", title, .Subtitle, .Semibold, look.ink(), look)
+        raw_space(mut v)
+        raw_with(mut v, look) { mut v => icon_button(mut v, "undo", "Undo", .Undo, ButtonSpec { kind: .Ghost, disabled: g.past.len() == 0 }, send(.Undo)) }
+        grid_views(mut v, g, look, send)
+        if values.len() > 0 { grid_filter(mut v, values, g, look, send) }
+        grid_columns(mut v, names, g, look, send)
+        raw_stack(mut v, "find", ui.Box { w: .Fixed(Span.Xs.pt()) }) { mut v =>
+            entry(mut v, "box", "Search", "Search", g.query, EntrySpec {}, look, { move t => send(.Search { text: move t }) })
+        }
+    }
+}
+
+/// The views the reader kept, then what can be done with the one on show.
+priv fn grid_views<Msg>(mut v: Page<Msg>, g: Grid, look: Look, send: |move GridEvent| -> Msg) {
+    let now = g.showing()
+    let items: Vec<MenuItem> = []
+    for s in g.saved { items.push(MenuItem { label: s.name.clone(), group: "Saved" }) }
+    items.push(MenuItem { label: if now is .Some(_) { "Forget this view" } else { "Keep this view" }, icon: .Some(.Bookmark), group: "This view" })
+    items.push(MenuItem { label: "Show everything", icon: .Some(.Layers), group: "This view" })
+    let label = match now { .Some(i) => g.saved[i].name.clone(), .None => "Views" }
+    drop_list(mut v, "views", label, .None, items, g.views, MenuSpec {}, look, { i => now == .Some(i) }, { move e => send(match e { .Pick { i } => .View { at: i }, .Popup { ev } => .Views { ev: move ev } }) })
+}
+
+priv fn grid_head<Msg>(mut v: Page<Msg>, cols: [Column], g: Grid, shown: [u64], r: Rails, bar: ui.Id, look: Look, send: |move GridEvent| -> Msg) {
+    let some: u64 = 0
+    for s in shown { if has(g.chosen, s) { some += 1 } }
+    raw_stack(mut v, "all", ui.Box { w: .Fixed(PICK_W), h: .Fill }) { mut v =>
+        hit(mut v, "Select every row on this page", R_SM, send(.ChooseAll))
+        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(LG, 0.0) }) { mut v => raw_decorative(mut v); tick_box(mut v, if some == 0 { .Off } else if some == shown.len() { .On } else { .Mixed }, false, look) }
+    }
+    line_cells(mut v, cols, [], g, r, .Titles { bar }, [], look, send)
+}
+
+/// The column of the same side whose middle a title at `x` has gone past.
+priv fn passed(r: Rails, c: u64, x: f32) -> Option<u64> {
+    let at = spot_of(r.cols, c)
+    let (from, end) = if at < r.pins { (0u64, r.pins) } else { (r.pins, r.cols.len()) }
+    let mid = x + r.ws[c] * 0.5
+    let out: Option<u64> = .None
+    for i in from..end {
+        let t = r.cols[i]
+        let half = r.xs[t] + r.ws[t] * 0.5
+        if i < at && mid < half && out is .None { out = .Some(t) }
+        if i > at && mid > half { out = .Some(t) }
+    }
+    out
+}
+
+priv fn head_cell<Msg>(mut v: Page<Msg>, col: Column, c: u64, g: Grid, r: Rails, bar: ui.Id, look: Look, send: |move GridEvent| -> Msg) {
+    let m = look.metrics()
+    let sorted = g.sort is .Some(by) && by.0 == c
+    let down = g.sort is .Some(by) && by.1
+    let me = raw_scope_id(v)
+    let warm = raw_is_hovered(mut v, me.child("hit"))
+    // The arrow fades and grows in, and goes the same way.
+    let grown = raw_spring(mut v, "grown", if sorted { 1.0 } else { 0.0 }, MODERATE)
+    let held = raw_memo(v, bar)
+    let mine = held is .Some(h) && noted(h) == c
+    hit(mut v, "Sort by ${col.title}", m.radius, send(.Sort { col: c }))
+    raw_describe(mut v, 0, if !sorted { "" } else if down { "Descending" } else { "Ascending" })
+    ears(mut v, .Title { col: c }, r.xs[c], 0.0, true, r, send)
+    let at = spot_of(r.cols, c)
+    let side = at < r.pins
+    let far = ui.Mods { opt: true }
+    if at > 0 && (at - 1 < r.pins) == side { raw_on_key(mut v, .Left, far, send(.Shift { col: c, to: r.cols[at - 1] })) }
+    if at + 1 < r.cols.len() && (at + 1 < r.pins) == side { raw_on_key(mut v, .Right, far, send(.Shift { col: c, to: r.cols[at + 1] })) }
+    raw_on_key(mut v, .Left, ui.Mods { shift: true }, send(.Size { col: c, w: r.ws[c] - XL }))
+    raw_on_key(mut v, .Right, ui.Mods { shift: true }, send(.Size { col: c, w: r.ws[c] + XL }))
+    raw_on_key(mut v, .Char { ch: 122u32 }, ui.Mods { cmd: true }, send(.Undo))
+    raw_on_drag_both(mut v) { ev =>
+        let moved = ev.x - ev.start_x
+        match ev.kind {
+            .Start => (.None, .None, .None)
+            .Move => {
+                if !mine && std.f32.abs(moved) < XS { return (.None, .None, .None) }
+                let from = match held { .Some(h) => if mine { h.by } else { r.xs[c] }, .None => r.xs[c] }
+                let x = from + moved
+                (match passed(r, c, x) { .Some(to) => .Some(send(.Shift { col: c, to })), .None => .None }, .Some(Memo { id: bar, at: x, by: from, text: "${c}" }), .None)
+            }
+            // A press that went nowhere is a click: the engine sends none for what can be dragged.
+            .End => if mine { (.Some(send(.Settled)), .Some(Memo { id: bar, on: false }), .None) } else { (.Some(send(.Sort { col: c })), .None, .None) }
+            .Cancel => (.None, .Some(Memo { id: bar, on: false }), .None)
+        }
+    }
+    let shy = raw_style(mut v, ui.Style { opacity: if mine { 0.0 } else { 1.0 } })
+    raw_row(mut v, "face", ui.Box { h: .Fill, gap: XS, align: .Center, justify: if col.kind is .Number { .End } else { .Start }, style: shy, pad: ui.Insets.xy(LG, 0.0) }) { mut v =>
+        raw_decorative(mut v)
+        let font = look.font(.Body, .Semibold)
+        let title = cut_to(mut v, col.title, font, r.ws[c] - LG * 2.0 - grown * XL)
+        if grown > 0.05 && col.kind is .Number { draw_icon(mut v, "way", if down { .ArrowDown } else { .ArrowUp }, ICON_SM * grown, look.ink()) }
+        draw_text(mut v, "t", title, .Body, .Semibold, if sorted || warm { look.ink() } else { look.muted() }, look)
+        if grown > 0.05 && !(col.kind is .Number) { draw_icon(mut v, "way", if down { .ArrowDown } else { .ArrowUp }, ICON_SM * grown, look.ink()) }
+    }
+    raw_row(mut v, "end", ui.Box { h: .Fill, justify: .End }) { mut v => head_edge(mut v, c, r.ws[c], look, send) }
+}
+
+/// The right edge of a title: drag it to size the column.
+priv fn head_edge<Msg>(mut v: Page<Msg>, c: u64, w: f32, look: Look, send: |move GridEvent| -> Msg) {
+    let me = raw_scope_id(v).child("edge").child("grab")
+    let held = raw_memo(v, me)
+    let lit = held is .Some(_) || raw_is_hovered(mut v, me)
+    let clear = raw_style(mut v, ui.Style { bg: .Some(ui.Color.clear()) })
+    raw_stack(mut v, "edge", ui.Box { w: .Fixed(MD), h: .Fill }) { mut v =>
+        let st = raw_style(mut v, ui.Style { bg: .Some(if held is .Some(_) { look.accent_ink() } else { look.tint(.Press) }), radius: HAIR, opacity: if lit { 1.0 } else { 0.0 }, transition: .Curve(FAST.enter) })
+        raw_row(mut v, "l", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v => raw_decorative(mut v); raw_rect(mut v, "r", ui.Box { w: .Fixed(XXS), h: .Fixed(XL), style: st }) }
+        raw_rect(mut v, "grab", ui.Box { h: .Fill, style: clear })
+    raw_on_drag_both(mut v) { ev =>
+        match ev.kind {
+            .Start => (.None, .Some(Memo { id: me, at: w }), .None)
+            .Move => {
+                let from = match held { .Some(h) => h.at, .None => w }
+                (.Some(send(.Size { col: c, w: from + ev.x - ev.start_x })), .Some(Memo { id: me, at: from }), .None)
+            }
+            _ => (.Some(send(.Settled)), .Some(Memo { id: me, on: false }), .None)
+        }
+    }
+    }
+}
+
+priv fn grid_body<Msg>(mut v: Page<Msg>, cols: [Column], rows: [Row], g: Grid, shown: [u64], r: Rails, spec: GridSpec, menu: bool, look: Look, send: |move GridEvent| -> Msg) {
+    let m = look.metrics()
+    let h = m.control
+    let list = raw_scope_id(v)
+    let held = raw_memo(v, list)
+    let lit: Option<u64> = .None
+    let on: Vec<u64> = []
+    for i in 0..shown.len() {
+        if raw_hover_within(mut v, row_box(list, shown[i])) { lit = .Some(i) }
+        if has(g.chosen, shown[i]) { on.push(i) }
+    }
+    // The row a menu is about stays lit under it, and the one in hand carries its own fill.
+    if g.menu.open && g.spot is .Row { row } { for i in 0..shown.len() { if shown[i] == row { lit = .Some(i) } } }
+    if held is .Some(_) { lit = .None }
+    rules(mut v, shown.len(), lit, on, h, look)
+    let ys: Vec<f32> = []
+    for i in 0..shown.len() { ys.push(i.to_f32() * h) }
+    runs(mut v, "runs-${shown[0]}-${shown.len()}", ys, h, m.radius, look.selected(), look, { i => has(g.chosen, shown[i]) }, { _i => true })
+    glide(mut v, "lit", lit is .Some(_), ui.Rect.new(0.0, (lit ?? 0).to_f32() * h, 0.0, h), m.radius, look.hover(), FAST)
+    // One empty box rides along with the highlight, so the rows at rest are not a column of boxes.
+    let bare = match lit { .Some(i) => !has(g.chosen, shown[i]), .None => false }
+    glide(mut v, "box", bare, ui.Rect.new(LG, (lit ?? 0).to_f32() * h + (h - MARK) * 0.5, MARK, MARK), R_XS, look.tint(.Press), FAST)
+    let parents = row_parents(rows)
+    let holds: Vec<u64> = []
+    for p in parents { if p is .Some(up) && !has(holds, up) { holds.push(up) } }
+    raw_stack(mut v, "rows", ui.Box { h: .Fill }) { mut v =>
+        for turn in 0..shown.len() + 1 {
+            // The row in hand is drawn over the others.
+            let i = if turn < shown.len() { turn } else if held is .Some(k) && spot_of(shown, noted(k)) < shown.len() { spot_of(shown, noted(k)) } else { continue }
+            let row = shown[i]
+            let mine = held is .Some(k) && noted(k) == row
+            if mine && turn < shown.len() { continue }
+            let want = match held { .Some(k) => if mine { std.num.clamp<f32>(k.at, 0.0, (shown.len() - 1).to_f32() * h) } else { i.to_f32() * h }, .None => i.to_f32() * h }
+            let y = raw_spring(mut v, "y-${row}", want, if mine { AT_ONCE } else { FAST })
+            raw_col_at(mut v, "at", row, ui.Box { h: .Fill, pad: ui.Insets { top: std.num.max<f32>(y, 0.0), ..ui.Insets.zero() } }) { mut v =>
+                let up = look.raise(2)
+                let come = if mine { raw_style(mut v, up.solid(m.radius)) } else { raw_style(mut v, ui.Style { fade_enter: true, transition: .Curve(FAST.enter) }) }
+                raw_row(mut v, "row", ui.Box { h: .Fixed(h), style: come }) { mut v =>
+                    pick_cell(mut v, rows, g, shown, i, r, spec, menu, parents, holds, list, lit == .Some(i), look, send)
+                    line_cells(mut v, cols, rows, g, r, .Row { row, i, lit: lit == .Some(i) || mine, menu }, holds, look, send)
+                }
+            }
+        }
+    }
+}
+
+/// The box that picks a row. It holds the row's keys, and a drag on it carries the row.
+priv fn pick_cell<Msg>(
+    mut v: Page<Msg>, rows: [Row], g: Grid, shown: [u64], i: u64, r: Rails, spec: GridSpec, menu: bool, parents: [Option<u64>], holds: [u64], list: ui.Id, lit: bool, look: Look, send: |move GridEvent| -> Msg,
+) {
+    let row = shown[i]
+    let n = shown.len()
+    let h = look.metrics().control
+    let free = spec.carry && g.sort is .None
+    raw_stack(mut v, "pick", ui.Box { w: .Fixed(PICK_W), h: .Fill }) { mut v =>
+        hit(mut v, "Select ${rows[row].cells[0]}", R_SM, send(.Choose { row }))
+        raw_describe(mut v, if has(g.chosen, row) { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        ears(mut v, .Row { row }, 0.0, i.to_f32() * h, menu, r, send)
+        let next = shown[std.num.min<u64>(i + 1, n - 1)]
+        let prior = shown[if i > 0 { i - 1 } else { 0 }]
+        let far = ui.Mods { shift: true }
+        raw_on_key(mut v, .Down, ui.Mods {}, send(.Walk { row: next, reach: false }))
+        raw_on_key(mut v, .Up, ui.Mods {}, send(.Walk { row: prior, reach: false }))
+        raw_on_key(mut v, .Down, far, send(.Walk { row: next, reach: true }))
+        raw_on_key(mut v, .Up, far, send(.Walk { row: prior, reach: true }))
+        raw_on_key(mut v, .Char { ch: 120u32 }, ui.Mods {}, send(.Choose { row }))
+        raw_on_key(mut v, .Char { ch: 122u32 }, ui.Mods { cmd: true }, send(.Undo))
+        raw_on_key(mut v, .Escape, ui.Mods {}, send(.ClearChoice))
+        if has(holds, row) {
+            if has(g.open, row) { raw_on_key(mut v, .Left, ui.Mods {}, send(.Open { row })) } else { raw_on_key(mut v, .Right, ui.Mods {}, send(.Open { row })) }
+        }
+        if free {
+            let carry = ui.Mods { opt: true }
+            if sibling(shown, parents, i, false) is .Some(to) { raw_on_key(mut v, .Up, carry, send(.Carry { row, to })) }
+            if sibling(shown, parents, i, true) is .Some(to) { raw_on_key(mut v, .Down, carry, send(.Carry { row, to })) }
+            let held = raw_memo(v, list)
+            let mine = held is .Some(k) && noted(k) == row
+            raw_on_drag_both(mut v) { ev =>
+                let moved = ev.y - ev.start_y
+                match ev.kind {
+                    .Start => (.None, .None, .None)
+                    .Move => {
+                        if !mine && std.f32.abs(moved) < XS { return (.None, .None, .None) }
+                        let from = match held { .Some(k) => if mine { k.by } else { i.to_f32() * h }, .None => i.to_f32() * h }
+                        let y = from + moved
+                        let over = shown[std.num.clamp<f32>(std.f32.round(y / h), 0.0, (n - 1).to_f32()).to_u64()]
+                        (if over != row && parents[over] == parents[row] { .Some(send(.Carry { row, to: over })) } else { .None }, .Some(Memo { id: list, at: y, by: from, text: "${row}" }), .None)
+                    }
+                    .End => if mine { (.Some(send(.Settled)), .Some(Memo { id: list, on: false }), .None) } else { (.Some(send(.Choose { row })), .None, .None) }
+                    .Cancel => (.None, .Some(Memo { id: list, on: false }), .None)
+                }
+            }
+        }
+        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: XXS, ..ui.Insets.zero() } }) { mut v =>
+            raw_decorative(mut v)
+            raw_stack(mut v, "grip", ui.Box.fixed(LG - XXS, h)) { mut v => if free && lit { grip(mut v, h, look) } }
+            tick(mut v, has(g.chosen, row), MARK, look.ink())
+        }
+    }
+}
+
+/// Six dots that say a row can be carried.
+priv fn grip<Msg>(mut v: Page<Msg>, h: f32, look: Look) {
+    raw_canvas(mut v, "dots", ui.Size { w: MD, h }) { mut c, _ =>
+        let pen = ui.canvas.StrokeStyle { width: 1.5, ink: look.muted(), caps: ui.CAP_ROUND }
+        for k in 0..6u64 {
+            let (x, y) = (1.5 + (k % 2).to_f32() * XS, h * 0.5 + ((k / 2).to_f32() - 1.0) * XS)
+            c.line(ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(x + 0.1, y), pen)
+        }
+    }
+}
+
+/// The next row up or down that hangs from the same row.
+priv fn sibling(shown: [u64], parents: [Option<u64>], i: u64, down: bool) -> Option<u64> {
+    let k = i
+    while if down { k + 1 < shown.len() } else { k > 0 } {
+        if down { k += 1 } else { k -= 1 }
+        if parents[shown[k]] == parents[shown[i]] { return .Some(shown[k]) }
+    }
+    .None
+}
+
+priv fn grid_cell_face<Msg>(
+    mut v: Page<Msg>, col: Column, row: Row, at: u64, c: u64, i: u64, g: Grid, r: Rails, first: bool, holds: [u64], menu: bool, lit: bool, look: Look, send: |move GridEvent| -> Msg,
+) {
+    let w = r.ws[c]
+    let y = i.to_f32() * look.metrics().control
+    if g.editing == .Some((at, c)) {
+        entry(mut v, "edit", col.title, "", g.draft, EntrySpec {}, look, { move t => send(.Draft { text: move t }) })
+        raw_on_key(mut v, .Enter, ui.Mods {}, send(.Commit))
+        raw_on_key(mut v, .Escape, ui.Mods {}, send(.Cancel))
+        return
+    }
+    if col.edits { hit(mut v, "Edit ${col.title}, ${row.cells[c]}", look.metrics().radius, send(.Edit { row: at, col: c })) } else {
+        let clear = raw_style(mut v, ui.Style { bg: .Some(ui.Color.clear()) })
+        raw_rect(mut v, "ears", ui.Box { h: .Fill, style: clear })
+    }
+    ears(mut v, .Row { row: at }, r.xs[c], y, menu, r, send)
+    // Rows that hold others, and what hangs from them, step in as far as the chevron is wide.
+    let inset = if first && holds.len() > 0 { XL * (row.level + 1).to_f32() } else { 0.0 }
+    raw_row(mut v, "face", ui.Box { h: .Fill, pad: ui.Insets { left: inset, ..ui.Insets.zero() } }) { mut v =>
+        raw_decorative(mut v)
+        cell_face(mut v, col, row.cells[c], row.hue, w - inset, if first || lit { look.ink() } else { look.muted() }, look)
+    }
+    if first && has(holds, at) {
+        raw_row(mut v, "fold", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: inset - XL + XS, ..ui.Insets.zero() } }) { mut v =>
+            raw_stack(mut v, "b", ui.Box.fixed(20.0, 20.0)) { mut v =>
+                let open = has(g.open, at)
+                hit(mut v, if open { "Fold ${row.cells[c]}" } else { "Show what is under ${row.cells[c]}" }, R_XS, send(.Open { row: at }))
+                raw_describe(mut v, if open { ui.EXPANDED } else { 0 }, "")
+                raw_row(mut v, "i", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); chevron(mut v, open, lit, ICON_SM, look.muted()) }
+            }
+        }
+    }
+}
+
+priv fn grid_filter<Msg>(mut v: Page<Msg>, values: [MenuItem], g: Grid, look: Look, send: |move GridEvent| -> Msg) {
+    let label = if g.only.len() == 0 { "Filter" } else { "Filter: ${g.only.len()}" }
+    drop_list(mut v, "filter", label, .None, values, g.filter, MenuSpec {}, look, { i => named(g.only, values[i].label) }, { move e => send(match e { .Pick { i } => .Only { at: i }, .Popup { ev } => .Filter { ev: move ev } }) })
+}
+
+priv fn grid_columns<Msg>(mut v: Page<Msg>, names: [MenuItem], g: Grid, look: Look, send: |move GridEvent| -> Msg) {
+    drop_list(mut v, "columns", "Columns", .None, names, g.columns, MenuSpec {}, look, { i => !has(g.hidden, i) }, { move e => send(match e { .Pick { i } => .Hide { col: i }, .Popup { ev } => .Columns { ev: move ev } }) })
+}
+
+priv fn named(list: [str], s: str) -> bool { for i in list { if i == s { return true } }; false }
+
+priv fn grid_foot<Msg>(mut v: Page<Msg>, g: Grid, n: u64, spec: GridSpec, look: Look, send: |move GridEvent| -> Msg, actions: |mut Page<Msg>| -> ()) {
+    let last = pages(n, spec)
+    let page = std.num.min<u64>(g.page, last - 1)
+    raw_row(mut v, "foot", ui.Box { h: .Fixed(44.0), gap: SM, align: .Center, pad: ui.Insets { left: LG, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        if g.chosen.len() > 0 {
+            let up = look.raise(1)
+            let st = raw_style(mut v, ui.Style { fade_enter: true, enter_dy: LG, transition: .Curve(MODERATE.enter), ..up.solid(R_MD) })
+            raw_row(mut v, "bar", ui.Box { w: .Hug, h: .Fixed(36.0), gap: XS, align: .Center, style: st, pad: ui.Insets { left: LG, top: 0.0, right: XS, bottom: 0.0 } }) { mut v =>
+                draw_text(mut v, "n", "${g.chosen.len()} selected", .Body, .Semibold, up.ink(), up)
+                raw_spacer(mut v, "gap", .Fixed(MD), .Fixed(XS))
+                raw_with(mut v, up) { mut v => actions(mut v) }
+                draw_cross(mut v, "clear", "Clear the choice", 24.0, send(.ClearChoice))
+            }
+        } else { draw_text(mut v, "n", if n == 1 { "1 row" } else { "${n} rows" }, .Body, .Normal, look.muted(), look) }
+        raw_space(mut v)
+        draw_text(mut v, "at", "Page ${page + 1} of ${last}", .Body, .Normal, look.muted(), look)
+        raw_with(mut v, look) { mut v => icon_button(mut v, "back", "Previous page", .ChevronLeft, ButtonSpec { kind: .Ghost, disabled: page == 0 }, send(.Page { to: if page > 0 { page - 1 } else { 0 } })) }
+        raw_with(mut v, look) { mut v => icon_button(mut v, "next", "Next page", .ChevronRight, ButtonSpec { kind: .Ghost, disabled: page + 1 == last }, send(.Page { to: page + 1 })) }
+    }
+}

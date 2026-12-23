@@ -1,0 +1,576 @@
+/// The changes in one file, to read and to pick lines from.
+namespace fluid
+
+/// Lines that were picked, by their place in the [[Patch]].
+@derive(Copy, Eq, Show)
+pub struct Picked {
+    /// Where it started and where it went, in either order.
+    from: u64
+    to: u64
+    /// `.Removed` and `.Added` hold only that side of two; `.Same` holds both.
+    side: Edit = .Same
+}
+
+/// How a [[file_diff]] is looked at. Keep one for each file and pass every [[DiffEvent]] to `apply`.
+@derive(Eq)
+pub struct DiffView {
+    /// Before and after side by side, where there is room for it.
+    split: bool = false
+    /// Only the name of the file shows.
+    shut: bool = false
+    /// The folds that were opened, by the first line in them.
+    opened: Vec<u64> = []
+    picked: Option<Picked> = .None
+    held: bool = false
+    over: Option<u64> = .None
+    copied: bool = false
+    turn: u64 = 0
+    /// How many lines it draws before it asks.
+    most: u64 = DIFF_MOST
+    /// Lines that are picked can be commented on.
+    comments: bool = false
+}
+
+pub const DIFF_MOST: u64 = 400
+
+@derive(Eq)
+pub enum DiffEvent {
+    Shut
+    Unfold { at: u64 }
+    More
+    Press { at: u64, side: Edit, extend: bool }
+    Drag { at: u64 }
+    Release
+    /// The pointer went to another line.
+    Over { at: u64 }
+    Step { down: bool, extend: bool }
+    Drop
+    /// Yours to do: put [[DiffView.words]] on the clipboard.
+    Copy
+    /// Two seconds after a copy, with the `turn` of then.
+    Uncopy { turn: u64 }
+    /// Start a comment on the lines that are picked, or something was done in thread `i`. Pass both to
+    /// [[review]] first.
+    Comment
+    Thread { i: u64, ev: ThreadEvent }
+}
+
+pub fn DiffView.apply(mut d: DiffView, ev: DiffEvent, p: Patch) {
+    let n = p.lines.len()
+    match ev {
+        .Shut => { d.shut = !d.shut; d.picked = .None; d.held = false }
+        .Unfold { at } => if !has_line(d.opened, at) { d.opened.push(at) }
+        .More => d.most += DIFF_MOST
+        .Press { at, side, extend } => {
+            let from = if extend && d.picked is .Some(k) && k.side == side { k.from } else { at }
+            // A press on the one line that was picked lets go of it.
+            let same = !extend && d.picked is .Some(k) && k.from == at && k.to == at && k.side == side
+            d.picked = if same { .None } else { .Some(Picked { from, to: at, side }) }
+            d.held = !same
+            d.copied = false
+        }
+        .Drag { at } => if d.held && d.picked is .Some(k) { d.picked = .Some(Picked { to: at, ..k }) }
+        .Release => d.held = false
+        .Over { at } => d.over = .Some(at)
+        .Step { down, extend } => {
+            if d.picked is .Some(k) {
+                let at = k.to
+                loop {
+                    if down { if at + 1 >= n { return } else { at += 1 } } else if at == 0 { return } else { at -= 1 }
+                    if k.holds_side(p.lines[at].edit) { break }
+                }
+                d.picked = .Some(Picked { from: if extend { k.from } else { at }, to: at, side: k.side })
+                d.copied = false
+            }
+        }
+        .Drop => { d.picked = .None; d.held = false }
+        .Copy => { d.copied = true; d.turn += 1 }
+        .Uncopy { turn } => if turn == d.turn { d.copied = false }
+        .Comment => { d.picked = .None; d.held = false }
+        .Thread { .. } => {}
+    }
+}
+
+priv fn has_line(list: [u64], x: u64) -> bool { for y in list { if y == x { return true } }; false }
+
+priv fn Picked.holds_side(k: Picked, e: Edit) -> bool { match k.side { .Same => true, .Added => !(e is .Removed), .Removed => !(e is .Added) } }
+fn Picked.span(k: Picked) -> (u64, u64) { if k.from < k.to { (k.from, k.to) } else { (k.to, k.from) } }
+
+/// The lines that are picked, as text.
+pub fn DiffView.words(d: DiffView, p: Patch) -> str {
+    let out = ""
+    if d.picked is .Some(k) {
+        let (a, b) = k.span()
+        let first = true
+        for i in a..std.num.min<u64>(b + 1, p.lines.len()) {
+            if !k.holds_side(p.lines[i].edit) { continue }
+            if !first { out.push("\n") }
+            out.push(p.lines[i].text)
+            first = false
+        }
+    }
+    move out
+}
+
+/// "Line 12" or "Lines 12 to 15", by the numbers of the side that was picked.
+fn Picked.name(k: Picked, p: Patch) -> str {
+    let (a, b) = k.span()
+    let (first, last): (u64, u64) = (0, 0)
+    for i in a..std.num.min<u64>(b + 1, p.lines.len()) {
+        let l: view PatchLine = p.lines[i]
+        if !k.holds_side(l.edit) { continue }
+        let at = if k.side is .Removed || l.new == 0 { l.old } else { l.new }
+        if first == 0 { first = at }
+        last = at
+    }
+    if first == last { "Line ${first}" } else { "Lines ${std.num.min<u64>(first, last)} to ${std.num.max<u64>(first, last)}" }
+}
+
+/// How many unchanged lines stay in sight around a change.
+priv const AROUND: u64 = 3
+/// A fold must hide more than it takes.
+priv const FOLD_LEAST: u64 = 4
+priv const FOLD_H: f32 = 28.0
+
+/// One line of the drawing: in two halves, or only the left one across all of it.
+@derive(Copy)
+priv struct DiffRow {
+    left: Option<u64>
+    right: Option<u64>
+    lines: u64 = 1
+    /// The room its threads take under it, now and once they have opened.
+    under: f32 = 0.0
+    under_to: f32 = 0.0
+}
+
+/// Lines in a row, all in sight or all behind one fold.
+priv struct DiffPart {
+    rows: Vec<DiffRow> = []
+    /// The first line in it.
+    at: u64 = 0
+    folds: bool = false
+    /// Lines that are missing before it, when the file was not given.
+    missing: u64 = 0
+}
+
+/// What is folded, and where the patch left lines out.
+priv fn parts_of(p: Patch, split: bool, cols: u64) -> Vec<DiffPart> {
+    let out: Vec<DiffPart> = []
+    let n = p.lines.len()
+    let i: u64 = 0
+    let now = DiffPart {}
+    let (old, new): (u64, u64) = (1, 1)
+    while i < n {
+        let l: view PatchLine = p.lines[i]
+        let missing = if l.edit is .Removed { l.old - std.num.min<u64>(l.old, old) } else { l.new - std.num.min<u64>(l.new, new) }
+        if missing > 0 {
+            out.push(std.mem.replace(mut now, DiffPart { at: i, missing }))
+        }
+        let end = i
+        if l.edit is .Same {
+            let (o, w) = (l.old, l.new)
+            while end < n && p.lines[end].edit is .Same && p.lines[end].new == w + (end - i) { end += 1 }
+            old = o + (end - i)
+            new = w + (end - i)
+            let head = if i == 0 { 0 } else { AROUND }
+            let tail = if end == n { 0 } else { AROUND }
+            if end - i >= head + tail + FOLD_LEAST {
+                for k in i..i + head { now.rows.push(row_of(p, .Some(k), if split { .Some(k) } else { .None }, cols)) }
+                out.push(std.mem.replace(mut now, DiffPart { at: i + head, folds: true }))
+                for k in i + head..end - tail { now.rows.push(row_of(p, .Some(k), if split { .Some(k) } else { .None }, cols)) }
+                out.push(std.mem.replace(mut now, DiffPart { at: end - tail }))
+                for k in end - tail..end { now.rows.push(row_of(p, .Some(k), if split { .Some(k) } else { .None }, cols)) }
+            } else { for k in i..end { now.rows.push(row_of(p, .Some(k), if split { .Some(k) } else { .None }, cols)) } }
+        } else {
+            let mid = i
+            while mid < n && p.lines[mid].edit is .Removed && (mid == i || p.lines[mid].old == p.lines[mid - 1].old + 1) { mid += 1 }
+            end = mid
+            while end < n && p.lines[end].edit is .Added && (end == mid || p.lines[end].new == p.lines[end - 1].new + 1) { end += 1 }
+            if mid > i { old = p.lines[mid - 1].old + 1 }
+            if end > mid { new = p.lines[end - 1].new + 1 }
+            if split {
+                for k in 0..std.num.max<u64>(mid - i, end - mid) {
+                    let left: Option<u64> = if i + k < mid { .Some(i + k) } else { .None }
+                    let right: Option<u64> = if mid + k < end { .Some(mid + k) } else { .None }
+                    now.rows.push(row_of(p, left, right, cols))
+                }
+            } else { for k in i..end { now.rows.push(row_of(p, .Some(k), .None, cols)) } }
+        }
+        i = end
+    }
+    out.push(move now)
+    move out
+}
+
+priv fn row_of(p: Patch, left: Option<u64>, right: Option<u64>, cols: u64) -> DiffRow {
+    let lines: u64 = 1
+    for at in [left, right] { if at is .Some(i) { lines = std.num.max<u64>(lines, code_cuts(p.lines[i].text, cols).len()) } }
+    DiffRow { left, right, lines }
+}
+
+/// Where a row stands in the drawing, to find it from the pointer.
+@derive(Copy)
+priv struct Strip { y: f32, h: f32, left: Option<u64>, right: Option<u64> }
+
+/// The measures all lines of one file share.
+@derive(Copy)
+priv struct DiffShape { split: bool, half: f32, lh: f32, cw: f32, num: f32, nums: u64, cols: u64 }
+
+priv const SIGN_W: f32 = 14.0
+
+/// The changes in one file, under its name. A press on the name folds the file away. Unchanged lines
+/// far from a change are folded, and shown by a press when the patch was given the file with
+/// [[Patch.fill]]. A line that is too long goes on under itself. Drag over lines to pick them, or press
+/// one and press another with Shift; the arrows move the pick and Escape lets go of it. Each of
+/// `threads` stands under its line, on the side it is about, and a fold that would hide one stays open.
+/// Those whose line is gone are left out: see [[Patch.finds]] and [[review_thread]].
+pub fn file_diff<Msg>(mut v: Page<Msg>, key: str, p: Patch, d: DiffView, threads: [Thread], send: |move DiffEvent| -> Msg) {
+    let width = v.room
+    let up = v.look.raise(2)
+    let s = diff_shape(mut v, p, d, width, up)
+    let parts = parts_of(p, s.split, s.cols)
+    let d = d.clone()
+    let stands = stand_threads(mut v, key, p, mut d, threads, mut parts, s, up)
+    let strips: Vec<Strip> = []
+    let y: f32 = 0.0
+    let drawn: u64 = 0
+    let left_out: u64 = 0
+    for b in parts {
+        if b.missing > 0 && drawn < d.most { y += FOLD_H }
+        if b.folds && !has_line(d.opened, b.at) { if drawn < d.most { y += FOLD_H }; continue }
+        for r in b.rows {
+            if drawn >= d.most { left_out += 1; continue }
+            let h = r.lines.to_f32() * s.lh
+            strips.push(Strip { y, h, left: r.left, right: r.right })
+            y += h + r.under_to
+            drawn += 1
+        }
+    }
+    let bare = p.lines.len() == 0
+    let tall = if bare { FOLD_H + MD } else { y + if left_out > 0 { FOLD_H } else if ends_plain(p, d, parts) { SM } else { 0.0 } }
+    let open = !d.shut
+    let now = folding(mut v, "${key}-room", open, tall)
+    raw_stack(mut v, key, ui.Box {}) { mut v =>
+        let st = raw_style(mut v, ui.Style { clip_children: true, ..up.elevated(R_LG) })
+        raw_col(mut v, "card", ui.Box { style: st }) { mut v =>
+            raw_standing(mut v, up, width) { mut v =>
+                diff_head(mut v, p, open, width, up, send(.Shut))
+                folded(mut v, "body", open, now) { mut v =>
+                    if bare { bare_note(mut v, p, up) } else {
+                        raw_stack(mut v, "lines", ui.Box { h: .Fixed(tall) }) { mut v =>
+                            diff_lines(mut v, p, d, parts, s, up, send)
+                            thread_layer(mut v, threads, stands, strips, s, up, send)
+                            if left_out > 0 {
+                                raw_col(mut v, "rest", ui.Box { h: .Fill, pad: ui.Insets { top: y, ..ui.Insets.zero() } }) { mut v => fold_bar(mut v, "Show ${std.num.min<u64>(left_out, DIFF_MOST)} more of ${left_out} lines", up, send(.More)) }
+                            }
+                        }
+                        diff_input(mut v, d, strips, s, send)
+                    }
+                }
+            }
+        }
+        picked_bar(mut v, p, d, strips, width, send)
+    }
+}
+
+/// Where a thread stands: under which line, on which side, and how tall it is now.
+priv struct Stand { at: Option<u64>, right: bool, shape: ThreadShape, now: f32, full: f32 }
+
+/// Gives every row the room for the threads under it, and keeps folds with one in them open.
+priv fn stand_threads<Msg>(mut v: Page<Msg>, key: str, p: Patch, mut d: DiffView, threads: [Thread], mut parts: Vec<DiffPart>, s: DiffShape, up: Look) -> Vec<Stand> {
+    let out: Vec<Stand> = []
+    let on = up.raise(2)
+    for i in 0..threads.len() {
+        let t: view Thread = threads[i]
+        let shape = thread_shape(mut v, t, s.half - LG * 2.0, on)
+        let full = if t.gone { 0.0 } else { shape.h + LG }
+        let now = raw_spring(mut v, "${key}-thread-${i}", full, FAST)
+        let at = p.finds(t.spot)
+        if at is .Some(_) && now > 0.5 {
+            for k in 0..parts.len() {
+                for r in 0..parts[k].rows.len() {
+                    if parts[k].rows[r].left == at || parts[k].rows[r].right == at {
+                        parts[k].rows[r].under += now
+                        parts[k].rows[r].under_to += full
+                        if parts[k].folds && !has_line(d.opened, parts[k].at) { d.opened.push(parts[k].at) }
+                        break
+                    }
+                }
+            }
+        }
+        out.push(Stand { at, right: s.split && !(t.spot.side is .Removed), shape: move shape, now, full })
+    }
+    // The next one to be started opens from nothing, because this is already here at nothing.
+    let _ = raw_spring(mut v, "${key}-thread-${threads.len()}", 0.0, FAST)
+    move out
+}
+
+/// The threads, over the room that the rows left for them.
+priv fn thread_layer<Msg>(mut v: Page<Msg>, threads: [Thread], stands: [Stand], strips: [Strip], s: DiffShape, up: Look, send: |move DiffEvent| -> Msg) {
+    if threads.len() == 0 { return }
+    raw_stack(mut v, "threads", ui.Box { h: .Fill }) { mut v =>
+        for i in 0..threads.len() {
+            let foot: Option<f32> = .None
+            for t in strips { if stands[i].at is .Some(_) && (t.left == stands[i].at || t.right == stands[i].at) { foot = .Some(t.y + t.h) } }
+            if foot is .Some(y) && (stands[i].now > LG || threads[i].is_new()) {
+                // Two threads under one line stand one under the other.
+                let above: f32 = 0.0
+                for k in 0..i { if stands[k].at == stands[i].at { above += stands[k].full } }
+                let top = raw_spring(mut v, "y-${i}", y + above, FAST) + SM
+                let x = if stands[i].right { s.half + LG } else { LG }
+                draw_thread(mut v, "thread-${i}", threads[i], stands[i].shape, stands[i].now - LG, .Some((x, top)), up.raise(2), i, send)
+            }
+        }
+    }
+}
+
+/// Whether the last thing drawn is a bare line, which wants a little room below it. A wash or a fold
+/// goes down to the edge.
+priv fn ends_plain(p: Patch, d: DiffView, parts: [DiffPart]) -> bool {
+    let plain = p.lines.len() > 0 && p.lines[p.lines.len() - 1].edit is .Same
+    for b in parts { if b.rows.len() > 0 && b.at + b.rows.len() == p.lines.len() && b.folds && !has_line(d.opened, b.at) { plain = false } }
+    plain
+}
+
+priv fn diff_shape<Msg>(mut v: Page<Msg>, p: Patch, d: DiffView, width: f32, look: Look) -> DiffShape {
+    let split = d.split && width >= Span.Xxl.pt() && p.added > 0 && p.removed > 0
+    let most: u64 = 0
+    for l in p.lines { most = std.num.max<u64>(most, std.num.max<u64>(l.old, l.new)) }
+    let digits: u64 = 2
+    while most >= 100 { most = most / 10; digits += 1 }
+    let cw = code_w(mut v, look)
+    let half = if split { std.f32.floor(width * 0.5) } else { width }
+    // A file that is all new or all gone has one column of numbers.
+    let nums: u64 = if split || p.how == "Added" || p.how == "Removed" { 1 } else { 2 }
+    let num = std.f32.ceil(digits.to_f32() * cw) + MD
+    let room = half - num * nums.to_f32() - SIGN_W - MD - LG
+    DiffShape { split, half, lh: look.type_pt(.Caption) + SM, cw, num, nums, cols: std.num.max<u64>(std.f32.floor(std.num.max<f32>(room, 0.0) / cw).to_u64(), 8) }
+}
+
+priv fn diff_head<Msg>(mut v: Page<Msg>, p: Patch, open: bool, width: f32, up: Look, move toggle: Msg) {
+    let (dir, name) = Changed { path: p.path.clone() }.split()
+    raw_row(mut v, "top", ui.Box { h: .Fixed(ROW_H + MD), align: .Center, pad: ui.Insets.xy(LG, 0.0) }) { mut v =>
+        row_head(mut v, p.path, open, move toggle) { mut v, warm =>
+            chevron(mut v, open, warm, 14.0, up.muted())
+            draw_icon(mut v, "icon", .Document, ICON_MD, Chip { label: name.clone() }.shade().mark(up))
+            raw_row(mut v, "path", ui.Box { w: .Hug, align: .Center }) { mut v =>
+                if dir != "" { draw_text(mut v, "dir", cut_to(mut v, dir, up.font(.Body, .Normal), width * 0.4), .Body, .Normal, up.muted(), up) }
+                draw_text(mut v, "name", cut_to(mut v, name, up.font(.Body, .Semibold), width * 0.4), .Body, .Semibold, up.ink(), up)
+            }
+            let how = if p.was != "" { "from ${p.was}" } else { p.how.clone() }
+            if how != "" { draw_text(mut v, "how", cut_to(mut v, how, up.font(.Caption, .Normal), width * 0.3), .Caption, .Normal, up.muted(), up) }
+            raw_space(mut v)
+            line_counts(mut v, "count", p.added, p.removed)
+        }
+    }
+}
+
+/// What stands where the lines would, for a file that has none.
+priv fn bare_note<Msg>(mut v: Page<Msg>, p: Patch, up: Look) {
+    let said = if p.how == "Binary" { "This file is not text." } else if p.was != "" { "Only its name changed." } else { "It has no text." }
+    raw_row(mut v, "bare", ui.Box { h: .Fixed(FOLD_H), align: .Center, pad: ui.Insets.xy(LG, 0.0) }) { mut v => draw_text(mut v, "t", said, .Caption, .Normal, up.muted(), up) }
+}
+
+/// Lines that are out of sight, and a press to see them.
+priv fn fold_bar<Msg>(mut v: Page<Msg>, said: str, up: Look, move open: Msg) {
+    raw_stack(mut v, "fold", ui.Box { h: .Fixed(FOLD_H) }) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        let st = raw_style(mut v, ui.Style { bg: .Some(up.tint(if warm { .Fill } else { .Hover })), transition: .Curve(FAST.enter) })
+        raw_rect(mut v, "fill", ui.Box { h: .Fill, style: st })
+        hit(mut v, said, R_XS, move open)
+        raw_row(mut v, "face", ui.Box { h: .Fill, gap: SM, align: .Center, pad: ui.Insets.xy(LG, 0.0) }) { mut v =>
+            raw_decorative(mut v)
+            draw_icon(mut v, "icon", .ChevronUpDown, 14.0, if warm { up.ink() } else { up.muted() })
+            draw_text(mut v, "t", said, .Caption, .Normal, if warm { up.ink() } else { up.muted() }, up)
+        }
+    }
+}
+
+priv fn unchanged(n: u64) -> str { if n == 1 { "1 unchanged line" } else { "${n} unchanged lines" } }
+
+priv fn diff_lines<Msg>(mut v: Page<Msg>, p: Patch, d: DiffView, parts: [DiffPart], s: DiffShape, up: Look, send: |move DiffEvent| -> Msg) {
+    let styles = code_styles(mut v, up)
+    let tongue = tongue_of(p.path)
+    let near = raw_hover_within(mut v, raw_scope_id(v))
+    let over: Option<u64> = if near && !d.held { d.over } else { .None }
+    raw_col(mut v, "parts", ui.Box {}) { mut v =>
+        let drawn: u64 = 0
+        for k in 0..parts.len() {
+            let b: view DiffPart = parts[k]
+            if drawn >= d.most { break }
+            if b.missing > 0 {
+                let st = raw_style(mut v, ui.Style { bg: .Some(up.tint(.Hover)) })
+                raw_row_at(mut v, "gap", k, ui.Box { h: .Fixed(FOLD_H), align: .Center, style: st, pad: ui.Insets { left: LG + 14.0 + SM, ..ui.Insets.zero() } }) { mut v => draw_text(mut v, "t", unchanged(b.missing), .Caption, .Normal, up.muted(), up) }
+            }
+            let from = drawn
+            if b.folds {
+                let open = has_line(d.opened, b.at)
+                let tall: f32 = 0.0
+                for r in b.rows { tall += r.lines.to_f32() * s.lh + r.under_to }
+                let bar = raw_spring(mut v, "bar-${b.at}", if open { 0.0 } else { FOLD_H }, FAST)
+                if bar > 0.5 {
+                    let clip = raw_style(mut v, ui.Style { clip_children: true })
+                    raw_col_at(mut v, "fold", b.at, ui.Box { h: .Fixed(bar), style: clip }) { mut v => fold_bar(mut v, unchanged(b.rows.len()), up, send(.Unfold { at: b.at })) }
+                }
+                let now = folding(mut v, "open-${b.at}", open, tall)
+                folded(mut v, "part-${b.at}", open, now) { mut v =>
+                    for i in 0..b.rows.len() { if from + i < d.most { diff_row(mut v, i, p, d, b.rows[i], s, tongue, styles, over, up) } }
+                }
+                if open { drawn += b.rows.len() }
+            } else {
+                raw_col_at(mut v, "part", b.at, ui.Box {}) { mut v =>
+                    for i in 0..b.rows.len() { if from + i < d.most { diff_row(mut v, i, p, d, b.rows[i], s, tongue, styles, over, up) } }
+                }
+                drawn += b.rows.len()
+            }
+        }
+    }
+}
+
+priv fn diff_row<Msg>(mut v: Page<Msg>, i: u64, p: Patch, d: DiffView, r: DiffRow, s: DiffShape, tongue: Tongue, styles: [ui.StyleId], over: Option<u64>, up: Look) {
+    let h = r.lines.to_f32() * s.lh
+    raw_row_ix(mut v, i, ui.Box { h: .Fixed(h + r.under), style: under_style(mut v, r, up) }) { mut v =>
+        diff_side(mut v, "left", p, d, r.left, if s.split { .Removed } else { .Same }, s, h, tongue, styles, over, up)
+        if s.split { diff_side(mut v, "right", p, d, r.right, .Added, s, h, tongue, styles, over, up) }
+    }
+}
+
+/// In the light a thread is white, as the file is, so the room it stands in is not.
+priv fn under_style<Msg>(mut v: Page<Msg>, r: DiffRow, up: Look) -> ui.StyleId {
+    raw_style(mut v, if r.under > 0.0 && up.mode is .Light { ui.Style { bg: .Some(up.tint(.Hover)) } } else { ui.Style {} })
+}
+
+priv fn diff_side<Msg>(mut v: Page<Msg>, key: str, p: Patch, d: DiffView, at: Option<u64>, side: Edit, s: DiffShape, h: f32, tongue: Tongue, styles: [ui.StyleId], over: Option<u64>, up: Look) {
+    raw_stack(mut v, key, ui.Box.fixed(s.half, h)) { mut v =>
+        if at is .Some(i) {
+            let l: view PatchLine = p.lines[i]
+            let changed = !(l.edit is .Same)
+            let held = d.picked is .Some(k) && k.side == side && i >= std.num.min<u64>(k.from, k.to) && i <= std.num.max<u64>(k.from, k.to)
+            if held || changed { let st = raw_style(mut v, ui.Style { bg: .Some(if held { up.picked_wash(l.edit) } else { up.edit_wash(l.edit, false) }) }); raw_rect(mut v, "wash", ui.Box { h: .Fill, style: st }) }
+            if !held && over == .Some(i) { let st = raw_style(mut v, ui.Style { bg: .Some(up.wash()) }); raw_rect(mut v, "over", ui.Box { h: .Fill, style: st }) }
+            let cuts = code_cuts(l.text, s.cols)
+            let hang = hang_of(l.text, s.cols).to_f32() * s.cw
+            let lead = s.num * s.nums.to_f32() + MD + SIGN_W
+            if l.to > l.from {
+                let strong = raw_style(mut v, ui.Style { bg: .Some(up.edit_wash(l.edit, true)), radius: R_XS })
+                for c in 0..cuts.len() {
+                    let (a, b) = (std.num.max<u64>(l.from, cuts[c].from), std.num.min<u64>(l.to, cuts[c].to))
+                    if a >= b { continue }
+                    let x = lead + if c > 0 { hang } else { 0.0 } + letters(l.text, cuts[c].from, a).to_f32() * s.cw
+                    raw_col_at(mut v, "words", c, ui.Box { h: .Fill, pad: ui.Insets { left: x, top: c.to_f32() * s.lh + HAIR, ..ui.Insets.zero() } }) { mut v =>
+                        raw_rect(mut v, "r", ui.Box { style: strong, ..ui.Box.fixed(letters(l.text, a, b).to_f32() * s.cw, s.lh - XXS) })
+                    }
+                }
+            }
+            let faint = raw_style(mut v, ui.Style { font: up.mono(), color: .Some(up.muted()) })
+            raw_row(mut v, "face", ui.Box { h: .Fill }) { mut v =>
+                let old = s.nums == 2 || side is .Removed || (side is .Same && p.how == "Removed")
+                if old { line_number(mut v, "old", l.old, s, faint) }
+                if s.nums == 2 || !old { line_number(mut v, "new", l.new, s, faint) }
+                raw_spacer(mut v, "s", .Fixed(MD), .Fixed(HAIR))
+                raw_row(mut v, "sign", ui.Box { w: .Fixed(SIGN_W), h: .Fixed(s.lh), align: .Center }) { mut v =>
+                    if changed { raw_text_box(mut v, "t", if l.edit is .Added { "+" } else { "−" }, .Hug, .Hug, styles[0]) }
+                }
+                let runs = runs_of(l.text, tongue)
+                raw_col(mut v, "code", ui.Box {}) { mut v =>
+                    for c in 0..cuts.len() {
+                        raw_row_ix(mut v, c, ui.Box { h: .Fixed(s.lh), align: .Center }) { mut v =>
+                            if c > 0 && hang > 0.0 { raw_spacer(mut v, "hang", .Fixed(hang), .Fixed(HAIR)) }
+                            draw_code(mut v, l.text, runs, cuts[c].from, cuts[c].to, l.from, l.to, s.cw, styles)
+                        }
+                    }
+                }
+            }
+        } else { let st = raw_style(mut v, ui.Style { bg: .Some(up.tint(.Hover)) }); raw_rect(mut v, "none", ui.Box { h: .Fill, style: st }) }
+    }
+}
+
+priv fn line_number<Msg>(mut v: Page<Msg>, key: str, n: u64, s: DiffShape, faint: ui.StyleId) {
+    raw_row(mut v, key, ui.Box { w: .Fixed(s.num), h: .Fixed(s.lh), align: .Center, justify: .End }) { mut v =>
+        raw_decorative(mut v)
+        if n > 0 { raw_text_box(mut v, "t", "${n}", .Hug, .Hug, faint) }
+    }
+}
+
+/// The line under the pointer, on the side the pointer is on.
+priv fn strip_at(strips: [Strip], s: DiffShape, x: f32, y: f32, side: Edit, near: bool) -> Option<u64> {
+    let found: Option<u64> = .None
+    for t in strips {
+        let at = if side is .Added || (side is .Same && s.split && x >= s.half) { t.right } else { t.left }
+        // While lines are dragged over, a gap keeps the last one before it.
+        if y >= t.y && (near || y < t.y + t.h) && at is .Some(_) { found = at }
+    }
+    found
+}
+
+priv fn diff_input<Msg>(mut v: Page<Msg>, d: DiffView, strips: [Strip], s: DiffShape, send: |move DiffEvent| -> Msg) {
+    raw_describe(mut v, 0, "")
+    raw_on_input(mut v) { move e =>
+        let side: Edit = if !s.split { .Same } else if e.x >= s.half { .Added } else { .Removed }
+        match e.kind {
+            .Down { button, .. } => {
+                if !(button is .Left) { return .Pass }
+                match strip_at(strips, s, e.x, e.y, side, false) { .Some(at) => .Send(send(.Press { at, side, extend: e.mods.shift })), .None => .Pass }
+            }
+            .Move => {
+                if d.held && d.picked is .Some(k) {
+                    match strip_at(strips, s, e.x, e.y, k.side, true) { .Some(at) => if at == k.to { .Take } else { .Send(send(.Drag { at })) }, .None => .Take }
+                } else {
+                    match strip_at(strips, s, e.x, e.y, side, false) { .Some(at) => if d.over == .Some(at) { .Pass } else { .Send(send(.Over { at })) }, .None => .Pass }
+                }
+            }
+            .Up { .. } => if d.held { .Send(send(.Release)) } else { .Pass }
+            .Cancel => if d.held { .Send(send(.Release)) } else { .Pass }
+            .Key { key: k, .. } => {
+                if d.picked is .None { return .Pass }
+                match k {
+                    .Down => .Send(send(.Step { down: true, extend: e.mods.shift }))
+                    .Up => .Send(send(.Step { down: false, extend: e.mods.shift }))
+                    .Escape => .Send(send(.Drop))
+                    .Char { ch } => if ch != 99u32 { .Pass } else if e.mods.cmd { .Send(send(.Copy)) } else if d.comments { .Send(send(.Comment)) } else { .Pass }
+                    _ => .Pass
+                }
+            }
+            _ => .Pass
+        }
+    }
+}
+
+priv const PICKED_W: f32 = 176.0
+
+/// What can be done with the lines that are picked, on glass under the last of them.
+priv fn picked_bar<Msg>(mut v: Page<Msg>, p: Patch, d: DiffView, strips: [Strip], width: f32, send: |move DiffEvent| -> Msg) {
+    let show = d.picked is .Some(_) && !d.held && !d.shut
+    let grow = opening(mut v, "grow", show)
+    if d.picked is .Some(k) && show {
+        let (_, b) = k.span()
+        let y: f32 = 0.0
+        for t in strips { if (t.left is .Some(i) && i <= b) || (t.right is .Some(j) && j <= b) { y = t.y + t.h } }
+        let up = v.look.float()
+        let wide = PICKED_W + if d.comments { 24.0 } else { 0.0 }
+        let x = width - wide - LG
+        let st = raw_style(mut v, arriving(grow))
+        raw_col(mut v, "picked", ui.Box { style: st, w: .Fixed(0.0), h: .Fixed(0.0), pad: ui.Insets { left: x, top: ROW_H + MD + y + XS, ..ui.Insets.zero() } }) { mut v =>
+            floating(mut v, FloatSpec { width: wide, pad: XS, radius: R_MD, grow }, up) { mut v =>
+                raw_row(mut v, "row", ui.Box { h: .Fixed(24.0), align: .Center, pad: ui.Insets { left: MD, ..ui.Insets.zero() } }) { mut v =>
+                    draw_text(mut v, "t", k.name(p), .Caption, .Normal, up.ink(), up)
+                    raw_space(mut v)
+                    if d.comments { tap(mut v, "comment", "Comment", .Message, up.muted(), send(.Comment)) }
+                    tap(mut v, "copy", if d.copied { "Copied" } else { "Copy lines" }, if d.copied { .Check } else { .Copy }, up.muted(), send(.Copy))
+                    tap(mut v, "off", "Let go", .Close, up.muted(), send(.Drop))
+                }
+            }
+        }
+    }
+}
+
+/// The lines of a [[file_diff]], to point at in a test.
+pub fn diff_body(diff: Id) -> Id { diff.child("card").child("body").child("in").child("lines") }
+/// A fold of it, by the first line in the fold.
+pub fn diff_fold(diff: Id, at: u64) -> Id { diff_body(diff).child("parts").child("fold").index(at).child("fold").child("hit") }
+/// Where its name is pressed.
+pub fn diff_head_id(diff: Id) -> Id { diff.child("card").child("top").child("head").child("hit") }
+/// Thread `i` of it.
+pub fn diff_thread(diff: Id, i: u64) -> Id { diff_body(diff).child("threads").child("thread-${i}") }
+/// A button on the lines that are picked: `"comment"`, `"copy"` or `"off"`.
+pub fn diff_act(diff: Id, name: str) -> Id { diff.child("picked").child("float").child("panel").child("row").child(name).child("hit") }

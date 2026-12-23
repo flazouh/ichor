@@ -1,0 +1,114 @@
+/// What an app is made of. It says how it looks, draws itself on a [[Page]] and answers messages,
+/// and [[run]] opens a window on it. An app that uses nothing else cannot step outside the system.
+namespace fluid
+
+pub trait App<Msg> {
+    /// The theme of the whole window. Say nothing and it follows the system.
+    fn theme(_s: Self) -> Theme { .System }
+    fn draw(s: Self, mut v: Page<Msg>)
+    fn on(mut s: Self, msg: Msg, mut cmds: Cmds<Msg>)
+    /// Hand every [[Writing]] the app keeps to `each`, so that they can cut, copy and paste.
+    fn writings(mut s: Self, each: |mut Writing| -> ())
+}
+
+/// Where a part is: the keys from [[root]] down to it.
+@derive(Copy, Eq)
+pub struct Id { priv raw: ui.Id }
+
+/// The page itself. Its keys start here.
+pub fn root() -> Id { Id { raw: ui.key("root") } }
+pub fn Id.child(id: Id, key: str) -> Id { Id { raw: id.raw.child(key) } }
+pub fn Id.index(id: Id, i: u64) -> Id { Id { raw: id.raw.index(i) } }
+
+/// What an app can ask for while it answers a message.
+pub struct Cmds<Msg> { priv c: ui.Cmds<Sent<Msg>>, priv from: ui.Id = ui.Id.none(), priv clip: Option<str> = .None }
+
+pub fn Cmds.focus<Msg>(mut c: Cmds<Msg>, id: Id) { if id.raw != c.from { c.c.focus(id.raw) } }
+/// Sends `msg` once `wait` is over.
+pub fn Cmds.after<Msg>(mut c: Cmds<Msg>, wait: std.time.Duration, move msg: Msg) { c.c.after(wait, Sent<Msg> { msg: .Some(move msg) }) }
+pub fn Cmds.send<Msg>(mut c: Cmds<Msg>, move msg: Msg) { c.c.send(Sent<Msg> { msg: .Some(move msg) }) }
+/// Puts `t` on the clipboard.
+pub fn Cmds.clipboard<Msg>(mut c: Cmds<Msg>, t: str) { c.clip = .Some(t.clone()) }
+pub fn Cmds.quit<Msg>(mut c: Cmds<Msg>) { c.c.quit() }
+
+/// An app, and what its last message wants on the clipboard, which only the run loop can reach.
+pub struct Held<S> { state: S, priv system: Mode = .Light, clip: Option<str> = .None, notes: Vec<Memo> = [] }
+
+/// Keeps the latest word of each part.
+priv fn keep(mut notes: Vec<Memo>, move note: Memo) {
+    let rest: Vec<Memo> = []
+    for n in notes { if n.id != note.id { rest.push(n.clone()) } }
+    if note.on { rest.push(move note) }
+    notes = move rest
+}
+
+impl<S: App<Msg>, Msg: std.Storable> ui.App<Sent<Msg>> for Held<S> {
+    fn draw(h: Held<S>, mut v: ui.View<Sent<Msg>>) { let _ = paint(h, mut v) }
+    fn on(mut h: Held<S>, msg: Sent<Msg>, mut cmds: ui.Cmds<Sent<Msg>>) {
+        if msg.note is .Some(n) { keep(mut h.notes, n.clone()) }
+        if msg.to is .Some(id) { cmds.focus(id) }
+        let .Some(word) = msg.msg else { return }
+        let c = Cmds<Msg> { c: std.mem.replace(mut cmds, ui.Cmds.new<Sent<Msg>>()), from: msg.from }
+        App.on(mut h.state, word, mut c)
+        let Cmds { c: back, clip, .. } = move c
+        cmds = move back
+        if move clip is .Some(t) { h.clip = .Some(move t) }
+    }
+}
+
+/// What the page is drawn with. Only the theme is the app's to choose.
+fn Held.look<S: App<Msg>, Msg>(h: Held<S>) -> Look { Look.new(App.theme(h.state).mode(h.system)) }
+
+/// Draws the page and says whether something on it runs.
+priv fn paint<S: App<Msg>, Msg: std.Storable>(h: Held<S>, mut v: ui.View<Sent<Msg>>) -> bool {
+    let runs = false
+    let look = h.look<S, Msg>()
+    let st = v.style(ui.Style { bg: .Some(look.surface()) })
+    v.stack("root", ui.Box { h: .Fill, style: st }) { mut v =>
+        runs = on_page(mut v, look, h.notes) { mut p =>
+            App.draw(h.state, mut p)
+        }
+    }
+    runs
+}
+
+/// Opens a window on `state` and runs it until it is closed.
+pub fn run<S: App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(title: str, move state: S) -> u8 needs { ui.WindowHost, SystemTheme } {
+    let h = Held<S> { state: move state, system: system_mode() }
+    let r = ui.app.Runner.open<ui.app.Main, Sent<Msg>>()
+    defer r.close()
+    // The engine does not say when the system changes its theme, so the loop wakes to look.
+    r.set_idle_wait_ms(THEME_CHECK_MS)
+    let looked: u64 = 0
+    let (runs, beaten): (bool, u64) = (false, 0)
+    let fresh = true
+    while r.next(
+        mut h,
+        { h, mut sh => sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec {
+            kind: .Standard { initial_size: ui.app.Size.new(1120.0, 780.0), min: .Some(ui.app.Size.new(900.0, 560.0)), toolbar: .Unified {} }
+            theme: h.look<S, Msg>().engine_theme()
+            capacity: 4096
+        }) },
+        { _id, h, mut v => runs = paint(h, mut v) },
+        { mut h, move msg, mut cmds => ui.App.on(mut h, msg, mut cmds) },
+    ) {
+        let host = r.window_handle(ui.app.MAIN)
+        if std.mem.replace(mut h.clip, .None) is .Some(t) { let _ = ui.engine.host_clipboard_write(host, t) }
+        // What runs from the start is only seen to on the second draw.
+        let pasted = fresh
+        fresh = false
+        App.writings(mut h.state) { mut w => if settle_clip(mut w, host) { pasted = true } }
+        let now = r.now_ns()
+        if now >= looked + THEME_CHECK_MS * 1_000_000 {
+            looked = now
+            let system = system_mode()
+            if system != h.system { h.system = system; pasted = true }
+        }
+        // What runs stands still while nobody looks: the window is covered, or another app is in use.
+        let live = runs && (r.window(ui.app.MAIN) is .Some(w) && w.focused) && SystemTheme.is_seen() == 1
+        r.set_idle_wait_ms(if live { BEAT_MS } else { THEME_CHECK_MS })
+        if live && beat(now, mut beaten) { pasted = true }
+        if pasted { r.invalidate(ui.app.MAIN) }
+    }
+    0
+}

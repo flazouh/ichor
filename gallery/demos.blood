@@ -1,0 +1,607 @@
+/// What the live examples hold and how they answer.
+namespace gallery
+
+@derive(Eq)
+pub enum Demo {
+    Check { i: u64 }
+    Secret { ev: fluid.Stroke }
+    Unmask
+    Find { text: str }
+    Size { ev: fluid.NumberEdit }
+    Zone { i: u64 }
+    Branch { i: u64 }
+    Card
+    Alert
+    Found { turn: u64 }
+    Extra { i: u64 }
+    Group { ev: fluid.GroupEdit }
+    Seats { ev: fluid.NumberEdit }
+    Bio { ev: fluid.Stroke }
+    Span { a: f32, b: f32 }
+    Copy { what: u64 }
+    Uncopy { turn: u64 }
+    Drop { ev: fluid.PopupEvent }
+    DropPick { i: u64 }
+    Context { ev: fluid.PopupEvent }
+    ContextPick { i: u64 }
+    Combo { ev: fluid.PopupEvent }
+    ComboPick { i: u64 }
+    Tags { ev: fluid.PopupEvent }
+    TagsPick { i: u64 }
+    Auto { ev: fluid.PopupEvent }
+    AutoPick { i: u64 }
+    Command { ev: fluid.PopupEvent }
+    Cal { ev: fluid.CalEvent }
+    One { ev: fluid.DateEvent }
+    Stay { ev: fluid.DateEvent }
+    Tint { ev: fluid.ColorEvent }
+    Ink { ev: fluid.ColorEvent }
+    Table { ev: fluid.GridEvent }
+    Crumbs { ev: fluid.PopupEvent }
+    Tool { i: u64 }
+    ToolFocus { i: u64 }
+    Contents { i: u64 }
+    Slide { i: u64 }
+    Beat { turn: u64 }
+    Tile { i: u64 }
+    Banner
+    Decide { yes: bool }
+    Say { ev: fluid.Stroke }
+    Unfile { i: u64 }
+    Fold
+    Ask { ev: fluid.AskEvent }
+    AskAgain
+    Queue { ev: fluid.QueueEvent }
+    Rail { ev: fluid.RailEvent }
+    Settings
+    News { ev: fluid.NewsEvent }
+    OpenNews
+    Log { ev: fluid.LogEvent }
+    OpenLog
+    Setting { i: u64 }
+    Section { i: u64 }
+    Toast { status: fluid.Status }
+    Untoast { id: u64 }
+    Advance
+    Held
+    Chat { i: u64 }
+    Suggest { i: u64 }
+    Send { i: u64 }
+    Meter
+    Models { ev: fluid.PopupEvent }
+    ModelPick { i: u64 }
+    Dictate { ev: fluid.DictationEvent }
+    Heard { turn: u64 }
+    Goal { ev: fluid.GoalEvent }
+    Talk { ev: fluid.TalkEvent }
+    Answered
+    Mail { ev: fluid.TalkEvent }
+    Mailed
+    Diff { i: u64, ev: fluid.DiffEvent }
+    Posted { i: u64 }
+    Reviewed { ev: fluid.DiffEvent }
+    /// A press in a formatted text: the description, or the answer.
+    Read { ev: fluid.TextEvent }
+    Unread
+    Sides { i: u64 }
+    Answer { ev: fluid.AnswerEvent }
+    Told { turn: u64 }
+    Session { ev: fluid.SessionEvent }
+    Quote { ev: fluid.QuoteEvent }
+    Turns { ev: fluid.FinderEvent }
+    Stage { at: Option<u64> }
+    Shell { ev: fluid.TerminalEvent }
+    Point
+    Begin { i: u64 }
+    Ended { i: u64 }
+    Mark { i: u64 }
+    Wait
+    Speak
+    Undecide
+    Away
+    None
+}
+
+pub struct Demos {
+    checks: [bool; 3] = [true, false, false]
+    secret: fluid.Writing = fluid.Writing {}
+    unmasked: bool = false
+    find: str = "claude"
+    size: fluid.Number = fluid.Number { value: 18.0 }
+    zone: u64 = 0
+    branch: [bool; 5] = [false, false, true, false, false]
+    carded: bool = true
+    alert: bool = false
+    extra: [bool; 2] = [true, false]
+    name: str = ""
+    team: str = ""
+    seats: fluid.Number = fluid.Number { value: 4.0 }
+    bio: fluid.Writing = fluid.Writing {}
+    low: f32 = 20.0
+    high: f32 = 70.0
+    copied: Option<u64> = .None
+    copy_turn: u64 = 0
+    drop: fluid.Popup = fluid.Popup {}
+    shown: u64 = 0
+    context: fluid.Popup = fluid.Popup {}
+    did: str = "Nothing yet"
+    combo: fluid.Popup = fluid.Popup {}
+    country: Vec<u64> = []
+    tags: fluid.Popup = fluid.Popup {}
+    tag_items: Vec<fluid.MenuItem> = []
+    tagged: Vec<u64> = [0, 2]
+    auto: fluid.Popup = fluid.Popup {}
+    city: str = ""
+    looking: bool = false
+    looked: u64 = 0
+    command: fluid.Popup = fluid.Popup {}
+    cal: fluid.Cal = fluid.Cal { month: 24321 }
+    one: fluid.Dates = fluid.Dates { cal: fluid.Cal { month: 24321 } }
+    stay: fluid.Dates = fluid.Dates { cal: fluid.Cal { month: 24321 } }
+    tint: fluid.Picking = fluid.Picking { color: fluid.Hsv { h: 212.75, s: 1.0, v: 0.941 } }
+    ink: fluid.Picking = fluid.Picking { color: fluid.Hsv { h: 160.0, s: 0.91, v: 0.725 } }
+    rows: Vec<fluid.Row> = []
+    grid: fluid.Grid = fluid.Grid {}
+    still: fluid.Grid = fluid.Grid {}
+    crumbs: fluid.Popup = fluid.Popup {}
+    tools: [bool; 6] = [true, false, false, false, false, false]
+    section: u64 = 1
+    slide: u64 = 0
+    beat: u64 = 0
+    said: Vec<fluid.Said> = [
+        fluid.Said { mine: true, body: "Why does the search test fail?", time: "09:41", files: [fluid.Chip { label: "search.blood" }, fluid.Chip { label: "Failure.png", kind: .Picture }] }
+        fluid.Said { body: "The stemmer drops the last letter of words that end in a double consonant, so “full” becomes “ful” and finds nothing.", time: "09:41" }
+        fluid.Said { mine: true, body: "Can you fix it?", time: "09:42" }
+        fluid.Said { body: "Done. The stemmer keeps both letters now.", time: "09:42" }
+    ]
+    talk: fluid.Talk = fluid.Talk {}
+    mail: Vec<fluid.Said> = [fluid.Said { mine: true, body: "Refresh the session a little earlier then.", time: "10:04", at: .Lost }]
+    mailbox: fluid.Talk = fluid.Talk {}
+    patches: Vec<fluid.Patch> = patches()
+    /// The code that was just copied, and where the last link goes.
+    took: Option<u64> = .None
+    went: str = ""
+    diffs: [fluid.DiffView; 2] = [fluid.DiffView { comments: true }, fluid.DiffView { comments: true }]
+    reviews: Vec<fluid.Thread> = [thread_of(""), thread_of("Outdated")]
+    threads: Vec<Vec<fluid.Thread>> = [threads(), []]
+    tile: u64 = 0
+    banner: bool = true
+    answer: Option<bool> = .None
+    say: fluid.Writing = fluid.Writing {}
+    files: Vec<str> = ["brief.pdf"]
+    sent: Vec<str> = []
+    steps: bool = true
+    ask: fluid.Asking = fluid.Asking {}
+    queue: Vec<fluid.Queued> = []
+    next_id: u64 = 10
+    rail: fluid.Rail = fluid.Rail.new()
+    side: u64 = 1
+    settings: bool = false
+    /// The page of the news that is open.
+    news: Option<u64> = .None
+    log: bool = false
+    /// The changelog was opened before, so nothing in it is new.
+    read: bool = false
+    set: [bool; 4] = [true, false, true, false]
+    settings_at: u64 = 0
+    toasts: fluid.Toasts = fluid.Toasts.new()
+    share: f32 = 0.4
+    held: bool = false
+    folds: [bool; 7] = [false, false, true, false, true, true, false]
+    suggested: Option<u64> = .Some(0)
+    meter: bool = false
+    models: fluid.Popup = fluid.Popup {}
+    model: u64 = 0
+    dictation: fluid.Dictation = .Ready
+    heard: u64 = 0
+    goal: fluid.Goal = goal_of(.Active)
+    draft: fluid.Writing = fluid.Writing {}
+    aiming: bool = false
+    reply: fluid.Reply = .Streaming
+    told: u64 = 0
+    /// How many letters of the answer have come in.
+    out: u64 = 0
+    cited: bool = false
+    rated: Option<bool> = .None
+    box: fluid.SessionBox = fluid.SessionBox {}
+    quote: fluid.Quote = fluid.Quote {}
+    quoted: str = ""
+    finder: fluid.Finder = fluid.Finder { at: 11 }
+    stage: Option<u64> = .None
+    shell: u64 = 0
+    line: fluid.Writing = fluid.Writing {}
+    ran: Vec<fluid.Command> = []
+    lines: Vec<bool> = [false, false, false]
+    point: u64 = 0
+    /// The buttons that are at work.
+    sending: [bool; 2] = [false, false]
+}
+
+const CHECKS: [str; 3] = ["Lint", "Test", "Publish"]
+const SHOWN: [str; 4] = ["All changes", "Mine", "Waiting for review", "Merged"]
+const COUNTRIES: [str; 12] = ["Austria", "Belgium", "Denmark", "Finland", "France", "Germany", "Ireland", "Italy", "Netherlands", "Portugal", "Spain", "Sweden"]
+const CITIES: [str; 8] = ["Amsterdam", "Antwerp", "Athens", "Barcelona", "Berlin", "Bruges", "Brussels", "Budapest"]
+const TOOLS: [str; 6] = ["Bold", "Italic", "Underline", "Link", "Bulleted list", "Numbered list"]
+const CODE: str = "fn main() {\n    let name = \"Fluid\"\n    print(\"Hello from $${name}\")\n}"
+const LOG: str = "warning: 3 packages can be updated\nbuilt gallery.main in 4.2 s and wrote it to /Users/dana/fluid/build/gallery-release-aarch64\n52 passed, 0 failed"
+const WORDS: [str; 4] = ["Thinking", "Reading", "Planning", "Refining"]
+const TODAY: fluid.Day = fluid.Day { y: 2026, m: 10, d: 21 }
+
+pub fn Demos.new() -> Demos {
+    let d = Demos { out: REPLY.len() }
+    d.bio = fluid.Writing.of("Fluid is a set of interface parts for Blood.\nEach one is drawn from the same few tokens.")
+    d.tag_items = [
+        fluid.MenuItem { label: "Design" }, fluid.MenuItem { label: "Docs" }, fluid.MenuItem { label: "Engine" }, fluid.MenuItem { label: "Motion" }
+    ]
+    d.ask = fluid.Asking.of(2)
+    d.secret = fluid.Writing.of("blue whale")
+    d.rows = deploys()
+    d.ran = ran()
+    d.queue = waiting()
+    d
+}
+
+fn deploys() -> Vec<fluid.Row> {
+    [
+        deploy("web", "main", "Ready", .Green, "42"), deploy("api", "main", "Ready", .Green, "118")
+        deploy("docs", "typography", "Building", .Amber, "9"), deploy("worker", "retry-queue", "Failed", .Red, "64")
+        deploy("mail", "main", "Ready", .Green, "31"), deploy("search", "stemming", "Ready", .Green, "207")
+        deploy("billing", "invoices", "Building", .Amber, "55"), deploy("admin", "roles", "Ready", .Green, "73")
+        deploy("cdn", "main", "Ready", .Green, "12"), deploy("events", "batching", "Failed", .Red, "88")
+        deploy("images", "resize", "Ready", .Green, "140"), under("images-eu", "resize", "Ready", .Green, "61"), under("images-us", "resize", "Building", .Amber, "79")
+    ]
+}
+
+priv fn deploy(name: str, branch: str, state: str, hue: fluid.Hue, secs: str) -> fluid.Row {
+    fluid.Row { cells: [name.clone(), branch.clone(), state.clone(), secs.clone(), if secs.len() == 2 { "Frankfurt" } else { "Virginia" }, "a${secs}f${name.len()}c${branch.len()}"], hue }
+}
+
+priv fn under(name: str, branch: str, state: str, hue: fluid.Hue, secs: str) -> fluid.Row { fluid.Row { level: 1, ..deploy(name, branch, state, hue, secs) } }
+
+fn columns() -> Vec<fluid.Column> {
+    [
+        fluid.Column { title: "Service", edits: true }
+        fluid.Column { title: "Branch", edits: true }
+        fluid.Column { title: "State", kind: .Status }
+        fluid.Column { title: "Seconds", w: .Xxs, kind: .Number }
+        fluid.Column { title: "Region", w: .Xxs }
+        fluid.Column { title: "Commit", w: .Xxs }
+    ]
+}
+
+priv fn named_items(names: [str]) -> Vec<fluid.MenuItem> {
+    let out: Vec<fluid.MenuItem> = []
+    for n in names { out.push(fluid.MenuItem { label: n.clone() }) }
+    out
+}
+
+fn actions() -> Vec<fluid.MenuItem> {
+    [
+        fluid.MenuItem { label: "Rename", icon: .Some(.Edit), hue: .Some(.Blue), combo: "mod+r" }
+        fluid.MenuItem { label: "Duplicate", icon: .Some(.Duplicate), hue: .Some(.Purple), combo: "mod+d" }
+        fluid.MenuItem { label: "Move to", icon: .Some(.Folder), disabled: true }
+        fluid.MenuItem { label: "Send to", icon: .Some(.Send), hue: .Some(.Green) }
+        fluid.MenuItem { label: "Delete", icon: .Some(.Delete), danger: true }
+        fluid.MenuItem { label: "Bo Lindqvist", icon: .Some(.User), inside: "Send to" }
+        fluid.MenuItem { label: "Everyone here", icon: .Some(.Users), inside: "Send to" }
+    ]
+}
+
+fn commands() -> Vec<fluid.MenuItem> {
+    [
+        fluid.MenuItem { label: "New project", icon: .Some(.Add), hue: .Some(.Blue), combo: "mod+n", group: "Projects", suggested: true }
+        fluid.MenuItem { label: "Open project", icon: .Some(.Folder), hue: .Some(.Amber), combo: "mod+o", group: "Projects" }
+        fluid.MenuItem { label: "Archive project", icon: .Some(.Archive), hue: .Some(.Orange), group: "Projects" }
+        fluid.MenuItem { label: "Invite someone", icon: .Some(.UserAdd), hue: .Some(.Green), group: "People" }
+        fluid.MenuItem { label: "Change a role", icon: .Some(.Users), hue: .Some(.Teal), group: "People" }
+        fluid.MenuItem { label: "Switch theme", icon: .Some(.Moon), hue: .Some(.Purple), group: "View", suggested: true }
+        fluid.MenuItem { label: "Hide sidebar", icon: .Some(.Sidebar), hue: .Some(.Cyan), group: "View" }
+    ]
+}
+
+fn crumbs() -> Vec<fluid.Crumb> {
+    [
+        fluid.Crumb { label: "Home", icon: .Some(.Home) }, fluid.Crumb { label: "Projects" }, fluid.Crumb { label: "Interface" }
+        fluid.Crumb { label: "Components" }, fluid.Crumb { label: "Breadcrumb" }
+    ]
+}
+
+fn mentions() -> Vec<fluid.Mention> {
+    [
+        fluid.Mention { label: "Bo Lindqvist", detail: "Backend", hue: .Some(.Blue), group: "People" }
+        fluid.Mention { label: "Dana Brooks", detail: "Product", hue: .Some(.Purple), group: "People" }
+        fluid.Mention { label: "session.blood", detail: "server", icon: .Code, hue: .Some(.Orange), group: "Files" }
+        fluid.Mention { label: "review", detail: "Review the changes on this branch", icon: .Terminal, command: true }
+        fluid.Mention { label: "test", detail: "Run the tests", icon: .Terminal, command: true }
+        fluid.Mention { label: "compact", detail: "Shorten the conversation", icon: .Terminal, command: true }
+    ]
+}
+
+fn questions() -> Vec<fluid.Question> {
+    [
+        fluid.Question { title: "Where should this run?", options: ["On this Mac", "In a container", "On the build server"] }
+        fluid.Question { title: "What should it check?", options: ["Types", "Tests", "Pictures"], many: true }
+    ]
+}
+
+fn side_items() -> Vec<fluid.SideItem> {
+    [
+        fluid.SideItem { label: "Search", icon: .Some(.Search), combo: "mod+k" }
+        fluid.SideItem { label: "Inbox", icon: .Some(.Inbox), hue: .Some(.Blue), count: 3 }
+        fluid.SideItem { label: "Interface", icon: .Some(.Layers), hue: .Some(.Purple), group: "Projects" }
+        fluid.SideItem { label: "Website", icon: .Some(.Globe), hue: .Some(.Green), group: "Projects", level: 1 }
+        fluid.SideItem { label: "Archive", icon: .Some(.Archive), hue: .Some(.Orange), group: "Projects" }
+    ]
+}
+
+fn swatches() -> Vec<fluid.Hsv> {
+    // The primary first, then the palette.
+    let out: Vec<fluid.Hsv> = [fluid.Hsv { h: 212.75, s: 1.0, v: 0.941 }]
+    for h in fluid.HUES { if !(h is .Gray) { out.push(h.swatch()) } }
+    move out
+}
+
+pub fn Demos.any_open(d: Demos) -> bool {
+    d.drop.open || d.context.open || d.combo.open || d.tags.open || d.auto.open || d.one.open || d.stay.open || d.ink.open
+        || d.grid.filter.open || d.grid.columns.open || d.grid.views.open || d.grid.menu.open || d.crumbs.open || d.meter || d.models.open
+}
+
+fn Demos.shut(mut d: Demos) {
+    d.drop.open = false
+    d.context.open = false
+    d.combo.open = false
+    d.tags.open = false
+    d.auto.open = false
+    d.ink.open = false
+    d.grid.filter.open = false
+    d.grid.views.open = false
+    d.grid.menu.open = false
+    d.grid.columns.open = false
+    d.crumbs.open = false
+    d.models.open = false
+    d.meter = false
+    let _ = d.one.apply(.Close, one_spec())
+    let _ = d.stay.apply(.Close, stay_spec())
+}
+
+fn cal_spec() -> fluid.CalSpec { fluid.CalSpec { span: true, months: 2, today: .Some(TODAY) } }
+fn one_spec() -> fluid.DateSpec { fluid.DateSpec { cal: fluid.CalSpec { today: .Some(TODAY) }, time: true } }
+fn stay_spec() -> fluid.DateSpec { fluid.DateSpec { end: true, cal: fluid.CalSpec { span: true, today: .Some(TODAY) } } }
+fn seats_spec() -> fluid.NumberSpec { fluid.NumberSpec { min: 1.0, max: 50.0 } }
+fn size_spec() -> fluid.NumberSpec { fluid.NumberSpec { min: 8.0, max: 24.0 } }
+fn grid_spec() -> fluid.GridSpec { fluid.GridSpec { page: 8, carry: true } }
+
+fn Demos.on(mut d: Demos, msg: Demo, mut cmds: fluid.Cmds<Msg>) {
+    match msg {
+        .Check { i } => d.checks[i] = !d.checks[i]
+        .Secret { ev } => d.secret.apply(ev)
+        .Unmask => d.unmasked = !d.unmasked
+        .Find { text: t } => d.find = t.clone()
+        .Size { ev } => d.size.apply(ev, size_spec())
+        .Zone { i } => d.zone = i
+        .Branch { i } => if i == 2 { d.branch[2] = !d.branch[2] } else { d.side = i; cmds.focus(fluid.side_id(fluid.rail_body(rail_at()).child("list"), i)) }
+        .Card => d.carded = !d.carded
+        .Alert => d.alert = !d.alert
+        .Found { turn } => if turn == d.looked { d.looking = false }
+        .Extra { i } => d.extra[i] = !d.extra[i]
+        .Group { ev } => if ev.at == 0 { d.name = ev.text.clone() } else { d.team = ev.text.clone() }
+        .Seats { ev } => d.seats.apply(ev, seats_spec())
+        .Bio { ev } => d.bio.apply(ev)
+        .Span { a, b } => { d.low = a; d.high = b }
+        .Copy { what } => {
+            d.copied = .Some(what)
+            d.copy_turn += 1
+            cmds.clipboard(if what == 0 { "blood add fluid" } else if what == 1 { CODE.clone() } else if what == 2 { LOG.clone() } else { PARTS[std.num.min<u64>(what - 3, PARTS.len() - 1)].info().code })
+            cmds.after(std.time.seconds(2), .Demo(.Uncopy { turn: d.copy_turn }))
+        }
+        .Uncopy { turn } => if turn == d.copy_turn { d.copied = .None }
+        .Drop { ev } => d.drop.apply(ev)
+        .DropPick { i } => { d.shown = i; d.drop.open = false }
+        .Context { ev } => d.context.apply(ev)
+        .ContextPick { i } => { d.did = actions()[i].label.clone(); d.context.open = false }
+        .Combo { ev } => { let opens = ev is .Toggle; d.combo.apply(ev); if opens { cmds.focus(fluid.combobox_field(demo(.Combobox).child("country"))) } }
+        .ComboPick { i } => { d.country = [i]; d.combo.apply(.Close) }
+        .Tags { ev } => {
+            if ev is .Create {
+                let name = d.tags.query.trim().clone()
+                if name != "" { d.tagged.push(d.tag_items.len()); d.tag_items.push(fluid.MenuItem { label: name }) }
+                d.tags.apply(.Type { text: "" })
+            } else {
+                let opens = ev is .Toggle
+                d.tags.apply(ev)
+                if opens { cmds.focus(fluid.combobox_field(demo(.Combobox).child("tags"))) }
+            }
+        }
+        .TagsPick { i } => {
+            let next: Vec<u64> = []
+            let was = false
+            for t in d.tagged { if t == i { was = true } else { next.push(t) } }
+            if !was { next.push(i) }
+            d.tagged = move next
+        }
+        .Auto { ev } => { if ev is .Type { text: t } { d.city = t.clone(); d.looking = true; d.looked += 1; cmds.after(std.time.millis(500), .Demo(.Found { turn: d.looked })) }; d.auto.apply(ev) }
+        .AutoPick { i } => { d.city = CITIES[i].clone(); d.looking = false; d.auto.apply(.Close) }
+        .Command { ev } => {
+            let was = d.command.open
+            d.command.apply(ev)
+            if d.command.open && !was { cmds.focus(fluid.command_field(fluid.root().child("command"))) }
+        }
+        .Cal { ev } => if d.cal.apply(ev, cal_spec()) is .Some(day) { cmds.focus(fluid.day_id(cal_id(), day)) }
+        .One { ev } => if d.one.apply(ev, one_spec()) is .Some(day) { cmds.focus(fluid.day_id(fluid.picker_calendar(demo(.DatePicker).child("one")), day)) }
+        .Stay { ev } => if d.stay.apply(ev, stay_spec()) is .Some(day) { cmds.focus(fluid.day_id(fluid.picker_calendar(demo(.DatePicker).child("stay")), day)) }
+        .Tint { ev } => d.tint.apply(ev)
+        .Ink { ev } => d.ink.apply(ev)
+        .Table { ev } => {
+            let at = ev is .Edit { .. }
+            if ev is .Walk { row, .. } { cmds.focus(fluid.grid_row(grid_id(), row)) }
+            if d.grid.apply(ev, grid_spec(), columns(), d.rows) is .Some(e) { d.rows[e.row].cells[e.col] = e.text.clone() }
+            if at && d.grid.editing is .Some(e) { cmds.focus(fluid.grid_editor(grid_id(), d.grid, e.0, e.1)) }
+        }
+        .Crumbs { ev } => d.crumbs.apply(ev)
+        .Tool { i } => d.tools[i] = !d.tools[i]
+        .ToolFocus { i } => cmds.focus(fluid.tool_id(demo(.Toolbar).child("tools"), i))
+        .Contents { i } => d.section = i
+        .Slide { i } => d.slide = i
+        .Beat { turn } => if turn == d.beat + 1 { d.beat = turn; cmds.after(std.time.seconds(4), .Demo(.Beat { turn: turn + 1 })) }
+        .Tile { i } => d.tile = i
+        .Banner => d.banner = !d.banner
+        .Decide { yes } => d.answer = .Some(yes)
+        .Say { ev } => {
+            if ev is .Submit {
+                let t = d.say.sent()
+                if t != "" { d.queue.push(fluid.Queued { id: d.next_id, text: t }); d.next_id += 1 }
+            } else { d.say.apply(ev) }
+        }
+        .Unfile { .. } => d.files = []
+        .Fold => d.steps = !d.steps
+        .Ask { ev } => d.ask.apply(ev, questions())
+        .AskAgain => d.ask = fluid.Asking.of(2)
+        .Queue { ev } => fluid.queue_apply(mut d.queue, ev)
+        .Rail { ev } => d.rail.apply(ev)
+        .Settings => d.settings = !d.settings
+        .OpenNews => d.news = .Some(0)
+        .News { ev } => d.news = match ev {
+            .Back => .Some((d.news ?? 1).saturating_sub(1))
+            .Next => .Some(std.num.min<u64>((d.news ?? 0) + 1, 2))
+            .Go { page } => .Some(page)
+            .Act | .Close => .None
+        }
+        .OpenLog => d.log = true
+        .Log { ev: _ } => { d.log = false; d.read = true }
+        .Setting { i } => d.set[i] = !d.set[i]
+        .Section { i } => d.settings_at = i
+        .Toast { status } => {
+            let (title, detail) = toast_words(status)
+            let id = d.toasts.push(status, title, detail)
+            cmds.after(std.time.seconds(5), .Demo(.Untoast { id }))
+        }
+        .Untoast { id } => d.toasts.drop(id)
+        .Advance => d.share = if d.share >= 1.0 { 0.0 } else { std.num.min<f32>(d.share + 0.2, 1.0) }
+        .Held => d.held = !d.held
+        .Chat { i } => d.folds[i] = !d.folds[i]
+        .Suggest { i } => d.suggested = .Some(i)
+        .Send { i } => d.suggested = .Some(i)
+        .Meter => d.meter = !d.meter
+        .Models { ev } => { let opens = ev is .Toggle && !d.models.open; d.models.apply(ev); if opens { cmds.focus(fluid.dropdown_field(demo(.Models).child("model"))) } }
+        .ModelPick { i } => { d.model = i; d.models.apply(.Close) }
+        .Dictate { ev } => {
+            d.dictation = match ev { .Start | .Retry => .Listening, .Stop => .Transcribing, .Cancel | .Settings => .Ready }
+            d.heard += 1
+            cmds.after(std.time.millis(if ev is .Stop { 1200 } else { 60 }), .Demo(.Heard { turn: d.heard }))
+        }
+        .Heard { turn } => if turn == d.heard {
+            let wait: Option<i64> = match d.dictation { .Listening => .Some(60), .Transcribing => .Some(1500), _ => .None }
+            if d.dictation is .Transcribing { d.dictation = .Inserted } else if d.dictation is .Inserted { d.dictation = .Ready }
+            d.heard += 1
+            if wait is .Some(ms) { cmds.after(std.time.millis(ms), .Demo(.Heard { turn: d.heard })) }
+        }
+        .Goal { ev } => match ev {
+            .Act => d.goal.state = if d.goal.state is .Paused { .Active } else { .Paused }
+            .Edit => { d.aiming = true; d.draft = fluid.Writing.of(d.goal.aim.clone()) }
+            .Cancel => d.aiming = false
+            .Write { ev: k } => if k is .Submit { d.goal.aim = d.draft.sent(); d.aiming = false } else { d.draft.apply(k) }
+        }
+        .Talk { ev } => {
+            let sends = ev is .Write { ev: k, .. } && k is .Submit && d.talk.editing is .Some(_) && d.talk.words.text.trim() != ""
+            if ev is .Copy { i } { cmds.clipboard(d.said[i].body); cmds.after(std.time.seconds(2), .Demo(.Talk { ev: .Uncopy { turn: d.talk.turn + 1 } })) }
+            d.talk.apply(ev, mut d.said)
+            if sends { cmds.after(std.time.millis(900), .Demo(.Answered)) }
+        }
+        .Answered => if d.said[d.said.len() - 1].mine { d.said.push(fluid.Said { body: "I will take it from there, then.", time: "09:43" }) }
+        .Mail { ev } => {
+            if ev is .Resend { .. } { d.mail[0].at = .Sending; cmds.after(std.time.millis(2500), .Demo(.Mailed)) }
+            if ev is .Copy { i } { cmds.clipboard(d.mail[i].body); cmds.after(std.time.seconds(2), .Demo(.Mail { ev: .Uncopy { turn: d.mailbox.turn + 1 } })) }
+            d.mailbox.apply(ev, mut d.mail)
+        }
+        .Mailed => d.mail[0].at = .Sent
+        .Diff { i, ev } => {
+            if ev is .Copy { cmds.clipboard(d.diffs[i].words(d.patches[i])); cmds.after(std.time.seconds(2), .Demo(.Diff { i, ev: .Uncopy { turn: d.diffs[i].turn + 1 } })) }
+            if ev is .Thread { i: k, ev: .Text { i: c, ev: on } } {
+                d.press(on, d.threads[i][k].said[c].body, mut cmds)
+                if on is .Copy { .. } { cmds.after(std.time.seconds(2), .Demo(.Diff { i, ev: .Thread { i: k, ev: .Uncopy { turn: d.threads[i][k].turn + 1 } } })) }
+            }
+            let sends = ev is .Thread { ev: .Write { ev: .Submit } | .Resend { .. }, .. }
+            let at = fluid.review(mut d.threads[i], ev, d.diffs[i], d.patches[i], TEAM[0], "Now")
+            if at is .Some(k) { cmds.focus(fluid.thread_field(fluid.diff_thread(body_id(.Diff).child("files").child("file-${i}"), k))) }
+            d.diffs[i].apply(ev, d.patches[i])
+            if sends { cmds.after(std.time.millis(900), .Demo(.Posted { i })) }
+        }
+        .Reviewed { ev } => {
+            let at = fluid.review(mut d.reviews, ev, fluid.DiffView {}, d.patches[0], TEAM[0], "Now")
+            if at is .Some(k) { cmds.focus(fluid.thread_field(body_id(.Review).child("threads").child("thread-${k}"))) }
+            for t in 0..d.reviews.len() { for c in 0..d.reviews[t].said.len() { if d.reviews[t].said[c].at is .Sending { d.reviews[t].said[c].at = .Sent } } }
+        }
+        .Posted { i } => for t in 0..d.threads[i].len() {
+            for c in 0..d.threads[i][t].said.len() { if d.threads[i][t].said[c].at is .Sending { d.threads[i][t].said[c].at = .Sent } }
+        }
+        .Read { ev } => d.press(ev, PULL, mut cmds)
+        .Unread => d.took = .None
+        .Sides { i } => for k in 0..2u64 { d.diffs[k].split = i == 1; d.diffs[k].picked = .None }
+        .Answer { ev } => match ev {
+            .Like => d.rated = if d.rated == .Some(true) { .None } else { .Some(true) }
+            .Dislike => d.rated = if d.rated == .Some(false) { .None } else { .Some(false) }
+            .Sources => d.cited = !d.cited
+            .Copy => cmds.clipboard(REPLY)
+            .Text { ev: on } => d.press(on, REPLY, mut cmds)
+            .Retry => d.tell(mut cmds)
+            .Source { .. } | .Fork | .Rewind => {}
+        }
+        .Told { turn } => if turn == d.told {
+            d.out = std.num.min<u64>(d.out + 5, REPLY.len())
+            if d.out == REPLY.len() { d.reply = .Done } else { cmds.after(std.time.millis(80), .Demo(.Told { turn })) }
+        }
+        .Session { ev } => {
+            let sends = ev is .Write { ev: .Submit }
+            let asks = ev is .Reply
+            d.box.apply(ev)
+            if sends { d.box = fluid.SessionBox {} }
+            if asks { cmds.focus(fluid.session_field(demo(.FromSession).child("m"))) }
+        }
+        .Quote { ev } => {
+            if ev is .Add | .Preset { .. } | .Note { ev: .Submit } { d.quoted = d.quote.words(ANSWER); d.quote = fluid.Quote {} } else {
+                let up = ev is .Release
+                d.quote.apply(ev)
+                if up && d.quote.ready() { cmds.focus(fluid.quote_field(demo(.Quote).child("text"))) }
+            }
+        }
+        .Turns { ev } => d.finder.apply(ev)
+        .Stage { at } => d.stage = at
+        .Shell { ev } => match ev {
+            .Tab { i } => d.shell = i
+            .Stop { i } => d.ran[i].at = .Stopped
+            .Earlier { i } => d.lines[i] = !d.lines[i]
+            .Write { ev: k } => if k is .Submit {
+                let t = d.line.sent()
+                if t != "" { d.ran.push(fluid.Command { line: t, took: "0.1s", output: "This is only an example, so nothing ran." }); d.lines.push(false) }
+            } else { d.line.apply(k) }
+        }
+        .Point => d.point = (d.point + 1) % 5
+        .Begin { i } => { d.sending[i] = true; cmds.after(std.time.millis(2500), .Demo(.Ended { i })) }
+        .Ended { i } => d.sending[i] = false
+        .Mark { i } => { d.beat = i; cmds.focus(fluid.row_id(demo(.Mark).child("which"), i)) }
+        .Wait => { d.queue.push(fluid.Queued { id: d.next_id, text: "And one more thing" }); d.next_id += 1 }
+        .Speak => { let mine = !d.said[d.said.len() - 1].mine; d.said.push(fluid.Said { mine, body: if mine { "Can you fix it?" } else { "Done. The stemmer keeps both letters now." }, time: "09:44" }) }
+        .Undecide => d.answer = .None
+        .Away => d.shut()
+        .None => {}
+    }
+}
+
+fn cal_id() -> fluid.Id { demo(.Calendar).child("cal") }
+fn grid_id() -> fluid.Id { demo(.DataTable).child("grid") }
+fn rail_at() -> fluid.Id { body_id(.Sidebar).child("app").child("bar") }
+
+/// Has the answer come in from the start, a few letters at a time.
+fn Demos.press(mut d: Demos, ev: fluid.TextEvent, text: str, mut cmds: fluid.Cmds<Msg>) {
+    match ev {
+        .Open { link } => d.went = fluid.text_link(text, link)
+        .Copy { code } => { cmds.clipboard(fluid.text_code(text, code)); d.took = .Some(code); cmds.after(std.time.seconds(2), .Demo(.Unread)) }
+    }
+}
+
+fn Demos.tell(mut d: Demos, mut cmds: fluid.Cmds<Msg>) {
+    d.told += 1
+    d.out = 0
+    d.reply = .Streaming
+    cmds.after(std.time.millis(80), .Demo(.Told { turn: d.told }))
+}

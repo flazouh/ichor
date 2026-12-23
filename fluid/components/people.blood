@@ -1,0 +1,146 @@
+/// Who did it: a face for everyone who wrote, reviewed or was asked.
+namespace fluid
+
+/// Someone by name. Leave the hue out and the name picks one, the same everywhere. A `bot` is a
+/// rounded square, so nobody takes it for a person. `at` marks how far they are, in the words of
+/// [[Tone]]: `.Done` approved, `.Error` asked for changes, `.Working` is still at it.
+@derive(Eq)
+pub struct Person { name: str, hue: Option<Hue> = .None, bot: bool = false, at: Option<Tone> = .None }
+
+/// How large a face is: beside a line of text, in a row, or at the head of a card.
+@derive(Copy, Eq, Show)
+pub enum FaceSize { Sm, Md, Lg }
+
+fn FaceSize.pt(s: FaceSize) -> f32 { match s { .Sm => 20.0, .Md => 24.0, .Lg => 32.0 } }
+
+priv fn person_hue(p: Person) -> Hue {
+    if p.hue is .Some(h) { return h }
+    let sum: u64 = 7
+    for i in 0..p.name.len() { sum = (sum * 31 + p.name.byte(i).to_u64()) % 1_000_003 }
+    // Gray is the first, and says that someone is away.
+    HUES[1 + sum % (HUES.len() - 1)]
+}
+
+/// The first letters of the first and the last word, as capitals. `most` is 1 or 2.
+priv fn initials(name: str, most: u64) -> str {
+    let (first, last) = ("", "")
+    for w in name.split(" ") {
+        if w == "" { continue }
+        let letter: view str = w[0..after(w, 0)]
+        if first == "" { first = letter.to_owned() } else { last = letter.to_owned() }
+    }
+    capital("${first}${if most > 1 { last } else { "" }}")
+}
+
+priv fn capital(s: str) -> str {
+    let out = ""
+    let large = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    let i: u64 = 0
+    while i < s.len() {
+        let next = after(s, i)
+        let b = s.byte(i)
+        if b >= 97u8 && b <= 122u8 { let k = (b - 97u8).to_u64(); out.push(large[k..k + 1]) } else { out.push(s[i..next]) }
+        i = next
+    }
+    move out
+}
+
+priv fn person_said(p: Person) -> str {
+    match p.at { .None => p.name.clone(), .Some(t) => "${p.name}, ${match t { .Working => "at work", .Warning => "needs attention", .Error => "asked for changes", .Done => "approved", .Stopped => "waiting" }}" }
+}
+
+/// The face itself, with nothing that answers to the pointer. In a stack, where the next one covers
+/// its edge, it is not `alone`: it has one letter and no mark. The colour under it is that of `look`.
+priv fn draw_avatar<Msg>(mut v: Page<Msg>, key: str, p: Person, size: FaceSize, alone: bool, look: Look) {
+    let s = size.pt()
+    let square = match size { .Sm => R_XS, .Md => R_SM, .Lg => R_MD }
+    raw_stack(mut v, key, ui.Box.fixed(s, s)) { mut v =>
+        raw_describe(mut v, 0, person_said(p))
+        let st = raw_style(mut v, if p.bot { ui.Style { bg: .Some(person_hue(p).fill()), radius: square } } else { ui.Style { bg: .Some(person_hue(p).fill()), corners: .Circle } })
+        raw_row(mut v, "face", ui.Box { style: st, align: .Center, justify: .Center, ..ui.Box.fixed(s, s) }) { mut v =>
+            raw_decorative(mut v)
+            draw_text(mut v, "t", initials(p.name, if size is .Sm || !alone { 1 } else { 2 }), if size is .Lg { .Body } else { .Micro }, .Semibold, ON_HUE, look)
+        }
+        if p.at is .Some(t) && alone {
+            // It hangs over the edge on a disc of the surface, which cuts it out of the face.
+            let mark: f32 = if size is .Lg { 14.0 } else { ICON_SM }
+            let from = s - mark + XS
+            let disc = raw_style(mut v, ui.Style { bg: .Some(look.surface()), corners: .Circle })
+            raw_col(mut v, "at", ui.Box { w: .Fixed(s + SM), h: .Fixed(s + SM), pad: ui.Insets { left: from - XXS, top: from - XXS, right: 0.0, bottom: 0.0 } }) { mut v =>
+                raw_decorative(mut v)
+                raw_col(mut v, "disc", ui.Box { style: disc, align: .Center, justify: .Center, ..ui.Box.fixed(mark + XS, mark + XS) }) { mut v => tone_mark(mut v, "mark", t, mark, look) }
+            }
+        }
+    }
+}
+
+/// One person's face. Their name comes up while the pointer rests on it, so it can stand alone.
+pub fn avatar<Msg>(mut v: Page<Msg>, key: str, p: Person, size: FaceSize = .Md) {
+    let look = v.look
+    let s = size.pt()
+    raw_stack(mut v, key, ui.Box.fixed(s, s)) { mut v =>
+        let over = raw_hover_within(mut v, raw_scope_id(v))
+        draw_avatar(mut v, "who", p, size, true, look)
+        shared_tip(mut v, if over { .Some(Tip { at: ui.Rect.new(0.0, 0.0, s, s), text: person_said(p), ix: 0 }) } else { .None }, false, look)
+    }
+    feel(mut v)
+}
+
+/// Several people in little room, each a little over the one before. After `most` faces a number
+/// says how many more there are, and names them under the pointer. What each decided shows under the
+/// pointer only: where it matters, put [[avatar]]s side by side.
+pub fn avatar_stack<Msg>(mut v: Page<Msg>, key: str, people: [Person], most: u64 = 4, size: FaceSize = .Md) {
+    let look = v.look
+    let s = size.pt()
+    let step = s - SM
+    // A number that stands for one face takes the room of that face, so there it is the face.
+    let shown = if people.len() > most + 1 { most } else { people.len() }
+    let rest = people.len() - shown
+    let n = shown + if rest > 0 { 1 } else { 0 }
+    if n == 0 { return }
+    raw_stack(mut v, key, ui.Box.fixed((n - 1).to_f32() * step + s, s)) { mut v =>
+        let id = raw_scope_id(v)
+        let over: Option<u64> = .None
+        for i in 0..n { if raw_hover_within(mut v, id.child("at").index(i).child("one")) { over = .Some(i) } }
+        let ring = raw_style(mut v, ui.Style { bg: .Some(look.surface()), corners: .Circle })
+        for i in 0..n {
+            // Two points of the surface to its left part it from the one before.
+            let side: f32 = if i > 0 { XXS } else { 0.0 }
+            raw_col_at(mut v, "at", i, ui.Box { w: .Hug, h: .Fill, pad: ui.Insets { left: i.to_f32() * step - side, ..ui.Insets.zero() } }) { mut v =>
+                raw_stack(mut v, "one", ui.Box.fixed(s + side, s)) { mut v =>
+                    if i > 0 {
+                        raw_rect(mut v, "ring", ui.Box { style: ring, ..ui.Box.fixed(s, s) })
+                    }
+                    raw_col(mut v, "in", ui.Box { pad: ui.Insets { left: side, ..ui.Insets.zero() } }) { mut v =>
+                        if i < shown { draw_avatar(mut v, "who", people[i], size, false, look) } else { rest_face(mut v, rest, size, look) }
+                    }
+                }
+                feel(mut v)
+            }
+        }
+        let tip: Option<Tip> = .None
+        if over is .Some(i) { tip = .Some(Tip { at: ui.Rect.new(i.to_f32() * step, 0.0, s, s), text: if i < shown { person_said(people[i]) } else { names_from(people, shown) }, ix: i }) }
+        shared_tip(mut v, tip, false, look)
+    }
+}
+
+priv fn rest_face<Msg>(mut v: Page<Msg>, rest: u64, size: FaceSize, look: Look) {
+    let s = size.pt()
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Fill)), corners: .Circle })
+    raw_row(mut v, "rest", ui.Box { style: st, align: .Center, justify: .Center, ..ui.Box.fixed(s, s) }) { mut v =>
+        draw_text(mut v, "t", "+${std.num.min<u64>(rest, 99)}", .Micro, .Semibold, look.ink(), look)
+    }
+}
+
+/// The names from the one at `from` on: three, then how many more.
+priv fn names_from(people: [Person], from: u64) -> str {
+    let out = ""
+    let left = people.len() - from
+    let some = if left > 4 { 3 } else { left }
+    for i in 0..some {
+        if i > 0 { out.push(if i + 1 == left { " and " } else { ", " }) }
+        out.push(people[from + i].name)
+    }
+    if left > some { out.push(" and ${left - some} more") }
+    move out
+}

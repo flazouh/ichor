@@ -1,0 +1,1259 @@
+/// Drives the gallery through real pointer and key input.
+namespace gallery
+
+fn stage(page: Part) -> fluid.Rig<State, Msg> {
+    let s = State {}
+    s.go(page)
+    let h = fluid.Rig.new<State, Msg>(move s, W, 1500.0)
+    h.settle()
+    move h
+}
+
+fn plan_id() -> fluid.Id { demo(.Radio).child("plan") }
+fn notes_id() -> fluid.Id { demo(.CheckboxGroup).child("notes") }
+fn acts_id() -> fluid.Id { demo(.Tooltip).child("acts") }
+
+/// State `i` of a page, counted among those that open nothing.
+fn state_id(p: Part, i: u64) -> fluid.Id { let cols = p.info().cols; body_id(p).child("row-${i / cols}").index(i % cols).child("demo").child("in") }
+
+test "a radio row picks itself and the arrows wrap round" {
+    let h = stage(.Radio)
+    h.click(fluid.row_id(plan_id(), 3))
+    assert h.app.state.plan == 3
+    h.press("down")
+    assert h.app.state.plan == 0
+    h.press("up")
+    assert h.app.state.plan == 3
+}
+
+test "a checkbox flips only itself" {
+    let h = stage(.CheckboxGroup)
+    h.click(fluid.row_id(notes_id(), 1))
+    assert h.app.state.notify[0] && !h.app.state.notify[1] && !h.app.state.notify[2] && !h.app.state.notify[3]
+}
+
+test "rows leave no dead gap between their hit areas" {
+    let h = stage(.Radio)
+    let a = h.spot(fluid.row_id(plan_id(), 0))
+    let b = h.spot(fluid.row_id(plan_id(), 1))
+    assert std.f32.abs(a.y + a.h - b.y) < 0.01
+}
+
+test "the select opens, picks and closes" {
+    let h = stage(.Select)
+    let place = demo(.Select).child("region")
+    h.click(place.child("hit"))
+    assert h.app.state.menu_open
+    h.click(fluid.row_id(place.child("drop").child("float").child("panel").child("menu"), 2))
+    assert !h.app.state.menu_open && h.app.state.place == .Some(2)
+}
+
+test "the slider follows a drag and stops at both ends" {
+    let h = stage(.Slider)
+    let r = h.spot(demo(.Slider).child("radius").child("hit"))
+    let y = r.y + r.h * 0.5
+    h.press_at(r.x + r.w * 0.5, y)
+    assert h.app.state.radius == 12.0
+    h.move_to(r.x + r.w + 400.0, y)
+    assert h.app.state.radius == 24.0
+    h.move_to(r.x - 100.0, y)
+    assert h.app.state.radius == 0.0
+    h.release_at(r.x, y)
+}
+
+test "typing reaches the input" {
+    let h = stage(.Input)
+    h.click(demo(.Input).child("email").child("box").child("field"))
+    h.type_text("a@b.co")
+    assert h.app.state.email == "a@b.co"
+}
+
+test "a tooltip never moves its neighbour" {
+    let h = stage(.Tooltip)
+    let near = acts_id().child("share")
+    let before = h.spot(near).x
+    let r = h.spot(acts_id().child("tip").child("copy"))
+    h.move_to(r.x + 4.0, r.y + 4.0)
+    assert !h.has(acts_id().child("tip").child("drop").child("bubble"))
+    h.settle()
+    assert h.has(acts_id().child("tip").child("drop").child("bubble"))
+    assert h.spot(near).x == before
+}
+
+test "a loading button keeps its label, and grows only to make room for the mark" {
+    let h = stage(.Button)
+    let (rest, busy) = (state_id(.Button, 0).child("w").child("kinds"), state_id(.Button, 5).child("w").child("kinds"))
+    for k in ["p", "s", "g", "d"] {
+        let (a, b) = (h.spot(rest.child(k)), h.spot(busy.child(k)))
+        assert h.spot(busy.child(k).child("face").child("label")).w == h.spot(rest.child(k).child("face").child("label")).w
+        // The second has an icon, and the mark takes its place.
+        assert if k == "s" { b.w == a.w } else { b.w > a.w + 10.0 && b.w < a.w + 24.0 }
+    }
+}
+
+test "a button glides open for the mark and shut again" {
+    let h = stage(.Button)
+    let draft = demo(.Button).child("acts").child("draft")
+    let rest = h.spot(draft).w
+    h.click(draft.child("hit"))
+    let last = rest
+    let steps: u64 = 0
+    for _ in 0..60 {
+        h.frame()
+        let now = h.spot(draft).w
+        assert now >= last - 0.01 && now - last < 4.0
+        if now > last { steps += 1 }
+        last = now
+    }
+    assert steps > 8 && last > rest + 10.0
+    h.app.state.d.sending[1] = false
+    h.redraw()
+    assert h.spot(draft).w == rest
+}
+
+test "Escape closes the dialog" {
+    let h = stage(.Dialog)
+    h.click(demo(.Dialog).child("acts").child("delete").child("hit"))
+    assert h.app.state.asking
+    h.press("esc")
+    assert !h.app.state.asking
+}
+
+test "an arrow past the end of a calendar turns the month and keeps the focus" {
+    let h = stage(.Calendar)
+    let cal = cal_id()
+    h.click(fluid.day_id(cal, fluid.Day { y: 2026, m: 11, d: 30 }))
+    h.settle()
+    h.press("right")
+    h.settle()
+    assert h.app.state.d.cal.month == 24322
+    h.press("enter")
+    assert h.app.state.d.cal.to == .Some(fluid.Day { y: 2026, m: 12, d: 1 })
+}
+
+test "dragging the plane picks a colour and grey keeps its hue" {
+    let h = stage(.ColourPicker)
+    let plane = h.spot(demo(.ColourPicker).child("tint").child("plane").child("hit"))
+    h.press_at(plane.x + plane.w * 0.5, plane.y + plane.h * 0.5)
+    assert std.f64.abs(h.app.state.d.tint.color.s - 0.5) < 0.02 && std.f64.abs(h.app.state.d.tint.color.v - 0.5) < 0.02
+    h.move_to(plane.x - 40.0, plane.y + plane.h * 0.5)
+    h.release_at(plane.x - 40.0, plane.y)
+    assert h.app.state.d.tint.color.s == 0.0 && std.f64.abs(h.app.state.d.tint.color.h - 212.75) < 0.01
+}
+
+test "a dropdown opens, moves with the arrows, picks and closes" {
+    let h = stage(.Dropdown)
+    h.click(demo(.Dropdown).child("shown").child("button").child("hit"))
+    assert h.app.state.d.drop.open
+    h.move_to(5.0, 5.0)
+    h.press("down")
+    h.press("down")
+    h.press("enter")
+    assert !h.app.state.d.drop.open && h.app.state.d.shown == 1
+    h.settle()
+    h.click(demo(.Dropdown).child("shown").child("button").child("hit"))
+    assert h.app.state.d.drop.open
+    h.press("esc")
+    assert !h.app.state.d.drop.open && h.app.state.d.shown == 1
+}
+
+test "the arrows skip a disabled row in a context menu" {
+    let h = stage(.ContextMenu)
+    let area = h.spot(demo(.ContextMenu).child("room").child("area"))
+    assert area.w > 0.0
+    h.app.state.d.context.apply(.OpenAt { x: 40.0, y: 30.0 })
+    h.redraw()
+    h.settle()
+    h.press("down")
+    h.press("down")
+    h.press("down")
+    h.press("down")
+    h.press("enter")
+    assert h.app.state.d.did == "Delete" && !h.app.state.d.context.open
+}
+
+test "a combobox filters what is typed and Enter takes the match" {
+    let h = stage(.Combobox)
+    h.click(demo(.Combobox).child("country").child("in").child("line").child("hit"))
+    h.settle()
+    h.type_text("land")
+    assert h.app.state.d.combo.query == "land"
+    h.press("down")
+    h.press("enter")
+    assert h.app.state.d.country.len() == 1 && COUNTRIES[h.app.state.d.country[0]] == "Ireland"
+}
+
+test "tags can be made up, picked and taken off with Backspace" {
+    let h = stage(.Combobox)
+    h.click(demo(.Combobox).child("tags").child("in").child("line").child("hit"))
+    h.settle()
+    h.type_text("Sound")
+    h.press("enter")
+    h.settle()
+    assert h.app.state.d.tag_items.len() == 5 && h.app.state.d.tagged.len() == 3 && h.app.state.d.tags.query == ""
+    h.press("del")
+    assert h.app.state.d.tagged.len() == 2
+}
+
+test "Tab finishes the word" {
+    let h = stage(.Autocomplete)
+    h.click(demo(.Autocomplete).child("city").child("search").child("field"))
+    h.type_text("bru")
+    assert h.app.state.d.city == "bru" && h.app.state.d.auto.open
+    h.press("tab")
+    assert h.app.state.d.city == "Bruges"
+}
+
+test "the command menu opens from the keyboard, takes typing at once and runs the first match" {
+    let h = stage(.CommandMenu)
+    h.press("mod+k")
+    h.settle()
+    assert h.app.state.d.command.open
+    h.type_text("toast")
+    h.press("enter")
+    assert !h.app.state.d.command.open && h.app.state.page is .Toast
+}
+
+test "the table sorts numbers by value, searches, and keeps an edit in its own row" {
+    let h = stage(.DataTable)
+    h.click(fluid.grid_title(grid_id(), h.app.state.d.grid, 3))
+    let order = h.app.state.d.grid.rows(columns(), h.app.state.d.rows)
+    assert h.app.state.d.rows[order[0]].cells[3] == "9" && h.app.state.d.rows[order[10]].cells[3] == "207"
+    h.settle()
+    h.click(fluid.grid_cell(grid_id(), h.app.state.d.grid, 4, 1))
+    h.settle()
+    h.type_text("-hotfix")
+    h.press("enter")
+    assert h.app.state.d.rows[4].cells[1] == "main-hotfix" && h.app.state.d.grid.editing is .None
+    h.click(grid_id().child("bar").child("find").child("box").child("field"))
+    h.type_text("hotfix")
+    let left = h.app.state.d.grid.rows(columns(), h.app.state.d.rows)
+    assert left.len() == 1 && left[0] == 4
+}
+
+test "a choice in the table survives turning the page" {
+    let h = stage(.DataTable)
+    h.click(grid_id().child("titles").child("head").child("all").child("hit"))
+    assert h.app.state.d.grid.chosen.len() == 8
+    h.click(grid_id().child("foot").child("next").child("hit"))
+    h.settle()
+    assert h.app.state.d.grid.page == 1 && h.app.state.d.grid.chosen.len() == 8
+    h.click(fluid.grid_row(grid_id(), 8))
+    assert h.app.state.d.grid.chosen.len() == 9
+}
+
+test "the arrows walk the toolbar and Space presses the tool" {
+    let h = stage(.Toolbar)
+    let bar = demo(.Toolbar).child("tools")
+    h.click(fluid.tool_id(bar, 1))
+    assert h.app.state.d.tools[1]
+    h.press("right")
+    h.settle()
+    h.press("enter")
+    assert h.app.state.d.tools[2]
+}
+
+test "the contents open under the pointer and a title picks its section" {
+    let h = stage(.Contents)
+    let toc = demo(.Contents).child("toc")
+    let r = h.spot(toc)
+    h.move_to(r.x + 10.0, r.y + r.h * 0.5)
+    h.settle()
+    h.click(fluid.contents_id(toc, 4))
+    assert h.app.state.d.section == 4
+}
+
+test "the sidebar sizes with a drag, shuts past its least width and opens again" {
+    let h = stage(.Sidebar)
+    let edge = h.spot(fluid.rail_id(rail_at()))
+    assert edge.w > 0.0
+    h.press_at(edge.x + 2.0, 300.0)
+    h.move_to(edge.x + 62.0, 300.0)
+    h.settle()
+    assert std.f32.abs(h.app.state.d.rail.width() - 300.0) < 3.0
+    h.move_to(edge.x - 200.0, 300.0)
+    h.settle()
+    assert h.app.state.d.rail.shut
+    h.release_at(edge.x - 200.0, 300.0)
+    h.settle()
+    assert h.app.state.d.rail.shut
+    h.press("[")
+    assert !h.app.state.d.rail.shut
+}
+
+test "questions answer to digits and to the reader's own words" {
+    let h = stage(.Questions)
+    h.press("2")
+    assert h.app.state.d.ask.at == 1 && h.app.state.d.ask.picked[0][0] == 1
+    h.click(demo(.Questions).child("qs").child("ask").child("other").child("field"))
+    h.type_text("Docs 1")
+    assert h.app.state.d.ask.other[1] == "Docs 1" && h.app.state.d.ask.picked[1].len() == 0
+    h.press("enter")
+    assert h.app.state.d.ask.done
+}
+
+test "queued messages open under the pointer, trade places and go away" {
+    let h = stage(.Queue)
+    let q = demo(.Queue).child("queue")
+    let front = h.spot(fluid.queue_id(q, 1))
+    let x = front.x + 60.0
+    h.move_to(x, front.y + 20.0)
+    h.settle()
+    let from = h.spot(fluid.queue_id(q, 1))
+    h.press_at(x, from.y + 20.0)
+    h.move_to(x, from.y - 30.0)
+    h.settle()
+    assert h.app.state.d.queue[0].id == 2 && h.app.state.d.queue[1].id == 1
+    h.release_at(x, from.y - 30.0)
+    h.settle()
+    fluid.queue_apply(mut h.app.state.d.queue, .Remove { id: 1 })
+    assert h.app.state.d.queue.len() == 2
+}
+
+test "a text area takes typing, moves by word and replaces a selection" {
+    let h = stage(.Composer)
+    let area = h.spot(demo(.Composer).child("say").child("text").child("area"))
+    assert area.w > 0.0
+    h.move_to(area.x + 20.0, area.y + 10.0)
+    h.press_at(area.x + 20.0, area.y + 10.0)
+    h.release_at(area.x + 20.0, area.y + 10.0)
+    h.type_text("fix the bug")
+    assert h.app.state.d.say.text == "fix the bug"
+    h.press("alt+shift+left")
+    h.type_text("test")
+    assert h.app.state.d.say.text == "fix the test"
+    h.press("enter")
+    assert h.app.state.d.say.text == "" && h.app.state.d.queue[3].text == "fix the test"
+}
+
+test "Escape closes everything that opens" {
+    let h = stage(.Select)
+    h.click(demo(.Select).child("region").child("hit"))
+    assert h.app.state.menu_open
+    h.press("esc")
+    assert !h.app.state.menu_open
+    let d = stage(.DatePicker)
+    d.click(demo(.DatePicker).child("one").child("hit"))
+    assert d.app.state.d.one.open
+    d.press("esc")
+    assert !d.app.state.d.one.open
+    let c = stage(.ColourPicker)
+    c.click(demo(.ColourPicker).child("ink").child("hit"))
+    assert c.app.state.d.ink.open
+    c.press("esc")
+    assert !c.app.state.d.ink.open
+    let t = stage(.DataTable)
+    t.click(grid_id().child("bar").child("columns").child("button").child("hit"))
+    assert t.app.state.d.grid.columns.open
+    t.press("esc")
+    assert !t.app.state.d.grid.columns.open
+}
+
+test "a menu fades in, rises and grows, and is open within 300 ms" {
+    let h = stage(.Select)
+    let place = demo(.Select).child("region")
+    let float = place.child("drop").child("float")
+    let glass = float.child("under").child("glass")
+    // Twice, because the second opening has the first one's springs to start from.
+    for _ in 0..2 {
+        h.click(place.child("hit"))
+        let (a, y, w) = (h.shown(float), h.spot(float).y, h.spot(glass).w)
+        assert a < 0.35
+        for _ in 0..36 { h.frame() }
+        assert h.shown(float) > 0.98
+        assert y > h.spot(float).y + 2.0 && w < h.spot(glass).w - 10.0
+        assert std.f32.abs(h.spot(glass).w - h.spot(float).w) < 0.5
+        h.press("esc")
+        assert !h.app.state.menu_open
+        h.settle()
+    }
+}
+
+test "a dialog fades in with the dimming behind it" {
+    let h = stage(.Dialog)
+    h.click(demo(.Dialog).child("acts").child("delete").child("hit"))
+    let dim = fluid.root().child("ask-dim")
+    assert h.app.state.asking && h.shown(dim) < 0.35
+    h.settle()
+    assert h.shown(dim) > 0.99
+}
+
+test "a range picker near the right edge opens inside the window" {
+    let h = stage(.DatePicker)
+    let stay = demo(.DatePicker).child("stay")
+    h.click(stay.child("hit"))
+    h.settle()
+    let (panel, field) = (h.spot(stay.child("drop").child("float")), h.spot(stay))
+    assert panel.w > field.w && panel.x > 0.0
+    assert std.f32.abs(panel.x + panel.w - field.x - field.w) < 0.5
+}
+
+/// What is off the scales on every sixth page, from page `at`.
+fn off_scale(theme: fluid.Theme, at: u64) -> str {
+    let found = ""
+    let h = fluid.Rig.new<State, Msg>(State { theme, asking: true }, W, 1200.0)
+    for i in 0..PARTS.len() {
+        if i % 6 != at { continue }
+        h.app.state.go(PARTS[i])
+        h.turn()
+        let own = swatches()
+        own.push(h.app.state.d.tint.color)
+        own.push(h.app.state.d.ink.color)
+        let off = h.strays(own)
+        if off.len() > 0 { found.push("${PARTS[i]} ${theme}: ${off}\n") }
+        h.app.state.asking = false
+    }
+    move found
+}
+
+test "nothing is off the scales, dark pages 1 of 6" { assert off_scale(.Dark, 0) == "" }
+test "nothing is off the scales, dark pages 2 of 6" { assert off_scale(.Dark, 1) == "" }
+test "nothing is off the scales, dark pages 3 of 6" { assert off_scale(.Dark, 2) == "" }
+test "nothing is off the scales, dark pages 4 of 6" { assert off_scale(.Dark, 3) == "" }
+test "nothing is off the scales, dark pages 5 of 6" { assert off_scale(.Dark, 4) == "" }
+test "nothing is off the scales, dark pages 6 of 6" { assert off_scale(.Dark, 5) == "" }
+test "nothing is off the scales, light pages 1 of 6" { assert off_scale(.Light, 0) == "" }
+test "nothing is off the scales, light pages 2 of 6" { assert off_scale(.Light, 1) == "" }
+test "nothing is off the scales, light pages 3 of 6" { assert off_scale(.Light, 2) == "" }
+test "nothing is off the scales, light pages 4 of 6" { assert off_scale(.Light, 3) == "" }
+test "nothing is off the scales, light pages 5 of 6" { assert off_scale(.Light, 4) == "" }
+test "nothing is off the scales, light pages 6 of 6" { assert off_scale(.Light, 5) == "" }
+
+/// The parts of one third whose page lacks something, or shows a state that is empty.
+fn thin_pages(third: u64) -> str {
+    let thin = ""
+    let h = stage(.Overview)
+    for at in 0..PARTS.len() {
+        let p = PARTS[at]
+        if at % 3 != third || p.family() is .None { continue }
+        let it = p.info()
+        if it.states.len() + it.open.len() == 0 || it.good.len() == 0 || it.bad.len() == 0 || it.code == "" { thin.push("${p} ") }
+        h.app.state.go(p)
+        h.turn()
+        for i in 0..it.states.len() { let r = h.spot(state_id(p, i).child("w")); if r.w < 1.0 || r.h < 1.0 { thin.push("${p} ${it.states[i]}, ") } }
+    }
+    move thin
+}
+
+test "every part has a page with its states and advice, 1 of 3" { assert thin_pages(0) == "" }
+test "every part has a page with its states and advice, 2 of 3" { assert thin_pages(1) == "" }
+test "every part has a page with its states and advice, 3 of 3" { assert thin_pages(2) == "" }
+
+test "a row on the left opens its page" {
+    let h = stage(.Button)
+    h.click(fluid.side_id(nav_id(), place_of(.IconButton)))
+    assert h.app.state.page is .IconButton
+}
+
+test "a family on the left shows or hides its pages" {
+    let h = stage(.Button)
+    let at = place_of(.IconButton)
+    assert h.has(fluid.side_id(nav_id(), at))
+    h.click(fluid.side_id(nav_id(), place_of(.Button) - 1))
+    h.settle()
+    assert !h.has(fluid.side_id(nav_id(), at))
+}
+
+test "the search on the left finds a page by its name" {
+    let h = stage(.Overview)
+    h.click(side_at().child("seek").child("box").child("field"))
+    h.type_text("termi")
+    h.settle()
+    h.click(fluid.side_id(side_at().child("list").child("body").child("found"), 0))
+    assert h.app.state.page is .Terminal
+}
+
+test "a state only shows: a click on it does nothing" {
+    let h = stage(.Switch)
+    let r = h.spot(state_id(.Switch, 0).child("w").child("c"))
+    assert r.w > 0.0
+    h.press_at(r.x + r.w - 8.0, r.y + r.h * 0.5)
+    h.release_at(r.x + r.w - 8.0, r.y + r.h * 0.5)
+    assert h.app.state.sound && !h.ringed()
+}
+
+fn push_id(name: str) -> fluid.Id { demo(.Toast).child("acts").child(name).child("hit") }
+
+test "toasts pile up, spread under the pointer and go away" {
+    let h = stage(.Toast)
+    let list = fluid.root().child("toasts")
+    h.click(push_id("info"))
+    h.settle()
+    h.click(push_id("bad"))
+    h.settle()
+    assert h.app.state.d.toasts.len() == 2
+    let near = h.spot(fluid.toast_id(list, 1)).y
+    let front = h.spot(fluid.toast_id(list, 2))
+    assert front.y - near < 12.0
+    h.move_to(front.x + 4.0, front.y + 4.0)
+    h.settle()
+    assert h.spot(fluid.toast_id(list, 2)).y - h.spot(fluid.toast_id(list, 1)).y > 40.0
+    h.click(fluid.toast_id(list, 1))
+    assert h.app.state.d.toasts.len() == 1
+}
+
+test "a toast leaves on its own only by its own id" {
+    let t = fluid.Toasts.new()
+    let a = t.push(.Info, "One", "")
+    let b = t.push(.Info, "Two", "")
+    t.drop(a)
+    t.drop(a)
+    assert a != b && t.len() == 1
+}
+
+test "a tool call opens to its output and shuts again" {
+    let h = stage(.ToolCall)
+    let call = demo(.ToolCall).child("calls").child("call-2")
+    let next = demo(.ToolCall).child("calls").child("call-3")
+    let open = h.spot(next).y - h.spot(call).y
+    h.click(fluid.call_id(call))
+    h.settle()
+    assert std.f32.abs(h.spot(next).y - h.spot(call).y - 28.0) < 0.5
+    assert open > 100.0
+}
+
+test "tab moves through the suggestions and wraps" {
+    let h = stage(.Suggestions)
+    for want in [1u64, 2, 3, 0] { h.press("tab"); assert h.app.state.d.suggested == .Some(want) }
+}
+
+test "the bar fills as the work moves on" {
+    let h = stage(.Progress)
+    h.click(demo(.Progress).child("go").child("hit"))
+    assert std.f32.abs(h.app.state.d.share - 0.6) < 0.001
+}
+
+test "the ring shows after a key and never after a click" {
+    let h = stage(.Tabs)
+    let views = demo(.Tabs).child("views")
+    h.click(fluid.row_id(views, 1))
+    h.settle()
+    assert h.app.state.view_ix == 1 && !h.ringed()
+    h.press("right")
+    h.settle()
+    assert h.app.state.view_ix == 2 && h.ringed()
+    h.click(fluid.row_id(views, 0))
+    h.settle()
+    assert !h.ringed()
+}
+
+test "the arrows walk the rows, X picks, Shift reaches and Escape lets go" {
+    let h = stage(.DataTable)
+    h.click(fluid.grid_row(grid_id(), 0))
+    h.press("down")
+    h.press("x")
+    assert h.app.state.d.grid.chosen.len() == 2
+    h.press("shift+down")
+    h.press("shift+down")
+    h.settle()
+    assert h.app.state.d.grid.chosen.len() == 4 && h.has(grid_id().child("foot").child("bar"))
+    h.press("esc")
+    assert h.app.state.d.grid.chosen.len() == 0
+}
+
+test "a filter shows as a chip that takes it off" {
+    let h = stage(.DataTable)
+    h.app.state.d.grid.only = ["Failed"]
+    h.redraw()
+    assert h.app.state.d.grid.rows(columns(), h.app.state.d.rows).len() < 11
+    h.click(grid_id().child("only").index(2).child("off").child("hit"))
+    assert h.app.state.d.grid.only.len() == 0
+}
+
+fn say_id() -> fluid.Id { demo(.Composer).child("say") }
+
+test "an at sign lists people, and the pick is one piece" {
+    let h = stage(.Composer)
+    h.app.state.d.say.focused = true
+    h.click(say_id().child("text").child("area"))
+    h.type_text("Ask @b")
+    h.settle()
+    assert h.has(say_id().child("mentions").child("rows").index(0))
+    h.press("tab")
+    assert h.app.state.d.say.text == "Ask @Bo Lindqvist " && h.app.state.d.say.pieces.len() == 1
+    h.press("backspace")
+    h.press("backspace")
+    assert h.app.state.d.say.text == "Ask " && h.app.state.d.say.pieces.len() == 0
+}
+
+test "Up brings back what was sent and Down clears it" {
+    let h = stage(.Composer)
+    h.click(say_id().child("text").child("area"))
+    h.type_text("First")
+    h.press("enter")
+    h.type_text("Second")
+    h.press("enter")
+    h.press("up")
+    assert h.app.state.d.say.text == "Second"
+    h.press("up")
+    assert h.app.state.d.say.text == "First"
+    h.press("down")
+    h.press("down")
+    assert h.app.state.d.say.text == ""
+}
+
+test "a secret shows dots and still edits the right letter" {
+    let h = stage(.Secret)
+    h.click(demo(.Secret).child("pass").child("box").child("area"))
+    h.press("end")
+    h.press("left")
+    h.press("backspace")
+    assert h.app.state.d.secret.text == "blue whae"
+}
+
+test "the value of a slider can be typed, and Escape drops it" {
+    let h = stage(.Slider)
+    let me = demo(.Slider).child("radius").child("end").child("open")
+    h.click(me.child("press"))
+    h.settle()
+    h.press("mod+a")
+    h.type_text("9")
+    h.press("enter")
+    h.settle()
+    assert h.app.state.radius == 9.0 && !h.has(me.child("field"))
+    h.click(me.child("press"))
+    h.settle()
+    h.type_text("3")
+    h.press("esc")
+    h.settle()
+    assert h.app.state.radius == 9.0 && !h.has(me.child("field"))
+}
+
+test "a number is dragged from its figure and typed after a click" {
+    let h = stage(.Number)
+    let box = demo(.Number).child("size").child("box")
+    let r = h.spot(box.child("grab").child("r"))
+    h.press_at(r.x + 10.0, r.y + 10.0)
+    h.move_to(r.x + 22.0, r.y + 10.0)
+    h.release_at(r.x + 22.0, r.y + 10.0)
+    assert h.app.state.d.size.value == 21.0
+    h.settle()
+    h.click(box.child("grab").child("r"))
+    h.settle()
+    assert !h.has(box.child("grab"))
+    h.press("mod+a")
+    h.type_text("12")
+    h.press("enter")
+    assert h.app.state.d.size.value == 12.0
+}
+
+test "End takes the focus to the last box and Space ticks it" {
+    let h = stage(.CheckboxGroup)
+    h.click(fluid.row_id(notes_id(), 0))
+    let was = h.app.state.notify[3]
+    h.press("end")
+    h.press("space")
+    assert h.app.state.notify[3] != was
+}
+
+test "the fold in a breadcrumb opens under a resting pointer and shuts after it" {
+    let h = stage(.Breadcrumb)
+    let fold = demo(.Breadcrumb).child("mid").child("way").child("steps").child("more").child("b")
+    h.point(fold.child("hit"))
+    h.settle()
+    assert h.has(fold.child("drop")) && !h.app.state.d.crumbs.open
+    h.move_to(5.0, 5.0)
+    h.settle()
+    assert !h.has(fold.child("drop"))
+}
+
+test "a shut sidebar comes out while the pointer rests on the edge" {
+    let h = stage(.Sidebar)
+    h.press("[")
+    h.settle()
+    let row = fluid.side_id(fluid.rail_peek(rail_at()).child("list"), 1)
+    assert !h.has(row)
+    h.point(fluid.rail_id(rail_at()))
+    h.settle()
+    assert h.has(row) && h.app.state.d.rail.shut
+    h.click(row)
+    assert h.app.state.d.side == 1
+}
+
+test "a row of the sidebar shuts over the rows it holds and the arrows step past them" {
+    let h = stage(.Sidebar)
+    let list = fluid.rail_body(rail_at()).child("list")
+    assert h.has(fluid.side_id(list, 3))
+    h.click(fluid.side_id(list, 2))
+    h.settle()
+    assert !h.has(fluid.side_id(list, 3))
+    h.click(fluid.side_id(list, 4))
+    h.press("up")
+    h.settle()
+    assert !h.has(fluid.side_id(list, 3))
+}
+
+test "a notice closes its room and leaves nothing" {
+    let h = stage(.Notice)
+    let at = demo(.Notice)
+    let was = h.spot(at.child("again")).y
+    h.click(at.child("room").child("info").child("bar").child("face").child("actions").index(1).child("b").child("hit"))
+    h.settle()
+    assert !h.has(at.child("room").child("info")) && h.spot(at.child("again")).y < was - 40.0
+}
+
+test "a row opens a list beside it, from the keyboard and under the pointer" {
+    let h = stage(.ContextMenu)
+    h.app.state.d.context.apply(.OpenAt { x: 40.0, y: 30.0 })
+    h.redraw()
+    for _ in 0..3u64 { h.press("down") }
+    h.press("right")
+    h.press("down")
+    h.press("enter")
+    assert h.app.state.d.did == "Everyone here"
+    h.app.state.d.context.apply(.OpenAt { x: 40.0, y: 30.0 })
+    h.redraw()
+    let menu = demo(.ContextMenu).child("room").child("area").child("at").child("point").child("drop").child("float").child("panel").child("menu")
+    h.point(fluid.row_id(menu, 3))
+    h.settle()
+    h.click(fluid.beside_id(menu, 3, 0))
+    assert h.app.state.d.did == "Bo Lindqvist"
+}
+
+test "the arrows of a combobox go through its field" {
+    let h = stage(.Combobox)
+    h.click(demo(.Combobox).child("country").child("in").child("line").child("hit"))
+    h.settle()
+    h.move_to(5.0, 5.0)
+    h.type_text("land")
+    h.press("up")
+    h.press("up")
+    h.press("enter")
+    assert COUNTRIES[h.app.state.d.country[0]] == "Netherlands"
+}
+
+test "the command menu leads with what it suggests and keeps the row the pointer left" {
+    let h = stage(.CommandMenu)
+    h.press("mod+k")
+    h.settle()
+    let menu = fluid.root().child("command").child("centre").child("float").child("panel").child("menu").child("list").child("menu")
+    h.point(fluid.row_id(menu, 1))
+    h.settle()
+    h.move_to(5.0, 5.0)
+    h.settle()
+    h.press("enter")
+    assert h.app.state.page is .Colour
+}
+
+test "Escape before the second pick brings the old range back" {
+    let h = stage(.Calendar)
+    let (a, b, c) = (fluid.Day { y: 2026, m: 10, d: 6 }, fluid.Day { y: 2026, m: 11, d: 4 }, fluid.Day { y: 2026, m: 10, d: 20 })
+    h.click(fluid.day_id(cal_id(), a))
+    h.click(fluid.day_id(cal_id(), b))
+    h.click(fluid.day_id(cal_id(), c))
+    assert h.app.state.d.cal.to is .None
+    h.press("esc")
+    assert h.app.state.d.cal.from == .Some(a) && h.app.state.d.cal.to == .Some(b)
+}
+
+test "a month slides in and lands in the place of the old one" {
+    let h = stage(.Calendar)
+    let first = h.spot(fluid.day_id(cal_id(), fluid.Day { y: 2026, m: 11, d: 2 }))
+    let x = h.spot(cal_id()).x
+    h.click(cal_id().child("turn").child("next").child("hit"))
+    h.frame()
+    let mid = h.spot(fluid.day_id(cal_id(), fluid.Day { y: 2026, m: 11, d: 2 })).x
+    assert mid < first.x && mid > x
+    h.settle()
+    assert std.f32.abs(h.spot(fluid.day_id(cal_id(), fluid.Day { y: 2026, m: 11, d: 2 })).x - x) < 0.5
+}
+
+test "a single pick stays long enough to be seen" {
+    let h = stage(.DatePicker)
+    let spec = fluid.DateSpec {}
+    let s = fluid.Dates { cal: fluid.Cal { month: 24321 } }
+    let _ = s.apply(.Toggle, spec)
+    let _ = s.apply(.In { ev: .Pick { day: fluid.Day { y: 2026, m: 10, d: 6 } } }, spec)
+    assert !s.open && s.landed
+    let stay = demo(.DatePicker).child("stay")
+    h.click(stay.child("hit"))
+    h.settle()
+    h.click(fluid.day_id(fluid.picker_calendar(stay), fluid.Day { y: 2026, m: 10, d: 6 }))
+    h.click(fluid.day_id(fluid.picker_calendar(stay), fluid.Day { y: 2026, m: 10, d: 9 }))
+    assert !h.app.state.d.stay.open && h.has(stay.child("drop"))
+    h.settle()
+    assert !h.has(stay.child("drop"))
+}
+
+test "drawing the page of a working assistant stays well inside a frame" {
+    let h = stage(.Composer)
+    // The quickest of many, so that a busy machine does not fail it.
+    let best: u64 = 1_000_000_000
+    for _ in 0..200 {
+        let from = std.perf.now_ns()
+        h.frame()
+        best = std.num.min<u64>(best, std.perf.now_ns() - from)
+    }
+    assert best < 8_000_000
+}
+
+test "a new message makes room for itself and the older ones slide up" {
+    let h = stage(.Chat)
+    let said = demo(.Chat).child("said")
+    let was = h.spot(said).h
+    h.app.state.d.said.push(fluid.Said { mine: true, body: "Fix it, then." })
+    h.draw_once()
+    let first = h.spot(said).h
+    h.settle()
+    assert first < was + 20.0 && h.spot(said).h > was + 40.0
+}
+
+test "rows open under a row, are carried, and a step back undoes it" {
+    let h = stage(.DataTable)
+    let table = grid_id()
+    h.click(fluid.grid_row(table, 0))
+    h.press("alt+down")
+    h.settle()
+    assert listed(h.app.state)[0] == 1 && listed(h.app.state)[1] == 0
+    let first = h.spot(fluid.grid_row(table, 1))
+    h.press_at(first.x + 10.0, first.y + 10.0)
+    h.move_to(first.x + 10.0, first.y + 40.0)
+    h.move_to(first.x + 10.0, first.y + 70.0)
+    h.settle()
+    h.release_at(first.x + 10.0, first.y + 70.0)
+    h.settle()
+    assert listed(h.app.state)[2] == 1
+    h.click(table.child("bar").child("undo").child("hit"))
+    assert listed(h.app.state)[0] == 1
+    h.click(table.child("bar").child("undo").child("hit"))
+    assert listed(h.app.state)[0] == 0
+    assert listed(h.app.state).len() == 11
+    h.app.state.d.grid.open = [10]
+    h.redraw()
+    assert listed(h.app.state).len() == 13
+}
+
+test "a column is moved by its title, sized by its edge and pinned from its menu" {
+    let h = stage(.DataTable)
+    let table = grid_id()
+    let title = h.spot(fluid.grid_title(table, h.app.state.d.grid, 0))
+    let (x, y) = (title.x + 20.0, title.y + 10.0)
+    h.press_at(x, y)
+    h.move_to(x + 30.0, y)
+    h.move_to(x + title.w + 8.0, y)
+    h.settle()
+    h.release_at(x + title.w + 8.0, y)
+    h.settle()
+    assert h.app.state.d.grid.cols[0] == 1 && h.app.state.d.grid.cols[1] == 0 && h.app.state.d.grid.sort is .None
+    let branch = h.spot(fluid.grid_title(table, h.app.state.d.grid, 1))
+    let edge = branch.x + branch.w - 4.0
+    h.press_at(edge, y)
+    h.move_to(edge + 100.0, y)
+    h.move_to(edge + 200.0, y)
+    h.release_at(edge + 200.0, y)
+    h.settle()
+    assert std.f32.abs(h.spot(fluid.grid_title(table, h.app.state.d.grid, 1)).w - branch.w - 200.0) < 1.0
+    h.click(fluid.grid_title(table, h.app.state.d.grid, 0))
+    h.press("shift+f10")
+    assert h.app.state.d.grid.menu.open && h.app.state.d.grid.spot == .Title { col: 0 }
+    tell(mut h.app.state, .TitleAct { item: 2 })
+    h.redraw()
+    let still = h.spot(fluid.grid_title(table, h.app.state.d.grid, 0)).x
+    let was = h.spot(fluid.grid_title(table, h.app.state.d.grid, 2)).x
+    tell(mut h.app.state, .Slide { to: 40.0 })
+    h.redraw()
+    assert h.spot(fluid.grid_title(table, h.app.state.d.grid, 0)).x == still
+    assert h.spot(fluid.grid_title(table, h.app.state.d.grid, 2)).x == was - 40.0
+}
+
+test "a view that was kept comes back, and the menu of a row opens on it" {
+    let h = stage(.DataTable)
+    h.app.state.d.grid.only = ["Failed"]
+    tell(mut h.app.state, .View { at: 0 })
+    assert h.app.state.d.grid.saved[0].name == "Failed"
+    tell(mut h.app.state, .View { at: 2 })
+    assert h.app.state.d.grid.only.len() == 0
+    tell(mut h.app.state, .View { at: 0 })
+    assert h.app.state.d.grid.only.len() == 1
+    tell(mut h.app.state, .Undo)
+    h.redraw()
+    h.click(fluid.grid_row(grid_id(), 3))
+    h.press("shift+f10")
+    h.settle()
+    assert h.app.state.d.grid.menu.open && h.app.state.d.grid.spot == .Row { row: 3 }
+}
+
+fn listed(s: State) -> Vec<u64> { s.d.grid.rows(columns(), s.d.rows) }
+fn tell(mut s: State, ev: fluid.GridEvent) { let _ = s.d.grid.apply(ev, grid_spec(), columns(), s.d.rows) }
+
+test "a finished answer has no faint letters left" {
+    let h = stage(.Answer)
+    // The letters that still fade in are drawn apart, each in a row of its own.
+    let last = state_id(.Answer, 1).child("w").child("t").child("body").index(4).child("words").child("set").child("lines").index(0).child("bit").index(0).child("t")
+    assert h.has(last.child("t"))
+    for i in 0..60u64 { assert !h.has(last.child("new").index(i)) }
+}
+
+test "the card of the message finder stands on glass" {
+    let h = stage(.Finder)
+    let id = demo(.Finder).child("find")
+    h.point(fluid.finder_id(id))
+    h.settle()
+    h.settle()
+    let card = fluid.finder_card(id)
+    assert h.spot(card).h > 40.0 && h.spot(card.child("under").child("glass")).h > 40.0
+}
+
+test "a goal pauses, goes on and is written again" {
+    let h = stage(.Goal)
+    let goal = body_id(.Goal).child("goal").child("head")
+    h.click(goal.child("act").child("hit"))
+    assert h.app.state.d.goal.state is .Paused
+    h.click(goal.child("act").child("hit"))
+    assert h.app.state.d.goal.state is .Active
+}
+
+fn said_id(i: u64) -> fluid.Id { fluid.message_id(demo(.Chat).child("said"), i) }
+
+test "a press in a message puts the caret where it landed, and sending it drops what came after" {
+    let h = stage(.Chat)
+    let field = h.spot(fluid.message_field(said_id(0)))
+    h.press_at(field.x + 14.0, field.y + field.h * 0.5)
+    h.release_at(field.x + 14.0, field.y + field.h * 0.5)
+    h.settle()
+    assert h.app.state.d.talk.editing == .Some(0) && h.app.state.d.talk.words.caret == 0
+    h.type_text("So, ")
+    h.press("enter")
+    assert h.app.state.d.said.len() == 1 && h.app.state.d.said[0].body == "So, Why does the search test fail?"
+    assert h.app.state.d.talk.editing is .None
+}
+
+test "the padding of a message opens it too, and Escape leaves it as it was" {
+    let h = stage(.Chat)
+    let bubble = h.spot(said_id(2).child("said").child("bubble"))
+    h.press_at(bubble.x + bubble.w - 4.0, bubble.y + bubble.h * 0.5)
+    h.release_at(bubble.x + bubble.w - 4.0, bubble.y + bubble.h * 0.5)
+    h.settle()
+    assert h.app.state.d.talk.editing == .Some(2)
+    h.type_text("x")
+    h.press("esc")
+    assert h.app.state.d.talk.editing is .None && h.app.state.d.said.len() == 4 && h.app.state.d.said[2].body == "Can you fix it?"
+}
+
+test "a message is copied, and a rewind drops what came after it" {
+    let h = stage(.Chat)
+    // The row comes in under the pointer.
+    h.point(fluid.message_act(said_id(1), 0))
+    h.settle()
+    h.click(fluid.message_act(said_id(1), 0))
+    assert h.app.state.d.talk.copied == .Some(1)
+    // Nothing came after the last one.
+    assert h.has(fluid.message_act(said_id(3), 1)) && !h.has(fluid.message_act(said_id(3), 2))
+    h.click(fluid.message_act(said_id(1), 2))
+    assert h.app.state.d.said.len() == 2
+}
+
+test "the terminal runs what is typed and stops what runs" {
+    let h = stage(.Terminal)
+    let term = body_id(.Terminal).child("term")
+    h.click(fluid.terminal_stop(term, 2))
+    assert h.app.state.d.ran[2].at is .Stopped
+    h.click(fluid.terminal_field(term))
+    h.type_text("blood fmt")
+    h.press("enter")
+    assert h.app.state.d.ran.len() == 4 && h.app.state.d.ran[3].line == "blood fmt"
+}
+
+test "a shown file opens large and Escape closes it" {
+    let h = stage(.ShownFile)
+    h.click(fluid.shown_id(demo(.ShownFile).child("file")))
+    assert h.app.state.d.stage is .Some(_)
+    h.press("esc")
+    assert h.app.state.d.stage is .None
+}
+
+test "a session is answered where its message stands" {
+    let h = stage(.FromSession)
+    let m = demo(.FromSession).child("m")
+    if !h.app.state.d.box.open { h.click(fluid.session_id(m)); h.settle(); h.settle() }
+    // The button leaves the caret in the field, so nothing else is pressed before typing.
+    h.click(fluid.session_reply(m))
+    h.settle()
+    h.settle()
+    h.type_text("Yes")
+    h.press("enter")
+    assert !h.app.state.d.box.replying
+}
+
+test "no two parts of a family share an icon" {
+    let twice = ""
+    for a in PARTS { for b in PARTS { if a.ix() < b.ix() && a.family() == b.family() && a.icon() == b.icon() { twice.push("${a} ${b}, ") } } }
+    assert twice == ""
+}
+
+/// The news open on page `at`, over a page that has nothing moving on it.
+fn newsroom(at: u64) -> fluid.Rig<State, Msg> { let h = stage(.Corners); h.app.state.d.news = .Some(at); h.turn(); move h }
+fn news_at() -> fluid.Id { fluid.news_foot(fluid.root().child("news")) }
+
+test "the news turns by button, key and dot, and keeps its height" {
+    let h = newsroom(0)
+    let foot = news_at()
+    assert !h.has(foot.child("back")) && !h.has(foot.child("act"))
+    let at = h.spot(foot).y
+    h.click(foot.child("next").child("hit"))
+    h.turn()
+    assert h.app.state.d.news == .Some(1) && h.spot(foot).y == at
+    h.press("right")
+    h.turn()
+    assert h.app.state.d.news == .Some(2) && h.has(foot.child("act")) && !h.has(foot.child("next")) && h.spot(foot).y == at
+    h.press("right")
+    assert h.app.state.d.news == .Some(2)
+    h.press("left")
+    assert h.app.state.d.news == .Some(1)
+    h.turn()
+    h.click(foot.child("dots").index(0).child("b").child("hit"))
+    assert h.app.state.d.news == .Some(0)
+}
+
+test "the news closes on its last button and on Escape" {
+    let h = newsroom(2)
+    h.click(news_at().child("act").child("hit"))
+    h.turn()
+    assert h.app.state.d.news is .None && !h.has(news_at())
+    h.app.state.d.news = .Some(0)
+    h.turn()
+    assert h.app.state.d.news == .Some(0) && h.has(news_at())
+    h.press("esc")
+    assert h.app.state.d.news is .None
+}
+
+test "the changelog closes on Escape, and what was unread is read after that" {
+    let h = stage(.Changelog)
+    let open = demo(.Changelog).child("acts").child("open").child("hit")
+    let fresh = fluid.log_id(fluid.root().child("log")).child("list").child("body").index(0).child("head").child("fresh")
+    h.click(open)
+    h.turn()
+    assert h.app.state.d.log && h.has(fresh)
+    h.press("esc")
+    h.turn()
+    assert !h.app.state.d.log && h.app.state.d.read
+    h.click(open)
+    h.turn()
+    assert h.app.state.d.log && !h.has(fresh)
+}
+
+test "the theme follows the system until someone picks one" {
+    let h = stage(.Corners)
+    assert h.app.state.theme is .System && h.mode() is .Light
+    h.set_system(.Dark)
+    assert h.mode() is .Dark
+    h.app.state.theme = .Light
+    h.redraw()
+    assert h.mode() is .Light
+    h.set_system(.Light)
+    h.app.state.theme = .Dark
+    h.redraw()
+    assert h.mode() is .Dark
+}
+
+test "a pressed button gives up one point on every side" {
+    let button = stage(.Button)
+    let list = stage(.Dropdown)
+    for (h, id) in [(button, demo(.Button).child("acts").child("draft")), (list, demo(.Dropdown).child("shown").child("button"))] {
+        let full = h.spot(id.child("full"))
+        let held = h.spot(id.child("held").child("r"))
+        assert full.w > 2.0 && held.x == full.x + 1.0 && held.y == full.y + 1.0
+        assert held.w == full.w - 2.0 && held.h == full.h - 2.0
+    }
+}
+
+test "what comes in under the pointer does so over plain text" {
+    let h = stage(.Output)
+    let log = demo(.Output).child("log")
+    h.point(log)
+    h.settle()
+    assert h.shown(log.child("corner")) > 0.9
+    h.click(log.child("corner").child("copy").child("hit"))
+    assert h.app.state.d.copied == .Some(2)
+}
+
+fn file_id(i: u64) -> fluid.Id { body_id(.Diff).child("files").child("file-${i}") }
+
+/// Presses line `n` of the drawing, from 0, `x` in from its left edge.
+fn press_line(mut h: fluid.Rig<State, Msg>, n: u64, x: f32) {
+    let at = h.spot(fluid.diff_body(file_id(0)))
+    h.press_at(at.x + x, at.y + (n.to_f32() + 0.5) * 17.0)
+}
+
+test "lines of a diff are picked by a drag, copied, and let go of" {
+    let h = stage(.Diff)
+    press_line(mut h, 5, 200.0)
+    let at = h.spot(fluid.diff_body(file_id(0)))
+    h.move_to(at.x + 200.0, at.y + 7.5 * 17.0)
+    h.release_at(at.x + 200.0, at.y + 7.5 * 17.0)
+    h.settle()
+    assert h.app.state.d.diffs[0].picked == .Some(fluid.Picked { from: 5, to: 7 }) && !h.app.state.d.diffs[0].held
+    assert h.app.state.d.diffs[0].words(h.app.state.d.patches[0]).starts_with("const TTL: u64 = 60\nconst TTL: u64 = 3600\n///")
+    h.click(fluid.diff_act(file_id(0), "copy"))
+    assert h.app.state.d.diffs[0].copied
+    h.click(fluid.diff_act(file_id(0), "off"))
+    assert h.app.state.d.diffs[0].picked is .None
+}
+
+test "side by side a pick keeps to its side, and the arrows and Escape work on it" {
+    let h = stage(.Diff)
+    h.app.state.d.diffs[0].split = true
+    h.redraw()
+    press_line(mut h, 5, 200.0)
+    h.release_at(0.0, 0.0)
+    h.press("shift+down")
+    let d = h.app.state.d.diffs[0].clone()
+    assert d.picked == .Some(fluid.Picked { from: 5, to: 9, side: .Removed })
+    assert d.words(h.app.state.d.patches[0]) == "const TTL: u64 = 60\n"
+    h.press("esc")
+    assert h.app.state.d.diffs[0].picked is .None
+}
+
+test "a fold of a diff opens to its lines, and the name folds the file away" {
+    let h = stage(.Diff)
+    let was = h.spot(file_id(0)).h
+    h.click(fluid.diff_fold(file_id(0), 12))
+    h.settle()
+    // Nineteen lines came in and the bar went.
+    let now = h.spot(file_id(0)).h
+    assert now > was + 19.0 * 17.0 - 29.0 && now < was + 19.0 * 17.0 - 27.0
+    h.click(fluid.diff_head_id(file_id(0)))
+    h.settle()
+    assert h.spot(file_id(0)).h < 40.0
+}
+
+test "a huge file draws its first lines and asks before the rest" {
+    let text = "--- /dev/null\n+++ b/big.txt\n@@ -0,0 +1,5000 @@\n"
+    for i in 0..5000u64 { text.push("+line ${i}\n") }
+    let h = stage(.Diff)
+    h.app.state.d.patches[1] = fluid.read_patch(text)[0].clone()
+    h.redraw()
+    let tall = h.spot(file_id(1)).h
+    assert tall > 400.0 * 17.0 && tall < 400.0 * 17.0 + 100.0
+}
+
+/// How many of the 60 frames of half a second had something to draw, once the page has come to rest.
+fn drawn_in_half_a_second(page: Part) -> u64 {
+    let h = stage(page)
+    h.settle()
+    let was = h.drawn
+    h.settle()
+    h.drawn - was
+}
+
+/// 30 times a second, and the mark takes one more frame each time its strokes change places.
+fn on_the_beat(page: Part) -> bool { let n = drawn_in_half_a_second(page); n >= 10 && n <= 23 }
+
+test "a page at rest is not drawn again" {
+    assert drawn_in_half_a_second(.Switch) == 0
+    assert drawn_in_half_a_second(.Checkbox) == 0
+}
+
+test "a mark that runs is drawn on the beat and not with the display" { assert on_the_beat(.Mark) }
+test "a button that loads is drawn on the beat and not with the display" { assert on_the_beat(.Button) }
+test "a bar that sweeps is drawn on the beat and not with the display" { assert on_the_beat(.Progress) }
+test "rows that wait are drawn on the beat and not with the display" { assert on_the_beat(.DataTable) }
+test "a chip that waits is drawn on the beat and not with the display" { assert on_the_beat(.Chip) }
+
+fn pull_text() -> fluid.Id { demo(.Formatted).child("all").child("text") }
+
+test "a link in a text says where it goes, and its code is copied" {
+    let h = stage(.Formatted)
+    h.click(fluid.formatted_link(pull_text(), 1, 0, 3))
+    assert h.app.state.d.went == "https://blood-lang.org/reports/12"
+    h.click(fluid.formatted_copy(pull_text(), 9))
+    assert h.app.state.d.took == .Some(9) && fluid.text_code(PULL, 9) == "const EARLY: u64 = 300"
+    assert fluid.text_link(PULL, 7) == "" && fluid.text_code(PULL, 99) == ""
+}
+
+test "a word wider than its room goes on below, and stays one link" {
+    let h = stage(.Formatted)
+    let text = state_id(.Formatted, 7).child("w").child("c")
+    let room = h.spot(text)
+    let (first, second) = (h.spot(fluid.formatted_link(text, 0, 1, 1)), h.spot(fluid.formatted_link(text, 0, 2, 2)))
+    assert first.w > room.w * 0.8 && first.x + first.w <= room.x + room.w + 1.0
+    assert second.y > first.y && second.w > 0.0
+}
+
+test "code in a reply is copied from the message it is in" {
+    let list: Vec<fluid.Said> = [fluid.Said { mine: true, body: "How?" }, fluid.Said { body: "So:\n\n```sh\nblood test\n```" }]
+    let t = fluid.Talk {}
+    t.apply(.Text { i: 1, ev: .Copy { code: 1 } }, mut list)
+    assert t.code == .Some(fluid.CodeAt { i: 1, code: 1 }) && fluid.text_code(list[1].body, 1) == "blood test"
+    t.apply(.Uncopy { turn: t.turn }, mut list)
+    assert t.code is .None
+}
+
+test "a stack of faces says who it leaves out" {
+    let h = stage(.Avatar)
+    let team = demo(.Avatar).child("all").child("team")
+    assert h.has(team.child("at").index(4)) && !h.has(team.child("at").index(5))
+    h.point(team.child("at").index(4).child("one"))
+    h.settle()
+    h.settle()
+    assert h.has(team.child("tip"))
+}
+
+/// The text of the thread at `k` in the first file.
+fn thread_id(k: u64) -> fluid.Id { fluid.diff_thread(file_id(0), k) }
+
+test "picked lines take a comment, which stands under them and is sent" {
+    let h = stage(.Diff)
+    let was = h.spot(file_id(0)).h
+    press_line(mut h, 6, 200.0)
+    h.release_at(0.0, 0.0)
+    h.settle()
+    h.click(fluid.diff_act(file_id(0), "comment"))
+    h.settle()
+    assert h.app.state.d.threads[0].len() == 3 && h.app.state.d.diffs[0].picked is .None
+    assert h.app.state.d.threads[0][2].spot == fluid.LineSpot { from: 6, to: 6 }
+    assert h.spot(file_id(0)).h > was + 60.0
+    // The caret is in the field already, and a c is only a letter there.
+    h.type_text("An hour, once.")
+    assert h.app.state.d.threads[0][2].note.text == "An hour, once."
+    h.press("mod+enter")
+    h.settle()
+    let t = h.app.state.d.threads[0][2].clone()
+    assert t.said.len() == 1 && t.said[0].body == "An hour, once." && !t.replying
+}
+
+test "a comment that was not written goes away again" {
+    let h = stage(.Diff)
+    let was = h.spot(file_id(0)).h
+    press_line(mut h, 6, 200.0)
+    h.release_at(0.0, 0.0)
+    h.press("c")
+    h.settle()
+    assert h.app.state.d.threads[0].len() == 3
+    h.press("esc")
+    h.settle()
+    assert h.app.state.d.threads[0][2].gone && std.f32.abs(h.spot(file_id(0)).h - was) < 1.0
+}
+
+test "a thread is answered, settled to one line, and opened again" {
+    let h = stage(.Diff)
+    h.click(fluid.thread_act(thread_id(0), "reply"))
+    h.type_text("Fine")
+    h.click(fluid.thread_act(thread_id(0), "send"))
+    h.settle()
+    assert h.app.state.d.threads[0][0].said.len() == 3
+    h.click(fluid.thread_act(thread_id(0), "resolve"))
+    h.settle()
+    assert h.app.state.d.threads[0][0].resolved && h.spot(thread_id(0).child("card")).h < 40.0
+    h.click(fluid.thread_head(thread_id(0)))
+    h.settle()
+    assert h.spot(thread_id(0).child("card")).h > 150.0
+    h.click(fluid.thread_act(thread_id(0), "resolve"))
+    assert !h.app.state.d.threads[0][0].resolved
+}
+
+test "a line keeps its place for the pointer below a thread" {
+    let h = stage(.Diff)
+    let card = h.spot(thread_id(0).child("card"))
+    h.press_at(card.x + 300.0, card.y + card.h + 6.0 + 8.5)
+    h.release_at(0.0, 0.0)
+    let k = h.app.state.d.diffs[0].picked
+    assert k is .Some(at) && at.from == 10
+}
+
+test "a thread stands by the number of its line, on the side it is about" {
+    let p = patches()[0].clone()
+    assert p.finds(fluid.LineSpot { from: 6, to: 6 }) == .Some(6)
+    assert p.finds(fluid.LineSpot { side: .Removed, from: 6, to: 6 }) == .Some(5)
+    assert p.finds(fluid.LineSpot { from: 900, to: 900 }) is .None
+}
