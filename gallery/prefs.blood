@@ -1,0 +1,337 @@
+/// The pages of settings: accounts, connectors, machines, themes and shortcuts.
+namespace gallery
+
+@derive(Eq)
+pub enum PrefDemo {
+    Account { ev: ichor.AccountEvent }
+    Add { ev: ichor.AddEvent }
+    Menu { ev: ichor.RowEvent }
+    Find { ev: ichor.CatalogueEvent }
+    Grant { ev: ichor.GrantEvent }
+    Server { ev: ichor.ServerEvent }
+    Import { ev: ichor.ImportEvent }
+    Machine { ev: ichor.RowEvent }
+    Join { ev: ichor.JoinEvent }
+    Theme { ev: ichor.RowEvent }
+    Hear { ev: ichor.HearEvent }
+    Keys { ev: ichor.KeymapEvent }
+    Lock { ev: ichor.KeyEvent }
+}
+
+pub struct PrefDemos {
+    accounts: ichor.Account = an_account("Signed in")
+    adding: ichor.NewAccount = ichor.NewAccount {}
+    menu: ichor.Popup = ichor.Popup {}
+    used: u64 = 0
+    find: str = ""
+    grants: ichor.Grants = grants()
+    server: ichor.ServerDraft = ichor.ServerDraft {}
+    found: Vec<ichor.FoundServer> = found_servers()
+    machine: u64 = 0
+    machines: ichor.Popup = ichor.Popup {}
+    joining: ichor.Joining = network()
+    typed: str = ""
+    theme: u64 = 0
+    themes: ichor.Popup = ichor.Popup {}
+    hearing: ichor.KeyHearing = ichor.KeyHearing { on: "mod+shift+d" }
+    keys: ichor.Keymap = ichor.Keymap { list: bindings() }
+    lock: ichor.KeyStep = .Make
+}
+
+const MAX: ichor.Project = ichor.Project { name: "Claude", hue: .Some(.Orange), icon: .Some(.Star) }
+const PRO: ichor.Project = ichor.Project { name: "Codex", hue: .Some(.Green), icon: .Some(.Code) }
+const ROUTER: ichor.Project = ichor.Project { name: "OpenRouter", hue: .Some(.Blue), icon: .Some(.Split) }
+
+fn an_account(k: str) -> ichor.Account {
+    let day = ichor.Allowance { label: "5 hours", used: .Some(0.42), even: 0.5, resets: "Resets 14:30" }
+    let week = ichor.Allowance { label: "Week", used: .Some(0.26), even: 0.45, resets: "Resets Friday" }
+    let out = ichor.Allowance { label: "5 hours", used: .Some(1.0), even: 0.5, resets: "Back 14:30" }
+    match k {
+        "Another account" => ichor.Account { mark: ROUTER, name: "OpenRouter", list: [ichor.Allowance { label: "Credit", used: .Some(0.2) }] }
+        "Signing in" => ichor.Account { mark: PRO, name: "Codex Pro", at: .Waiting }
+        "Code" => ichor.Account { mark: PRO, name: "Codex Pro", at: .Code { code: "4F7Q-2K9X" } }
+        "Signed out" => ichor.Account { mark: PRO, name: "Codex Pro", at: .Out }
+        "Expired" => ichor.Account { mark: MAX, name: "Claude Team", at: .Expired }
+        "Out of credit" => ichor.Account { mark: ROUTER, name: "OpenRouter", at: .Broke, list: [ichor.Allowance { label: "Credit", used: .Some(1.0) }] }
+        "Limited" => ichor.Account { mark: PRO, name: "Codex Pro", at: .Limited { until: "14:30" }, list: [out, week] }
+        "Failed" => ichor.Account { mark: PRO, name: "Codex Pro", at: .Failed { why: "The provider does not answer" } }
+        "Elsewhere" => ichor.Account { mark: MAX, name: "Claude Max", at: .Remote { on: "Studio" } }
+        "Ahead of pace" => ichor.Account { mark: MAX, name: "Claude Max", list: [ichor.Allowance { label: "5 hours", used: .Some(0.7), even: 0.4 }] }
+        "Renaming" => ichor.Account { mark: MAX, name: "Claude Max", draft: .Some("Claude, work") }
+        _ => ichor.Account { mark: MAX, name: "Claude Max", chosen: true, list: [day, week] }
+    }
+}
+
+fn whose() -> Vec<ichor.Project> { [MAX, PRO, ROUTER] }
+
+fn adding(k: str) -> ichor.NewAccount {
+    let secret = ichor.Writing.of("sk-or-12345678")
+    match k {
+        "Steps" => ichor.NewAccount { at: .Steps { list: ["In your browser, switch to the account you want to add.", "Sign in. The account is named after its team or plan."] } }
+        "Browser" => ichor.NewAccount { at: .Browser }
+        "Code" => ichor.NewAccount { at: .Code { wrong: "" } }
+        "Wrong code" => ichor.NewAccount { at: .Code { wrong: "That code has run out. Ask for a new one." }, code: "4F7Q" }
+        "API key" => ichor.NewAccount { who: 2, at: .Key { wrong: "" } }
+        "Wrong key" => ichor.NewAccount { who: 2, at: .Key { wrong: "The provider does not know this key." }, secret }
+        "Checking" => ichor.NewAccount { who: 2, at: .Checking }
+        "Accepted" => ichor.NewAccount { who: 2, at: .Done }
+        _ => ichor.NewAccount {}
+    }
+}
+
+fn account_items() -> Vec<ichor.MenuItem> {
+    [
+        ichor.MenuItem { label: "Claude Max", group: "New sessions use" }, ichor.MenuItem { label: "Codex Pro", group: "New sessions use" }
+        ichor.MenuItem { label: "Settings", icon: .Some(.Settings), group: "Studio" }, ichor.MenuItem { label: "Sign out", icon: .Some(.LogOut), group: "Studio" }
+    ]
+}
+
+fn service(name: str, hue: ichor.Hue, icon: ichor.Icon) -> ichor.Project { ichor.Project { name: name.clone(), hue: .Some(hue), icon: .Some(icon) } }
+
+fn a_connector(k: str) -> ichor.Connector {
+    let me = "dana@example.com"
+    match k {
+        "Expired" => ichor.Connector { mark: service("Team chat", .Purple, .Message), account: me, at: .Expired }
+        "Signed out" => ichor.Connector { mark: service("Pages", .Gray, .Document), account: me, at: .Ended }
+        "No answer" => ichor.Connector { mark: service("Issues", .Blue, .Flag), account: me, at: .Away { host: "issues.example.com" } }
+        "Elsewhere" => ichor.Connector { mark: service("Drive", .Green, .Folder), account: me, at: .Kept { on: "Studio" } }
+        "Needs access" => ichor.Connector { mark: service("Drawings", .Pink, .Edit), account: me, at: .MoreAccess }
+        "Off" => ichor.Connector { mark: service("Deploys", .Gray, .Cloud), account: me, at: .Off }
+        "Connecting" => ichor.Connector { mark: service("Errors", .Red, .Warning), account: me }
+        _ => ichor.Connector { mark: service("Code host", .Purple, .Branch), account: me, at: .On { tools: 3 } }
+    }
+}
+
+fn offers() -> Vec<ichor.Offer> {
+    [
+        ichor.Offer { mark: service("Pages", .Gray, .Document), detail: "Pages, databases, comments" }
+        ichor.Offer { mark: service("Issues", .Blue, .Flag), detail: "Issues, projects, cycles" }
+        ichor.Offer { mark: service("Drive", .Green, .Folder), detail: "Files and folders, to read" }
+    ]
+}
+
+fn grants() -> ichor.Grants {
+    ichor.Grants {
+        can: [
+            ichor.Ability { name: "Search repositories", id: "search_repositories", rule: .Allow }
+            ichor.Ability { name: "Create an issue", id: "create_issue", writes: true, rule: .Ask, fresh: true }
+            ichor.Ability { name: "Add a comment", id: "add_comment", writes: true, rule: .Off }
+        ]
+        facts: [ichor.Fact { label: "Sign-in", value: "Browser" }, ichor.Fact { label: "Kept on", value: "Studio" }]
+        projects: ["ichor", "website", "api"]
+        allowed: [true, false, false]
+        used: [ichor.Item { label: "Review the shortcuts", note: "ichor, 2h ago" }, ichor.Item { label: "Prepare the release notes", note: "website, yesterday" }]
+    }
+}
+
+fn found_servers() -> Vec<ichor.FoundServer> {
+    [ichor.FoundServer { name: "docs.example.org", from: "Claude Desktop", on: true }, ichor.FoundServer { name: "numbers.example.org", from: "Cursor" }]
+}
+
+fn locks(k: str) -> Vec<ichor.Passkey> {
+    let phone = ichor.Passkey { name: "iPhone", added: "24 November", at: match k { "Removing" => .Removing, "Not removed" => .Stuck, _ => .Kept } }
+    match k { "None" | "Not read" => [], _ => [ichor.Passkey { name: "MacBook Pro", added: "12 December", here: true }, phone] }
+}
+
+const GROUPS: [str; 11] = ["7DM2A", "3KVX8", "Q9ZP2", "C416F", "WB95M", "H62RY", "08JST", "45AGD", "RX2NE", "P4Y97", "6WF3K"]
+
+fn groups() -> Vec<str> { let out: Vec<str> = []; for g in GROUPS { out.push(g.clone()) }; out }
+
+fn lock_step(k: str) -> ichor.KeyStep {
+    match k {
+        "Cannot" => .Cannot
+        "Confirming" => .Confirming
+        "Shown once" => .Show { groups: groups(), copied: false }
+        "Last group" => .Last { text: "", wrong: false }
+        "Does not match" => .Last { text: "6WF3J", wrong: true }
+        _ => .Make
+    }
+}
+
+fn hosts() -> Vec<ichor.Machine> {
+    [
+        ichor.Machine { name: "MacBook Pro", note: "macOS, 1.8.4" }, ichor.Machine { name: "Studio", kind: .Desktop, note: "Linux, 1.8.4" }
+        ichor.Machine { name: "Office", kind: .Desktop, note: "Windows, 1.8.3", online: false }, ichor.Machine { name: "Build server", kind: .Server, note: "Linux, 1.8.3" }
+    ]
+}
+
+fn a_fresh(k: str) -> ichor.Fresh {
+    match k { "Offline" => .Offline { since: "14:02" }, "Updating" => .Updating { to: "1.8.4", left: "18 MB" }, "Waits" => .Waits, "Failed" => .Failed { why: "the download timed out" }, _ => .Current }
+}
+
+fn network() -> ichor.Joining {
+    .Network { list: [
+        ichor.Seen { name: "workbench", system: "Linux", kind: .Desktop }, ichor.Seen { name: "laptop", system: "macOS" }
+        ichor.Seen { name: "archive", system: "Linux", kind: .Server }, ichor.Seen { name: "tablet", system: "Android", kind: .Phone, fits: false }
+    ] }
+}
+
+fn a_join(k: str) -> (ichor.Joining, str) {
+    match k {
+        "Reading" => (.Reading, "")
+        "Tool off" => (.Stopped { tool: "Tailscale" }, "")
+        "Failed" => (.Failed { why: "Your sign-in to the network has run out." }, "")
+        "Typed address" => (network(), "dana@builder")
+        "By code" => (.ByCode { wrong: "" }, "")
+        "Code ran out" => (.ByCode { wrong: "This code has run out. Ask for a new one." }, "381742")
+        "Check the key" => (.Check { name: "workbench", print: "SHA256:uP3x9kQ2vLm7Tz0aYbR4cNfE1dWs" }, "")
+        "Setting up" => (.Install { name: "workbench", steps: [ichor.Todo { id: 1, text: "Reach the machine", at: .Done }, ichor.Todo { id: 2, text: "Copy the app", at: .Active }, ichor.Todo { id: 3, text: "Start it" }] }, "")
+        _ => (network(), "")
+    }
+}
+
+fn paint(h: str) -> ichor.Hsv { ichor.Hsv.parse(h, ichor.Hsv {}) ?? ichor.Hsv {} }
+
+fn a_theme(name: str, group: str, dark: bool, inks: [str]) -> ichor.ThemeCard {
+    let out: Vec<ichor.Hsv> = []
+    for i in inks { out.push(paint(i)) }
+    ichor.ThemeCard { name: name.clone(), group: group.clone(), dark, inks: out }
+}
+
+fn theme_list() -> Vec<ichor.ThemeCard> {
+    [
+        a_theme("Ichor Dark", "Ichor", true, ["#181818", "#ffffff", "#5aa9ff", "#7fd1a0"]), a_theme("Ichor Light", "Ichor", false, ["#ffffff", "#141414", "#006df0", "#16803c"])
+        a_theme("Harbour", "Coast", true, ["#0f1c2e", "#e8f1ff", "#6cb8ff", "#7fe0c3"]), a_theme("Daybreak", "Coast", false, ["#fff7ea", "#2b2118", "#a4551b", "#2f6b46"])
+    ]
+}
+
+fn bindings() -> Vec<ichor.Binding> {
+    [
+        ichor.Binding { label: "Open a file", group: "Files", combo: "mod+o" }, ichor.Binding { label: "Go to a file", group: "Files", combo: "mod+p" }
+        ichor.Binding { label: "Save", group: "Files", combo: "mod+s" }, ichor.Binding { label: "Close the tab", group: "Files" }
+        ichor.Binding { label: "Find", group: "Editor", combo: "mod+f" }, ichor.Binding { label: "Search the project", group: "Editor", combo: "mod+shift+f" }
+    ]
+}
+
+fn a_keymap(k: str) -> ichor.Keymap {
+    match k {
+        "By name" => ichor.Keymap { list: bindings(), find: "file" }
+        "By shortcut" => ichor.Keymap { list: bindings(), pressing: true, by: ichor.KeyHearing { on: "mod+f" } }
+        "Hearing" => ichor.Keymap { list: bindings(), at: .Some(3), next: ichor.KeyHearing { hearing: true } }
+        "Taken" => ichor.Keymap { list: bindings(), at: .Some(0), next: ichor.KeyHearing { on: "mod+p" }, clash: .Some(1) }
+        _ => ichor.Keymap { list: bindings(), find: "zebra" }
+    }
+}
+
+fn pref_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
+    match p {
+        .ItemRow => {
+            let it = match k {
+                "Note" => ichor.Item { label: "Ichor", note: "Not reached since 14:02", tone: .Some(.Warning), icon: .Some(.Server) }
+                "Off" => ichor.Item { label: "Ichor", note: "Not on this plan", icon: .Some(.Server), off: true }
+                "Long" => ichor.Item { label: "A name that goes on for longer than the row it stands in has room for", note: "And a line under it that does the same thing", icon: .Some(.Server) }
+                _ => ichor.Item { label: "Ichor", icon: .Some(.Server), end: "3 tools" }
+            }
+            let acts: Vec<ichor.ItemAct> = if k == "Note" { [ichor.ItemAct { label: "Try again" }] } else { [] }
+            ichor.item_row(mut v, "row", it, acts, ichor.ItemSpec { opens: true, on: k == "Chosen" }, { _ => .Nothing })
+        }
+        .ItemCard => ichor.item_card(mut v, "card", match k {
+            "Waiting" => ichor.Item { label: "Sign in to Claude", note: "Waiting for the browser", tone: .Some(.Working) }
+            "Elsewhere" => ichor.Item { label: "Sign in to Claude", note: "This agent runs on Studio. Sign in there.", tone: .Some(.Stopped) }
+            _ => ichor.Item { label: "Sign in to Claude", note: "The session goes on after that.", tone: .Some(.Warning) }
+        }, [match k { "Waiting" => ichor.ItemAct { label: "Cancel" }, "Elsewhere" => ichor.ItemAct { label: "Switch machine" }, _ => ichor.ItemAct { label: "Sign in", main: true } }], { _ => .Nothing })
+        .AccountRow => ichor.account_row(mut v, "row", an_account(k), { move _ => .Nothing })
+        .AccountChip => ichor.account_chip(mut v, "chip", an_account(k))
+        .AddAccount => ichor.add_account(mut v, "add", whose(), adding(k), { move _ => .Nothing })
+        .AccountMenu => ichor.account_menu(mut v, "me", TEAM[0], "Studio", account_items(), 0, ichor.Popup {}, { move _ => .Nothing })
+        .Passkeys => ichor.passkeys(mut v, "keys", locks(k), if k == "Not read" { "They could not be read. Look at your connection." } else { "" }, { _ => .Nothing })
+        .PasskeyCard => ichor.passkey_card(mut v, "card", "Studio", lock_step(k), { move _ => .Nothing })
+        .ConnectorRow => ichor.connector_row(mut v, "row", a_connector(k), { _ => .Nothing })
+        .Catalogue => ichor.connector_catalogue(mut v, "list", offers(), if k == "Filtered" { "drive" } else { "music" }, { move _ => .Nothing })
+        .ConnectorPage => ichor.connector_page(mut v, "page", a_connector("Expired"), ichor.Grants { everywhere: false, used: [], ..grants() }, { _ => .Nothing })
+        .ServerForm => ichor.server_form(mut v, "form", match k { "Wrong" => ichor.ServerDraft { address: "http://work.example.org", tried: true }, "Filled" => ichor.ServerDraft { address: "https://work.example.org/mcp" }, _ => ichor.ServerDraft {} }, { move _ => .Nothing })
+        .ServerImport => ichor.server_import(mut v, "import", if k == "None found" { Vec<ichor.FoundServer>.new() } else { found_servers() }, { _ => .Nothing })
+        .MachineRow => ichor.machine_row(mut v, "row", ichor.Machine { name: "Build server", kind: .Server, note: "Linux, 1.8.3" }, a_fresh(k), { _ => .Nothing })
+        .MachinePicker => ichor.machine_picker(mut v, "pick", hosts(), if k == "None" { 9 } else { 1 }, ichor.Popup {}, { move _ => .Nothing })
+        .JoinMachine => { let (at, text) = a_join(k); ichor.join_machine(mut v, "join", at, text, { move _ => .Nothing }) }
+        .ThemePicker => ichor.theme_picker(mut v, "pick", theme_list(), if k == "Dark" { 0 } else { 1 }, ichor.Popup {}, { move _ => .Nothing })
+        .ThemePreview => ichor.theme_preview(mut v, "see", theme_list()[2 + which(k, ["", "Moved"])], match k { "Moved" => "Daybreak.json", "Not a theme" => "settings.json", _ => "Harbour.json" }, match k { "Moved" => .Moved { what: "quiet text, warnings" }, "Not a theme" => .NoTheme, _ => .Fine })
+        .KeyRecorder => ichor.key_recorder(mut v, "key", "Dictate", match k {
+            "Set" => ichor.KeyHearing { on: "mod+shift+d" }, "Hearing" => ichor.KeyHearing { hearing: true }, "Keys held" => ichor.KeyHearing { hearing: true, held: "shift+mod+" }
+            "Taken" => ichor.KeyHearing { on: "mod+p", takes: "Go to a file" }, "Too plain" => ichor.KeyHearing { hearing: true, plain: true }, _ => ichor.KeyHearing {}
+        }, { move _ => .Nothing })
+        .Keymap => ichor.keymap(mut v, "map", a_keymap(k), { move _ => .Nothing })
+        .KeySources => ichor.key_sources(mut v, "from", if k == "One found" { [ichor.KeySource { name: "VS Code", file: "keybindings.json" }] } else { [ichor.KeySource { name: "Zed" }] }, { _ => .Nothing })
+        _ => ichor.key_moves(mut v, "moves", "keybindings.json", key_moves()[0..2 + which(k, ["All match", "Some match"])], .Nothing, .Nothing)
+    }
+}
+
+fn key_moves() -> Vec<ichor.KeyMove> {
+    [
+        ichor.KeyMove { from: "workbench.action.quickOpen", combo: "mod+shift+o", to: "Go to a file" }, ichor.KeyMove { from: "workbench.action.findInFiles", combo: "mod+shift+f", to: "Search the project" }
+        ichor.KeyMove { from: "extension.markdown.openPreview", combo: "ctrl+alt+m" }
+    ]
+}
+
+fn pref_live(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
+    let r: view PrefDemos = d.pref
+    match p {
+        .AccountRow => ichor.account_row(mut v, "row", r.accounts, { move ev => .Demo(.Pref { ev: .Account { ev: move ev } }) })
+        .AddAccount => ichor.add_account(mut v, "add", whose(), r.adding, { move ev => .Demo(.Pref { ev: .Add { ev: move ev } }) })
+        .AccountMenu => ichor.account_menu(mut v, "me", TEAM[0], "Studio", account_items(), r.used, r.menu, { move ev => .Demo(.Pref { ev: .Menu { ev: move ev } }) })
+        .PasskeyCard => ichor.passkey_card(mut v, "card", "Studio", r.lock, { move ev => .Demo(.Pref { ev: .Lock { ev: move ev } }) })
+        .Catalogue => ichor.connector_catalogue(mut v, "list", offers(), r.find, { move ev => .Demo(.Pref { ev: .Find { ev: move ev } }) })
+        .ConnectorPage => ichor.connector_page(mut v, "page", a_connector(""), r.grants, { ev => .Demo(.Pref { ev: .Grant { ev } }) })
+        .ServerForm => ichor.server_form(mut v, "form", r.server, { move ev => .Demo(.Pref { ev: .Server { ev: move ev } }) })
+        .ServerImport => ichor.server_import(mut v, "import", r.found, { ev => .Demo(.Pref { ev: .Import { ev } }) })
+        .MachineRow => ichor.column(mut v, "all", ichor.Flow {}) { mut v => for i in 0..hosts().len() { ichor.machine_row(mut v, "m-${i}", hosts()[i], if i == 2 { .Offline { since: "14:02" } } else if i == 3 { a_fresh("Updating") } else { .Current }, { _ => .Nothing }) } }
+        .MachinePicker => ichor.machine_picker(mut v, "pick", hosts(), r.machine, r.machines, { move ev => .Demo(.Pref { ev: .Machine { ev: move ev } }) })
+        .JoinMachine => ichor.join_machine(mut v, "join", r.joining, r.typed, { move ev => .Demo(.Pref { ev: .Join { ev: move ev } }) })
+        .ThemePicker => ichor.theme_picker(mut v, "pick", theme_list(), r.theme, r.themes, { move ev => .Demo(.Pref { ev: .Theme { ev: move ev } }) })
+        .KeyRecorder => ichor.key_recorder(mut v, "key", "Dictate", r.hearing, { move ev => .Demo(.Pref { ev: .Hear { ev: move ev } }) })
+        .Keymap => ichor.keymap(mut v, "map", r.keys, { move ev => .Demo(.Pref { ev: .Keys { ev: move ev } }) })
+        .KeySources => ichor.key_sources(mut v, "from", [ichor.KeySource { name: "VS Code", file: "keybindings.json" }, ichor.KeySource { name: "Zed", file: "keymap.json" }, ichor.KeySource { name: "JetBrains" }], { _ => .Nothing })
+        _ => pref_state(p, "", mut v)
+    }
+}
+
+fn PrefDemos.apply(mut r: PrefDemos, ev: PrefDemo, mut cmds: ichor.Cmds<Msg>) {
+    match ev {
+        .Account { ev: e } => match e {
+            .Choose => r.accounts.chosen = true
+            .More => r.accounts.draft = .Some(r.accounts.name.clone())
+            .Type { text } => r.accounts.draft = .Some(text.clone())
+            .Save => { if r.accounts.draft is .Some(n) { r.accounts.name = n.clone() }; r.accounts.draft = .None }
+            _ => r.accounts.draft = .None
+        }
+        .Add { ev: e } => {
+            r.adding.apply(e)
+            match e {
+                .Who { i } => r.adding.at = if i == 2 { .Key { wrong: "" } } else { .Steps { list: ["In your browser, switch to the account you want to add.", "Sign in. The account is named after its team or plan."] } }
+                .SignIn => r.adding.at = .Code { wrong: "" }
+                .Paste => r.adding.secret = ichor.Writing.of("sk-or-12345678")
+                .Check => r.adding.at = .Done
+                _ => {}
+            }
+        }
+        .Menu { ev: e } => match e { .Pick { i } => { if i < 2 { r.used = i }; r.menu = ichor.Popup {} }, .Popup { ev: x } => r.menu.apply(x) }
+        .Find { ev: e } => if e is .Find { text } { r.find = text.clone() }
+        .Grant { ev: e } => r.grants.apply(e)
+        .Server { ev: e } => r.server.apply(e)
+        .Import { ev: e } => if e is .Flip { i } { r.found[i].on = !r.found[i].on }
+        .Machine { ev: e } => match e { .Pick { i } => { r.machine = i; r.machines = ichor.Popup {} }, .Popup { ev: x } => r.machines.apply(x) }
+        .Join { ev: e } => match e {
+            .Type { text } => r.typed = text.clone()
+            .Code => { r.joining = .ByCode { wrong: "" }; r.typed = "" }
+            .Pick { .. } | .Add | .Join => { r.joining = a_join("Check the key").0; r.typed = "" }
+            .Trust => r.joining = a_join("Setting up").0
+            _ => { r.joining = network(); r.typed = "" }
+        }
+        .Theme { ev: e } => match e { .Pick { i } => { r.theme = i; r.themes = ichor.Popup {} }, .Popup { ev: x } => r.themes.apply(x) }
+        .Hear { ev: e } => r.hearing.apply(e)
+        .Keys { ev: e } => {
+            r.keys.apply(e)
+            if e is .Edit { .. } { cmds.focus(ichor.keymap_next(demo(.Keymap).child("map"))) }
+            if e is .ByPress && r.keys.pressing { cmds.focus(ichor.keymap_press(demo(.Keymap).child("map"))) }
+        }
+        .Lock { ev: e } => match e {
+            .Make => r.lock = lock_step("Shown once")
+            .Copy => r.lock = .Show { groups: groups(), copied: true }
+            .Saved => r.lock = .Last { text: "", wrong: false }
+            .Type { text } => r.lock = .Last { text: text.clone(), wrong: false }
+            .Finish => { let said = match r.lock { .Last { text, .. } => text.clone(), _ => "" }; r.lock = if said == "6WF3K" { .Make } else { .Last { text: said, wrong: true } } }
+            .Back => r.lock = lock_step("Shown once")
+            .Later => r.lock = .Make
+        }
+    }
+}

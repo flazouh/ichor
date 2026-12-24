@@ -1,0 +1,105 @@
+/// The frameworks and tools this library knows, by the names of their files. A `next.config.ts` is
+/// Next.js first and TypeScript after.
+namespace ichor
+
+@derive(Copy, Eq, Show)
+pub enum Framework {
+    Vue, Svelte, Angular, Solid, NextJs, Nuxt, Astro, Remix, Vite, Tailwind, NodeJs, Deno, Bun, Npm,
+    Docker, Kubernetes, Terraform, GraphQl, Prisma, Git, Django, Flask, Rails, Laravel, Spring, Flutter, Expo, Electron,
+    Tauri, Webpack, Eslint, Prettier, Jest, Vitest, Storybook, Redis, Postgres, Firebase
+}
+
+pub const FRAMEWORKS: [Framework; 38] = [
+    .Vue, .Svelte, .Angular, .Solid, .NextJs, .Nuxt, .Astro, .Remix, .Vite, .Tailwind, .NodeJs, .Deno, .Bun, .Npm,
+    .Docker, .Kubernetes, .Terraform, .GraphQl, .Prisma, .Git, .Django, .Flask, .Rails, .Laravel, .Spring, .Flutter, .Expo, .Electron,
+    .Tauri, .Webpack, .Eslint, .Prettier, .Jest, .Vitest, .Storybook, .Redis, .Postgres, .Firebase
+]
+
+/// Its files, their ends and the names people give it, in small letters. One that ends in `.config`
+/// stands for that file in any language.
+priv fn framework_words(f: Framework) -> str {
+    match f {
+        .Vue => " vue vuejs "
+        .Svelte => " svelte sveltekit svelte.config "
+        .Angular => " angular angular.json "
+        .Solid => " solid solidjs "
+        .NextJs => " next nextjs next.config "
+        .Nuxt => " nuxt nuxt.config "
+        .Astro => " astro astro.config "
+        .Remix => " remix remix.config "
+        .Vite => " vite vite.config "
+        .Tailwind => " tailwind tailwindcss tailwind.config "
+        .NodeJs => " nodejs package.json .nvmrc .node-version "
+        .Deno => " deno deno.json deno.jsonc deno.lock "
+        .Bun => " bun bun.lock bun.lockb bunfig.toml "
+        .Npm => " npm package-lock.json .npmrc .npmignore "
+        .Docker => " docker dockerfile .dockerignore docker-compose.yml docker-compose.yaml compose.yml compose.yaml "
+        .Kubernetes => " kubernetes k8s "
+        .Terraform => " terraform tf tfvars hcl "
+        .GraphQl => " graphql gql "
+        .Prisma => " prisma "
+        .Git => " git .gitignore .gitattributes .gitmodules .gitkeep "
+        .Django => " django manage.py "
+        .Flask => " flask "
+        .Rails => " rails "
+        .Laravel => " laravel artisan "
+        .Spring => " spring "
+        .Flutter => " flutter pubspec.yaml pubspec.lock "
+        .Expo => " expo app.json eas.json "
+        .Electron => " electron electron-builder.yml "
+        .Tauri => " tauri tauri.conf.json "
+        .Webpack => " webpack webpack.config "
+        .Eslint => " eslint eslint.config .eslintrc .eslintrc.json .eslintignore "
+        .Prettier => " prettier prettier.config .prettierrc .prettierrc.json .prettierignore "
+        .Jest => " jest jest.config "
+        .Vitest => " vitest vitest.config "
+        .Storybook => " storybook "
+        .Redis => " redis redis.conf "
+        .Postgres => " postgres postgresql "
+        .Firebase => " firebase firebase.json .firebaserc "
+    }
+}
+
+pub fn Framework.name(f: Framework) -> str {
+    match f { .NextJs => "Next.js", .NodeJs => "Node.js", .GraphQl => "GraphQL", .Eslint => "ESLint", .Npm => "npm", .Postgres => "PostgreSQL", _ => step_name("${f}") }
+}
+
+pub fn Framework.icon(f: Framework) -> Icon {
+    match f {
+        .Vue => .Vue, .Svelte => .Svelte, .Angular => .Angular, .Solid => .Solid, .NextJs => .NextJs, .Nuxt => .Nuxt
+        .Astro => .Astro, .Remix => .Remix, .Vite => .Vite, .Tailwind => .Tailwind, .NodeJs => .NodeJs, .Deno => .Deno
+        .Bun => .Bun, .Npm => .Npm, .Docker => .Docker, .Kubernetes => .Kubernetes, .Terraform => .Terraform, .GraphQl => .GraphQl
+        .Prisma => .Prisma, .Git => .Git, .Django => .Django, .Flask => .Flask, .Rails => .Rails, .Laravel => .Laravel
+        .Spring => .Spring, .Flutter => .Flutter, .Expo => .Expo, .Electron => .Electron, .Tauri => .Tauri, .Webpack => .Webpack
+        .Eslint => .Eslint, .Prettier => .Prettier, .Jest => .Jest, .Vitest => .Vitest, .Storybook => .Storybook, .Redis => .Redis
+        .Postgres => .Postgres, .Firebase => .Firebase
+    }
+}
+
+/// The framework or tool a file belongs to, from its name, or of a word that names it.
+pub fn framework_of(path: str) -> Option<Framework> {
+    let file = lower(path[after_last(path, 47u8)..path.len()])
+    if file == "" { return .None }
+    let end = after_last(file, 46u8)
+    // "vite.config.ts" is asked for as "vite.config", and "App.vue" as "vue".
+    let (whole, stem, tail) = (" ${file} ", if end > 1 { " ${file[0..end - 1]} " } else { "  " }, " ${file[end..file.len()]} ")
+    let configures = stem.contains(".config ")
+    for f in FRAMEWORKS {
+        let words = framework_words(f)
+        if words.contains(whole) || (configures && words.contains(stem)) { return .Some(f) }
+    }
+    // Only what a file really ends in: "notes.git" is not Git's.
+    if tail == " vue " || tail == " svelte " || tail == " astro " || tail == " prisma " || tail == " graphql " || tail == " gql " || tail == " tf " || tail == " tfvars " || tail == " hcl " {
+        for f in FRAMEWORKS { if framework_words(f).contains(tail) { return .Some(f) } }
+    }
+    if file.contains("dockerfile") { return .Some(.Docker) }
+    if file.contains(".stories.") { return .Some(.Storybook) }
+    .None
+}
+
+/// Where what follows the last `mark` starts, or 0.
+priv fn after_last(s: str, mark: u8) -> u64 {
+    let n = s.len()
+    for i in 0..n { if s.byte(n - 1 - i) == mark { return n - i } }
+    0
+}

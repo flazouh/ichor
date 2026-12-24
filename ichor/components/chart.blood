@@ -1,0 +1,147 @@
+/// How many of one thing there were in each stretch of time. One chart shows one thing on a scale of
+/// its own: two things to compare are two charts, one above the other.
+namespace ichor
+
+/// One column of a [[column_chart]].
+@derive(Eq)
+pub struct Bar {
+    /// Stands under the column where there is room for it.
+    label: str
+    /// `.None` when nobody counted. That is not the same as none, and the chart shows it.
+    count: Option<u64> = .None
+    /// The whole stretch, for the bubble: "14:00 to 15:00".
+    name: str = ""
+    /// Its time is not over yet, so it is drawn fainter.
+    going: bool = false
+}
+
+priv const CHART_H: f32 = 88.0
+/// Room for the figure over the highest column.
+priv const CHART_HEAD: f32 = 16.0
+priv const CHART_FOOT: f32 = 20.0
+priv const COLUMN_W: f32 = 24.0
+
+/// The top of the scale and the size of its steps: round numbers, two to four steps.
+priv fn chart_scale(most: u64) -> (u64, u64) {
+    let ten: u64 = 1
+    loop {
+        for k in [1u64, 2, 5] {
+            let step = k * ten
+            if step * 4 >= most {
+                let steps = std.num.max<u64>((most + step - 1) / step, if step == 1 { 1 } else { 2 })
+                return (step * steps, step)
+            }
+        }
+        ten *= 10
+    }
+}
+
+/// How many columns there are from one label to the next.
+priv fn chart_stride(slot: f32, words: f32) -> u64 {
+    for n in [1u64, 2, 3, 4, 6, 12, 24] { if slot * n.to_f32() >= words + LG { return n } }
+    48
+}
+
+/// Columns side by side, one for each stretch of time. `one` and `many`
+/// name what is counted, as "message" and "messages". The highest says its number, and any other does under the pointer. Put a [[table]] within reach for
+/// someone who wants them all.
+pub fn column_chart<Msg>(mut v: Page<Msg>, key: str, one: str, many: str, bars: [Bar], hue: Hue = .Blue) {
+    let look = v.look
+    let n = bars.len()
+    let (most, best, sum): (u64, u64, u64) = (0, 0, 0)
+    for i in 0..n { if bars[i].count is .Some(c) { sum += c; if c > most { most = c; best = i } } }
+    let (top, step) = chart_scale(most)
+    let small = look.font(.Micro, .Normal)
+    let side = std.f32.ceil(raw_measure_text(mut v, short_count(top), small)) + MD
+    let width = std.num.max<f32>(v.room - side, 1.0)
+    let slot = width / std.num.max<u64>(n, 1).to_f32()
+    let thick = std.num.min<f32>(COLUMN_W, std.num.max<f32>(std.f32.floor(slot - XXS), 1.0))
+    let words: f32 = 0.0
+    for b in bars { words = std.num.max<f32>(words, raw_measure_text(mut v, b.label, small)) }
+    let every = chart_stride(slot, words)
+    raw_stack(mut v, key, ui.Box { h: .Fixed(CHART_HEAD + CHART_H + CHART_FOOT) }) { mut v =>
+        // The scale goes along when a new highest one comes in.
+        let reach = std.num.max<f32>(raw_spring(mut v, "reach", top.to_f32(), MODERATE), 1.0)
+        let faint = raw_style(mut v, ui.Style { font: small, color: .Some(look.muted()) })
+        chart_lines(mut v, side, top, step, reach, look)
+        let tip: Option<Tip> = .None
+        let peak: f32 = 0.0
+        let list = raw_scope_id(v).child("bars")
+        raw_row(mut v, "bars", ui.Box { h: .Fill, pad: ui.Insets { left: side, ..ui.Insets.zero() } }) { mut v =>
+            for i in 0..n {
+                let b: view Bar = bars[i]
+                let over = if v.pose is .None { raw_hover_within(mut v, list.index(i)) } else { v.pose == .Some(.Hover) && i == best }
+                let tall = std.f32.floor(raw_spring(mut v, "tall${i}", (b.count ?? 0).to_f32(), MODERATE) / reach * CHART_H + 0.5)
+                raw_col_ix(mut v, i, ui.Box { w: .Fixed(slot), h: .Fill, align: .Center }) { mut v =>
+                    let show = b.count ?? 0
+                    raw_col(mut v, "up", ui.Box { h: .Fixed(CHART_HEAD + CHART_H), align: .Center, justify: .End }) { mut v =>
+                        if show > 0 {
+                            let ink = hue.mark(look)
+                            let round = std.num.min<f32>(R_XS, std.f32.floor(thick * 0.5))
+                            let face = raw_style(mut v, ui.Style { bg: .Some(ink), opacity: if b.going { 0.5 } else if over { 0.8 } else { 1.0 }, transition: .Curve(FAST.enter), radii: .Some(ui.CornerRadii { tl: round, tr: round, br: 0.0, bl: 0.0 }) })
+                            raw_rect(mut v, "r", ui.Box { style: face, ..ui.Box.fixed(thick, std.num.max<f32>(tall, XXS)) })
+                        } else if b.count is .None {
+                            let face = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Hover)) })
+                            raw_rect(mut v, "r", ui.Box { style: face, ..ui.Box.fixed(slot, CHART_H) })
+                        }
+                    }
+                    raw_describe(mut v, 0, bar_words(b, one, many))
+                    feel(mut v)
+                }
+                if i == best { peak = tall }
+                if over {
+                    let words = bar_words(b, one, many)
+                    let half = tip_width(mut v, words, "", look.float()) * 0.5
+                    let mid = std.num.max<f32>(std.num.min<f32>(side + slot * (i.to_f32() + 0.5), side + width - half), half)
+                    tip = .Some(Tip { at: ui.Rect.new(mid, CHART_HEAD + CHART_H - tall, 0.0, tall), text: move words, ix: i })
+                }
+            }
+        }
+        // Words are wider than a thin column, so they stand on their own and stay inside the chart.
+        for i in 0..n {
+            if i % every != 0 && !(i == best && most > 0) { continue }
+            let mid = side + slot * (i.to_f32() + 0.5)
+            if i % every == 0 { chart_words(mut v, "foot", i, bars[i].label, mid, side + width, CHART_HEAD + CHART_H + XS, faint, small) }
+            if i == best && most > 0 { chart_words(mut v, "most", i, "${most}", mid, side + width, CHART_HEAD + CHART_H - peak - CHART_HEAD, faint, small) }
+        }
+        shared_tip(mut v, tip, true, look)
+        raw_describe(mut v, 0, "${sum} ${if sum == 1 { one } else { many }}")
+    }
+}
+
+/// The lines of a scale and what each stands for, `side` left of them.
+priv fn chart_lines<Msg>(mut v: Page<Msg>, side: f32, top: u64, step: u64, reach: f32, look: Look) {
+    let faint = raw_style(mut v, ui.Style { font: look.font(.Micro, .Normal), color: .Some(look.muted()) })
+    for i in 0..=(top / step) { chart_line(mut v, i, side, CHART_HEAD + CHART_H * (1.0 - std.num.min<f32>((step * i).to_f32() / reach, 1.0)), short_count(step * i), faint, look) }
+}
+
+priv fn chart_line<Msg>(mut v: Page<Msg>, i: u64, side: f32, y: f32, words: str, faint: ui.StyleId, look: Look) {
+    let line = raw_style(mut v, ui.Style { bg: .Some(look.tint(if i == 0 { .Well } else { .Field })) })
+    raw_row_at(mut v, "line", i, ui.Box { pad: ui.Insets { left: side, top: y, ..ui.Insets.zero() } }) { mut v => raw_decorative(mut v); raw_rect(mut v, "r", ui.Box { h: .Fixed(HAIR), style: line }) }
+    raw_row_at(mut v, "mark", i, ui.Box { w: .Fixed(side - SM), justify: .End, pad: ui.Insets { top: y - LG * 0.5, ..ui.Insets.zero() } }) { mut v => raw_decorative(mut v); raw_text_box(mut v, "t", words, .Hug, .Hug, faint) }
+}
+
+/// "9,400" in full, and "12.9K" from ten thousand on.
+priv fn short_count(n: u64) -> str {
+    if n < 1000 { return "${n}" }
+    if n < 10_000 { let rest = n % 1000; return "${n / 1000},${if rest < 10 { "00" } else if rest < 100 { "0" } else { "" }}${rest}" }
+    let (unit, name): (u64, str) = if n < 1_000_000 { (1000, "K") } else if n < 1_000_000_000 { (1_000_000, "M") } else { (1_000_000_000, "B") }
+    let tenths = n % unit * 10 / unit
+    if tenths == 0 || n / unit >= 100 { "${n / unit}${name}" } else { "${n / unit}.${tenths}${name}" }
+}
+
+/// Words with their middle at `mid`, or as near to it as `end` allows.
+priv fn chart_words<Msg>(mut v: Page<Msg>, key: str, i: u64, s: str, mid: f32, end: f32, y: f32, st: ui.StyleId, font: ui.Font) {
+    let w = std.f32.ceil(raw_measure_text(mut v, s, font)) + 1.0
+    let x = std.num.max<f32>(std.num.min<f32>(mid - w * 0.5, end - w), 0.0)
+    raw_row_at(mut v, key, i, ui.Box { pad: ui.Insets { left: x, top: std.num.max<f32>(y, 0.0), ..ui.Insets.zero() } }) { mut v => raw_decorative(mut v); raw_text_box(mut v, "t", s, .Fixed(w), .Hug, st) }
+}
+
+/// "14:00 to 15:00: 12 messages".
+priv fn bar_words(b: Bar, one: str, many: str) -> str {
+    let when = if b.name == "" { b.label } else { b.name }
+    match b.count { .Some(c) => "${when}: ${c} ${if c == 1 { one } else { many }}${if b.going { " so far" } else { "" }}", .None => "${when}: not counted" }
+}
+
+/// A column of a chart, to rest the pointer on.
+pub fn bar_id(chart: Id, i: u64) -> Id { chart.child("bars").index(i) }

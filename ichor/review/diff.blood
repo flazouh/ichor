@@ -29,6 +29,8 @@ pub struct DiffView {
     most: u64 = DIFF_MOST
     /// Lines that are picked can be commented on.
     comments: bool = false
+    /// Without its head, where something else already names the file.
+    bare: bool = false
 }
 
 pub const DIFF_MOST: u64 = 400
@@ -254,7 +256,7 @@ pub fn file_diff<Msg>(mut v: Page<Msg>, key: str, p: Patch, d: DiffView, threads
         let st = raw_style(mut v, ui.Style { clip_children: true, ..up.elevated(R_LG) })
         raw_col(mut v, "card", ui.Box { style: st }) { mut v =>
             raw_standing(mut v, up, width) { mut v =>
-                diff_head(mut v, p, open, width, up, send(.Shut))
+                if !d.bare { diff_head(mut v, p, open, width, up, send(.Shut)) }
                 folded(mut v, "body", open, now) { mut v =>
                     if bare { bare_note(mut v, p, up) } else {
                         raw_stack(mut v, "lines", ui.Box { h: .Fixed(tall) }) { mut v =>
@@ -352,7 +354,7 @@ priv fn diff_head<Msg>(mut v: Page<Msg>, p: Patch, open: bool, width: f32, up: L
     raw_row(mut v, "top", ui.Box { h: .Fixed(ROW_H + MD), align: .Center, pad: ui.Insets.xy(LG, 0.0) }) { mut v =>
         row_head(mut v, p.path, open, move toggle) { mut v, warm =>
             chevron(mut v, open, warm, 14.0, up.muted())
-            draw_icon(mut v, "icon", .Document, ICON_MD, Chip { label: name.clone() }.shade().mark(up))
+            draw_file(mut v, "icon", name, ICON_MD, up)
             raw_row(mut v, "path", ui.Box { w: .Hug, align: .Center }) { mut v =>
                 if dir != "" { draw_text(mut v, "dir", cut_to(mut v, dir, up.font(.Body, .Normal), width * 0.4), .Body, .Normal, up.muted(), up) }
                 draw_text(mut v, "name", cut_to(mut v, name, up.font(.Body, .Semibold), width * 0.4), .Body, .Semibold, up.ink(), up)

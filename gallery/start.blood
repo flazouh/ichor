@@ -1,0 +1,217 @@
+/// The pages of whole views: the setup window, the first run, home, an open session and the full app.
+namespace gallery
+
+@derive(Eq)
+pub enum StartDemo {
+    Install { ev: ichor.InstallEvent }
+    Copied
+    Run { ev: ichor.RunSettingsEvent }
+    First { ev: ichor.FirstEvent }
+    SignedIn { i: u64 }
+    Home { ev: ichor.HomeEvent }
+    Open { ev: ichor.OpenEvent }
+    Talk { ev: ichor.TalkEvent }
+    Write { ev: ichor.Stroke }
+    Arrived
+    Reply
+    Rail { ev: ichor.RailEvent }
+    Rows { ev: ichor.SessionsEvent }
+    App { i: u64 }
+}
+
+pub struct StartDemos {
+    install: ichor.Installer = an_installer(false, .Ready)
+    run: ichor.RunSettings = ichor.RunSettings {}
+    first: ichor.FirstRun = a_first(.Welcome, .Out)
+    opening: ichor.Opening = ichor.Opening { path: ["alex", "src"] }
+    /// The project that was opened last.
+    opened: str = ""
+    said: Vec<ichor.Said> = talked()
+    talk: ichor.Talk = ichor.Talk {}
+    say: ichor.Writing = ichor.Writing {}
+    busy: bool = false
+    rail: ichor.Rail = ichor.Rail.new()
+    rows: ichor.Sessions = ichor.Sessions { chosen: .Some(0) }
+    app: u64 = 0
+}
+
+fn an_installer(removing: bool, move at: ichor.Install) -> ichor.Installer {
+    ichor.Installer { name: "Ichor", version: "0.3.0", folder: "/Applications/Ichor.app", icon: .Blood, removing, at: move at }
+}
+
+fn a_first(at: ichor.FirstStep, signed: ichor.Signed) -> ichor.FirstRun {
+    ichor.FirstRun { app: "Ichor", at, accounts: [
+        ichor.Account { mark: ichor.Project { name: "Claude", icon: .Some(.Magic), hue: .Some(.Orange) }, name: "alex@example.com", at: signed.clone() }
+        ichor.Account { mark: ichor.Project { name: "Codex", icon: .Some(.Terminal), hue: .Some(.Gray) }, name: "alex@example.com", at: .Out }
+    ] }
+}
+
+fn recents() -> Vec<ichor.Recent> {
+    [
+        ichor.Recent { project: ichor.Project { name: "Ichor" }, path: "~/src/ichor", when: "2m ago" }
+        ichor.Recent { project: ichor.Project { name: "Web", icon: .Some(.Globe) }, path: "~/src/web", when: "Yesterday" }
+        ichor.Recent { project: ichor.Project { name: "Gateway" }, path: "~/work/services/gateway", when: "Last week" }
+    ]
+}
+
+/// The folders at a place, by its last name.
+fn folders(at: str) -> Vec<ichor.FoundFolder> {
+    match at {
+        "alex" => [ichor.FoundFolder { name: "Documents" }, ichor.FoundFolder { name: "src", note: "4 projects" }, ichor.FoundFolder { name: "work" }]
+        "src" => [ichor.FoundFolder { name: "gateway", project: true }, ichor.FoundFolder { name: "ichor", project: true, note: "every-part" }, ichor.FoundFolder { name: "notes" }, ichor.FoundFolder { name: "web", project: true, note: "main" }]
+        _ => [ichor.FoundFolder { name: "docs" }, ichor.FoundFolder { name: "tests" }]
+    }
+}
+
+fn talked() -> Vec<ichor.Said> {
+    [
+        ichor.Said { mine: true, body: "Why does sign-in send me back to the home page?", time: "10:02" }
+        ichor.Said { body: "The redirect loses its `next` when the session is refreshed. I kept it, and added a test for it.", time: "10:04" }
+    ]
+}
+
+fn my_session(k: str) -> ichor.Session {
+    let s = ichor.Session { title: "Fix the sign-in redirect", project: ichor.Project { name: "Auth" }, at: .Working }
+    if k == "Idle" { s.added = 76; s.removed = 7; s.at = .Done; s.pull = .Some(ichor.Pull { number: 4523, title: "Keep the page after sign-in", checks: .Passed, verdict: .Approved }) }
+    s
+}
+
+/// What was said and done, as each state has it.
+fn said_in(k: str, mut v: ichor.Page<Msg>) {
+    match k {
+        "Empty" => {}
+        "Sending" => ichor.chat_message(mut v, "m", ichor.Said { mine: true, body: "Why does sign-in send me back to the home page?", time: "10:02", at: .Sending }, ichor.Talk {}, { move _e => .Nothing })
+        "Working between steps" => {
+            ichor.thinking_row(mut v, "thought", REASONED, "4s", .Over, false, .Nothing)
+            ichor.tool_call(mut v, "read", ichor.Call { verb: "Read", icon: .Document, file: .Some(ichor.Chip { label: "session.rs" }) }, false, .Nothing, .Nothing)
+            ichor.working_row(mut v, "next", "Planning next move", "13s")
+        }
+        "One waits" => {
+            ichor.thinking_row(mut v, "now", REASONED, "6s", .Thinking, true, .Nothing)
+            ichor.chat_message(mut v, "m", ichor.Said { mine: true, body: "Then run the tests.", time: "10:03", at: .Held, why: "Sent next" }, ichor.Talk {}, { move _e => .Nothing })
+        }
+        _ => ichor.conversation(mut v, "said", talked(), ichor.Talk {}, { move _e => .Nothing })
+    }
+}
+
+const REASONED: str = "The redirect drops next when the session is refreshed."
+
+fn write_in(w: ichor.Writing, busy: bool, live: bool, mut v: ichor.Page<Msg>) {
+    ichor.input_message(mut v, "write", "Ask for a change", w, [], mentions(), [], ichor.ComposerSpec { state: if busy { .Streaming } else { .Ready } }, if live { .Demo(.Start { ev: .Reply }) } else { .Nothing }, { _ => .Nothing }, { move ev => if live { .Demo(.Start { ev: .Write { ev: move ev } }) } else { .Nothing } }) { mut v => ichor.icon_button(mut v, "clip", "Attach a file", .Attach, ichor.ButtonSpec { kind: .Ghost }, .Nothing) }
+}
+
+fn said_live(r: StartDemos, mut v: ichor.Page<Msg>) {
+    ichor.conversation(mut v, "said", r.said, r.talk, { move ev => .Demo(.Start { ev: .Talk { ev: move ev } }) })
+    if r.busy { ichor.working_row(mut v, "next", "Planning next move", "") }
+}
+
+fn start_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
+    match p {
+        .SetupWindow => {
+            let at: ichor.Install = match k { "Copying" => .Going { share: 0.42 }, "Removing" => .Going { share: 0.18 }, "Installed" | "Removed" => .Done, "Could not copy" => .Failed { why: "There is no room left on this disk" }, _ => .Ready }
+            ichor.setup_window(mut v, "setup", an_installer(k == "Remove it" || k == "Removing" || k == "Removed", move at), { _ => .Nothing })
+        }
+        .FirstRun => {
+            let at: ichor.FirstStep = match k { "Welcome" => .Welcome, "Crash reports" => .Crashes, _ => .SignIn }
+            let signed: ichor.Signed = match k { "Waiting for the browser" => .Waiting, "Could not sign in" => .Failed { why: "The browser window was closed" }, "Signed in" => .In, _ => .Out }
+            ichor.first_run(mut v, "first", a_first(at, signed), .Lg, { _ => .Nothing })
+        }
+        .RecentProjects => ichor.recent_projects(mut v, "home", if k == "Some" { recents() } else { Vec<ichor.Recent>.new() }, { _ => .Nothing })
+        .OpenProject => {
+            let o = ichor.Opening { path: ["alex", "src"] }
+            if k == "Nothing found" { o.find = "kernel" }
+            if k == "Gone" { o.path = ["alex", "old"]; o.missing = true }
+            if k == "Folders" { o.lit = 1 }
+            ichor.open_project(mut v, "open", o, if k == "Gone" { Vec<ichor.FoundFolder>.new() } else { folders("src") }, { move _e => .Nothing })
+        }
+        .SessionView => ichor.frame(mut v, "window", .Lg) { mut v =>
+            ichor.session_view(mut v, "view", my_session(k), .Fill, { _ => .Nothing }, { mut v => said_in(k, mut v) }) { mut v => write_in(ichor.Writing {}, k == "Working between steps" || k == "One waits", false, mut v) }
+        }
+        _ => full_app(StartDemos { rail: shut_rail(k == "Sidebar shut"), busy: k == "Working" }, false, mut v)
+    }
+}
+
+fn start_live(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
+    let r: view StartDemos = d.start
+    match p {
+        .SetupWindow => ichor.setup_window(mut v, "setup", r.install, { ev => .Demo(.Start { ev: .Install { ev } }) })
+        .FirstRun => ichor.first_run(mut v, "first", r.first, .Lg, { ev => .Demo(.Start { ev: .First { ev } }) })
+        .RecentProjects => {
+            ichor.recent_projects(mut v, "home", recents(), { ev => .Demo(.Start { ev: .Home { ev } }) })
+            if r.opened != "" { ichor.text(mut v, "went", "Opened ${r.opened}.", .Caption, .Normal, .Muted) }
+        }
+        .OpenProject => {
+            ichor.open_project(mut v, "open", r.opening, folders(r.opening.path[r.opening.path.len() - 1]), { move ev => .Demo(.Start { ev: .Open { ev: move ev } }) })
+            if r.opened != "" { ichor.text(mut v, "went", "Opened ${r.opened}.", .Caption, .Normal, .Muted) }
+        }
+        .SessionView => ichor.frame(mut v, "window", .Lg) { mut v =>
+            ichor.session_view(mut v, "view", my_session(""), .Fill, { _ => .Nothing }, { mut v => said_live(r, mut v) }) { mut v => write_in(r.say, r.busy, true, mut v) }
+        }
+        _ => full_app(r, true, mut v)
+    }
+}
+
+fn shut_rail(shut: bool) -> ichor.Rail { let r = ichor.Rail.new(); r.shut = shut; r }
+
+fn full_app(r: StartDemos, live: bool, mut v: ichor.Page<Msg>) {
+    ichor.frame(mut v, "app", .Xl) { mut v =>
+        ichor.app_rail(mut v, "rail", apps(), r.app, { i => if live { .Demo(.Start { ev: .App { i } }) } else { .Nothing } }) { mut v => ichor.icon_button(mut v, "set", "Settings", .Settings, ichor.ButtonSpec { kind: .Ghost }, .Nothing) }
+        ichor.sidebar(mut v, "side", r.rail, { ev => if live { .Demo(.Start { ev: .Rail { ev } }) } else { .Nothing } }) { mut v =>
+            let list = desk_sessions()
+            ichor.session_head(mut v, "head", "Sessions", list, r.rows, { ev => if live { .Demo(.Start { ev: .Rows { ev } }) } else { .Nothing } })
+            ichor.session_list(mut v, "rows", list, r.rows, { ev => if live { .Demo(.Start { ev: .Rows { ev } }) } else { .Nothing } })
+        }
+        ichor.session_view(mut v, "view", desk_sessions()[r.rows.chosen ?? 0], .Fill, { _ => .Nothing }, { mut v => app_said(r, live, mut v) }) { mut v => write_in(r.say, r.busy, live, mut v) }
+    }
+}
+
+fn app_said(r: StartDemos, live: bool, mut v: ichor.Page<Msg>) {
+    if live { said_live(r, mut v) } else { said_in("", mut v) }
+    if !live && r.busy { ichor.working_row(mut v, "now", "Planning next move", "13s") } else { ichor.changed_files(mut v, "files", changed(), false, .Nothing, .Nothing) }
+}
+
+fn start_later(ms: i64, move ev: StartDemo, mut cmds: ichor.Cmds<Msg>) { cmds.after(std.time.millis(ms), .Demo(.Start { ev: move ev })) }
+
+fn StartDemos.apply(mut r: StartDemos, ev: StartDemo, mut cmds: ichor.Cmds<Msg>) {
+    match ev {
+        .Install { ev: e } => match e {
+            .Desktop => r.install.desktop = !r.install.desktop
+            .Go => { r.install.at = .Going { share: 0.0 }; start_later(200, .Copied, mut cmds) }
+            // What the page shows next: taking it off, and then putting it on again.
+            .Open => r.install = an_installer(true, .Ready)
+            .Close => r.install = an_installer(false, .Ready)
+            .Cancel => r.install.at = .Ready
+        }
+        .Run { ev: e } => r.run.apply(e)
+        .Copied => if r.install.at is .Going { share } {
+            if share >= 1.0 { r.install.at = .Done } else { r.install.at = .Going { share: share + 0.2 }; start_later(300, .Copied, mut cmds) }
+        }
+        .First { ev: e } => match e {
+            .Go { to } => r.first.at = to
+            .SignIn { i } => { r.first.accounts[i].at = .Waiting; start_later(1500, .SignedIn { i }, mut cmds) }
+            .Cancel { i } => r.first.accounts[i].at = .Out
+            .Finish { .. } => r.first = a_first(.Welcome, .Out)
+        }
+        .SignedIn { i } => if r.first.accounts[i].at is .Waiting { r.first.accounts[i].at = .In }
+        .Home { ev: e } => match e { .Open { i } => r.opened = recents()[i].project.name.clone(), .Choose => {} }
+        .Open { ev: e } => {
+            let list = folders(r.opening.path[r.opening.path.len() - 1])
+            if e is .Take { i } { r.opened = list[i].name.clone() }
+            r.opening.apply(list, e)
+        }
+        .Talk { ev: e } => {
+            r.talk.apply(e, mut r.said)
+        }
+        .Write { ev: e } => {
+            if e is .Submit {
+                let t = r.say.sent()
+                if t != "" { r.said.push(ichor.Said { mine: true, body: t, time: "10:05", at: .Sending }); start_later(500, .Arrived, mut cmds) }
+            } else { r.say.apply(e) }
+        }
+        .Arrived => { let last = r.said.len() - 1; r.said[last].at = .Sent; r.busy = true; start_later(1600, .Reply, mut cmds) }
+        .Reply => if r.busy { r.busy = false; r.said.push(ichor.Said { body: "Done, and the tests pass.", time: "10:06" }) }
+        .Rail { ev: e } => r.rail.apply(e)
+        .Rows { ev: e } => r.rows.apply(e)
+        .App { i } => r.app = i
+    }
+}

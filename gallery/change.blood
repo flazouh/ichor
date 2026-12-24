@@ -1,0 +1,188 @@
+/// The pages of pull requests, changes, files and tasks.
+namespace gallery
+
+@derive(Eq)
+pub enum ChangeDemo {
+    Page { ev: ichor.PageEvent }
+    Ways { ev: ichor.RowEvent }
+    Copied { on: bool }
+    Review { ev: ichor.ReviewEvent }
+    Read { i: u64, ev: ichor.DiffEvent }
+    Tab { ev: ichor.TabEvent }
+    Board { ev: ichor.BoardEvent }
+}
+
+pub struct ChangeDemos {
+    page: ichor.PullPage = ichor.PullPage {}
+    way: u64 = 0
+    ways: ichor.Popup = ichor.Popup {}
+    copied: bool = false
+    review: ichor.Reviewing = ichor.Reviewing.of(pull_patches())
+    tabs: Vec<ichor.FileTab> = [ichor.FileTab { name: "session.blood" }, ichor.FileTab { name: "routes.ts", edited: true }, ichor.FileTab { name: "auth.md" }]
+    tab: u64 = 0
+    board: ichor.Board = ichor.Board {}
+}
+
+fn a_pull(k: str) -> ichor.Pull {
+    let p = ichor.Pull { number: 3344, title: "Expire sessions after a week", checks: .Passed, verdict: .Approved, added: 76, removed: 7 }
+    match k {
+        "Checks running" => { p.checks = .Running; p.verdict = .None }
+        "Checks failing" => { p.checks = .Failed { n: 2 }; p.verdict = .None }
+        "Waits for review" => p.verdict = .Waiting
+        "Draft" => { p.at = .Draft; p.checks = .None; p.verdict = .None }
+        "Merged" => p.at = .Merged
+        "Closed" => p.at = .Closed
+        _ => {}
+    }
+    p
+}
+
+fn merge_of(k: str) -> ichor.MergeState {
+    match k {
+        "Checks running" => ichor.MergeState { at: .Running, why: "2 of 3 done" }
+        "Merges itself" => ichor.MergeState { at: .Auto, why: "Auto-merge is on" }
+        "Checks failing" => ichor.MergeState { at: .Failing, why: "Tests failed after 4m 12s" }
+        "Waits for review" => ichor.MergeState { at: .Review, why: "One approval is required", force: true }
+        "Changes asked" => ichor.MergeState { at: .Asked, why: "Answer Sam to go on" }
+        "Behind" => ichor.MergeState { at: .Behind, why: "3 commits landed since it branched" }
+        "Conflicts" => ichor.MergeState { at: .Conflicts, why: "2 files change the same lines" }
+        "Queued" => ichor.MergeState { at: .Queued, why: "Second, lands in about 6 minutes" }
+        "Draft" => ichor.MergeState { at: .Draft, why: "Nobody is asked to review it yet" }
+        "Merged" => ichor.MergeState { at: .Merged, why: "Squashed into main 2 hours ago" }
+        "Closed" => ichor.MergeState { at: .Closed, why: "Closed yesterday, not merged" }
+        _ => ichor.MergeState { at: .Ready, why: "Every check passed and Sam approved" }
+    }
+}
+
+fn commits() -> Vec<ichor.Commit> {
+    [
+        ichor.Commit { sha: "ae1193f", title: "Say why a session ended", who: TEAM[0], when: "09:41", day: "Today", checks: .Running }
+        ichor.Commit { sha: "bec912a", title: "Refresh a session thirty seconds early", who: TEAM[0], when: "18:20", day: "Yesterday", checks: .Passed }
+        ichor.Commit { sha: "77f0c1d", title: "Keep the end of a session on the server", who: TEAM[3], when: "16:02", day: "Yesterday", checks: .Failed { n: 1 } }
+    ]
+}
+
+fn a_checks() -> Vec<ichor.Check> {
+    [
+        ichor.Check { name: "Tests", flow: "Build", at: .Error, said: "2 of 312 failed", took: "4m 12s" }
+        ichor.Check { name: "Types", flow: "Build", took: "38s" }
+        ichor.Check { name: "Lint", flow: "Build", took: "12s" }
+        ichor.Check { name: "Preview", flow: "Deploy", at: .Working, said: "Uploading" }
+        ichor.Check { name: "Notes", flow: "Deploy", at: .Stopped, said: "Skipped" }
+    ]
+}
+
+fn happenings() -> Vec<ichor.Moment> {
+    [
+        ichor.Moment { who: TEAM[0], did: .Opened, what: "Sessions now end after **a week** and are refreshed thirty seconds early.", when: "Yesterday" }
+        ichor.Moment { who: TEAM[3], did: .Asked, what: "What happens to a request that starts in the last second?", when: "17:10" }
+        ichor.Moment { who: TEAM[0], did: .Pushed, what: "2 commits", when: "18:20" }
+        ichor.Moment { who: TEAM[3], did: .Approved, when: "18:44" }
+        ichor.Moment { who: TEAM[0], did: .Merged, when: "19:02" }
+    ]
+}
+
+const FILE_TEXT: str = "/// Who is signed in, and until when.\nnamespace auth\n\nuse std.time\n\nconst TTL: u64 = 3600\n\npub struct Session {\n    user: str\n    ends: time.Instant\n}"
+
+fn file_body(k: str) -> (str, str, ichor.FileBody) {
+    match k {
+        "Loading" => ("src/store.rs", "", .Loading)
+        "Empty" => ("tests/login.rs", "0 lines, Rust", .Empty)
+        "Binary" => ("assets/logo.png", "", .Binary { size: "48 KB" })
+        "Too large" => ("data/events.json", "", .Large { size: "8.2 MB" })
+        _ => ("src/auth/session.blood", "Changed, bec912a by Dana, 2h ago, 11 lines", .Text { code: FILE_TEXT })
+    }
+}
+
+fn a_task(k: str) -> ichor.Task {
+    let desk = ichor.Label { name: "Desktop", hue: .Blue }
+    let auth = ichor.Label { name: "Auth", hue: .Purple }
+    match k {
+        "Blocked" => ichor.Task { id: "ICH-545", title: "Refresh sessions before they end", who: .Some(TEAM[2]), labels: [auth, desk], blocked: ["ICH-543"], parent: "ICH-540", done: 2, parts: 3, blocks: ["ICH-560", "ICH-561"], pulls: [ichor.Pull { number: 318, title: "", checks: .Running }], commits: ["ae1193f"] }
+        "At work" => ichor.Task { id: "ICH-551", title: "Merge from the header", at: .Active, who: .Some(TEAM[0]), labels: [desk], pulls: [ichor.Pull { number: 322, title: "", checks: .Failed { n: 1 } }] }
+        "Done" => ichor.Task { id: "ICH-530", title: "Close a window with a key", at: .Done, who: .Some(TEAM[4]), pulls: [ichor.Pull { number: 301, title: "", at: .Merged }] }
+        _ => ichor.Task { id: "ICH-549", title: "Remember the last project that was open", at: .Backlog, labels: [desk] }
+    }
+}
+
+fn tasks() -> Vec<ichor.Task> {
+    [
+        a_task("Plain"), a_task("Blocked"), a_task("At work"), a_task("Done")
+        ichor.Task { id: "ICH-552", title: "Name a session from its first words", at: .Todo, who: .Some(TEAM[1]) }
+        ichor.Task { id: "ICH-548", title: "Read a file from the tree", at: .Review, who: .Some(TEAM[3]), labels: [ichor.Label { name: "Review", hue: .Green }], pulls: [ichor.Pull { number: 320, title: "", checks: .Passed, verdict: .Waiting }] }
+    ]
+}
+
+/// Where `k` stands among `names`, the first when it does not.
+fn which(k: str, names: [str]) -> u64 {
+    for i in 0..names.len() { if names[i] == k { return i } }
+    0
+}
+
+fn change_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
+    match p {
+        .PullRow => ichor.pull_row(mut v, "row", a_pull(k), false, { _ => .Nothing })
+        .MergeBox => ichor.merge_box(mut v, "box", merge_of(k), 0, ichor.Popup { open: k == "Choosing how" }, { move _ => .Nothing }, .Nothing)
+        .PullView => ichor.pull_page(mut v, "page", a_pull(""), merge_of(""), ichor.PullPage { tab: match k { "Commits" => .Commits, "Checks" => .Checks, _ => .Talk } }, { move _ => .Nothing }) { mut v, t => pull_part(mut v, t) }
+        .Commits => ichor.commit_list(mut v, "commits", [commits()[which(k, ["Running", "Passed", "Failed"])].clone()], { _ => .Nothing })
+        .CheckRows => ichor.check_list(mut v, "checks", [a_checks()[which(k, ["Failed", "Passed", "", "Running", "Skipped"])].clone()], { _ => .Nothing })
+        .Timeline => ichor.timeline(mut v, "line", [happenings()[which(k, ["Opened", "Asked", "Pushed", "Approved", "Merged"])].clone()], { _ => .Nothing })
+        .ChangeView => {
+            let at: ichor.FileState = match k { "Loading" => .Loading, "Binary" => .Binary { size: "48 KB" }, "Failed" => .Failed { why: "The host did not answer" }, _ => .Ready }
+            let files: Vec<ichor.Patch> = if k == "Nothing" { Vec<ichor.Patch>.new() } else { pull_patches() }
+            ichor.changes_review(mut v, "review", files, ichor.Reviewing.of(pull_patches()), at, if k == "Out of reach" { "The server is out of reach." } else { "" }, .Md, [], { move _ => .Nothing }, { move _ => .Nothing })
+        }
+        .FilePage => { let (path, note, body) = file_body(k); ichor.file_page(mut v, "file", path, note, body, { _ => .Nothing }) }
+        .FileTabs => ichor.file_tabs(mut v, "tabs", [ichor.FileTab { name: "session.blood", edited: k == "Not saved" }], if k == "Rest" { 9 } else { 0 }, { _ => .Nothing })
+        .TaskMark => { let at: ichor.Stage = .Backlog; for s in ichor.STAGES { if s.name() == k { at = s } }; ichor.stage_mark(mut v, "m", at) }
+        .TaskCard => ichor.task_card(mut v, "card", a_task(k), k == "Chosen", .Nothing)
+        .TaskBoard => ichor.task_board(mut v, "board", if k == "No tasks" { Vec<ichor.Task>.new() } else { tasks() }, match k { "As a list" => ichor.Board { list: true }, "No matches" => ichor.Board { find: "zebra" }, _ => ichor.Board {} }, { move _ => .Nothing })
+        _ => ichor.task_page(mut v, "task", a_task(k), "", [], { move _ => .Nothing })
+    }
+}
+
+fn pull_part(mut v: ichor.Page<Msg>, t: ichor.PullTab) {
+    match t {
+        .Changes => ichor.changes_review(mut v, "review", pull_patches(), ichor.Reviewing.of(pull_patches()), .Ready, "", .Lg, [], { move _ => .Nothing }, { move _ => .Nothing })
+        .Talk => ichor.timeline(mut v, "line", happenings(), { _ => .Nothing })
+        .Commits => ichor.commit_list(mut v, "commits", commits(), { _ => .Nothing })
+        .Checks => ichor.check_list(mut v, "checks", a_checks(), { _ => .Nothing })
+    }
+}
+
+fn change_live(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
+    let r: view ChangeDemos = d.change
+    match p {
+        .PullRow => ichor.pull_row(mut v, "row", a_pull(""), r.copied, { ev => .Demo(.Change { ev: .Copied { on: ev is .Copy } }) })
+        .MergeBox => ichor.merge_box(mut v, "box", merge_of(""), r.way, r.ways, { move ev => .Demo(.Change { ev: .Ways { ev: move ev } }) }, .Nothing)
+        .PullView => ichor.pull_page(mut v, "page", a_pull(""), merge_of(""), r.page, { move ev => .Demo(.Change { ev: .Page { ev: move ev } }) }) { mut v, t => pull_part(mut v, t) }
+        .ChangeView => {
+            let i = r.review.file()
+            ichor.changes_review(mut v, "review", pull_patches(), r.review, .Ready, "", .Xl, [], { move ev => .Demo(.Change { ev: .Review { ev: move ev } }) }, { move ev => .Demo(.Change { ev: .Read { i, ev: move ev } }) })
+        }
+        .FileTabs => ichor.file_tabs(mut v, "tabs", r.tabs, r.tab, { ev => .Demo(.Change { ev: .Tab { ev } }) })
+        .Commits => pull_part(mut v, .Commits)
+        .CheckRows => pull_part(mut v, .Checks)
+        .Timeline => pull_part(mut v, .Talk)
+        .TaskMark => ichor.row(mut v, "marks", ichor.Flow { w: .Hug, gap: .Lg }) { mut v => for s in ichor.STAGES { ichor.stage_mark(mut v, s.name(), s) } }
+        .TaskCard => ichor.task_card(mut v, "card", a_task("Blocked"), false, .Nothing)
+        .TaskBoard => ichor.task_board(mut v, "board", tasks(), r.board, { move ev => .Demo(.Change { ev: .Board { ev: move ev } }) })
+        .TaskView => ichor.task_page(mut v, "task", a_task("Blocked"), "A session that ends while someone writes loses their words. Refresh it a little before its end.", [a_task("Done"), a_task("At work")], { move _ => .Nothing })
+        _ => change_state(p, "", mut v)
+    }
+}
+
+fn ChangeDemos.apply(mut r: ChangeDemos, ev: ChangeDemo, mut cmds: ichor.Cmds<Msg>) {
+    match ev {
+        .Page { ev: e } => r.page.apply(e)
+        .Ways { ev: e } => match e { .Pick { i } => { r.way = i; r.ways = ichor.Popup {} }, .Popup { ev: x } => r.ways.apply(x) }
+        .Copied { on } => { r.copied = on; if on { cmds.after(std.time.seconds(2), .Demo(.Change { ev: .Copied { on: false } })) } }
+        .Review { ev: e } => r.review.apply(e)
+        .Read { i, ev: e } => r.review.views[i].apply(e, pull_patches()[i])
+        .Tab { ev: e } => match e {
+            .Pick { i } => r.tab = i
+            .Close { i } => if r.tabs.len() > 1 { let left: Vec<ichor.FileTab> = []; for k in 0..r.tabs.len() { if k != i { left.push(r.tabs[k].clone()) } }; r.tabs = move left; if r.tab >= i && r.tab > 0 { r.tab -= 1 } }
+        }
+        .Board { ev: e } => r.board.apply(e)
+    }
+}

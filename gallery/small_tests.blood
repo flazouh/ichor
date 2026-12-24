@@ -1,0 +1,279 @@
+/// Drives the pages of the small parts, of panes and of the dock.
+namespace gallery
+
+test "a toggle stays down, and comes up again" {
+    let h = stage(.Toggle)
+    let t = demo(.Toggle).child("all").child("t1").child("hit")
+    h.click(t)
+    assert has_ix(h.app.state.d.small.on, 1) && has_ix(h.app.state.d.small.on, 0)
+    h.click(t)
+    assert !has_ix(h.app.state.d.small.on, 1)
+}
+
+test "a tag is taken off by its cross" {
+    let h = stage(.Tag)
+    h.click(demo(.Tag).child("all").child("t-Bug").child("off").child("hit"))
+    assert h.app.state.d.small.tags.len() == 2 && h.app.state.d.small.tags[1] == "Review"
+}
+
+test "stars are given by a press or the arrows, and a second press takes them back" {
+    let h = stage(.Rating)
+    let r = demo(.Rating).child("r")
+    h.click(ichor.rating_id(r, 4))
+    assert h.app.state.d.small.stars == 5
+    h.press("left")
+    assert h.app.state.d.small.stars == 4
+    h.click(ichor.rating_id(r, 3))
+    assert h.app.state.d.small.stars == 0
+}
+
+test "a step that is done opens again" {
+    let h = stage(.Steps)
+    h.click(ichor.step_id(demo(.Steps).child("all").child("s"), 0))
+    assert h.app.state.d.small.step == 0
+}
+
+test "pages keep the first and the last in reach" {
+    let h = stage(.Pagination)
+    let p = demo(.Pagination).child("p")
+    h.click(ichor.page_id(p, 6))
+    assert h.app.state.d.small.page == 23
+    h.click(p.child("back").child("hit"))
+    assert h.app.state.d.small.page == 22
+    for n in 1..40u64 {
+        for at in 0..n {
+            let shown = ichor.page_places(n, at)
+            let here = false
+            for s in shown { if s == .Some(at) { here = true } }
+            assert here && shown.len() <= 7 && shown[0] == .Some(0) && shown[shown.len() - 1] == .Some(n - 1)
+        }
+    }
+}
+
+test "a code keeps only its digits, and says when it is refused" {
+    assert ichor.code_digits("48 29-13 77", 6) == "482913"
+    let h = stage(.CodeEntry)
+    h.click(ichor.code_field(demo(.CodeEntry).child("c")))
+    h.type_text("12x3")
+    assert h.app.state.d.small.code == "123"
+}
+
+test "a time takes the arrows and digits, and goes round at the end of the day" {
+    let h = stage(.TimeField)
+    let t = demo(.TimeField).child("t")
+    h.click(ichor.time_part(t, false))
+    h.press("up")
+    assert h.app.state.d.small.time == 630
+    h.press("2")
+    h.press("3")
+    assert h.app.state.d.small.time == 23 * 60 + 30
+    h.press("up")
+    assert h.app.state.d.small.time == 30
+    h.click(ichor.time_part(t, true))
+    h.press("down")
+    assert h.app.state.d.small.time == 29
+}
+
+test "a thumb down asks why, and sends it" {
+    let h = stage(.Feedback)
+    let f = demo(.Feedback).child("f")
+    h.click(f.child("thumbs").child("down").child("hit"))
+    h.click(f.child("why").child("reasons").child("r-2").child("hit"))
+    h.click(f.child("why").child("say").child("send").child("hit"))
+    assert h.app.state.d.small.feed.sent && h.app.state.d.small.feed.why.len() == 1
+}
+
+test "the edge between panes moves with the keys and stops before the end" {
+    let h = stage(.Panes)
+    h.click(ichor.panes_edge(demo(.Panes).child("p")))
+    assert h.app.state.d.small.panes.share == 0.5
+    for _ in 0..12u64 { h.press("right") }
+    assert h.app.state.d.small.panes.share > 0.84 && h.app.state.d.small.panes.share < 0.86
+}
+
+test "a dragged edge stays where it is let go" {
+    let h = stage(.Panes)
+    let at = h.spot(ichor.panes_edge(demo(.Panes).child("p")))
+    let (x, y) = (at.x + 4.0, at.y + 40.0)
+    h.press_at(x, y)
+    h.move_to(x + 60.0, y)
+    h.move_to(x + 120.0, y)
+    h.release_at(x + 120.0, y)
+    h.settle()
+    let share = h.app.state.d.small.panes.share
+    assert share > 0.45 && share != 0.5
+    assert std.f32.abs(h.spot(ichor.panes_edge(demo(.Panes).child("p"))).x - at.x - 120.0) < 2.0
+}
+
+test "a panel moves to another side of the dock, folds and closes" {
+    let h = stage(.Dock)
+    let d = demo(.Dock).child("d")
+    h.click(ichor.dock_tab_id(d, .Left, 1))
+    assert h.app.state.d.small.dock.part(.Left).at == 1
+    h.press("mod+right")
+    assert h.app.state.d.small.dock.part(.Left).tabs.len() == 1 && h.app.state.d.small.dock.part(.Right).tabs.len() == 2 && h.app.state.d.small.dock.part(.Right).at == 1
+    h.click(ichor.dock_fold_id(d, .Bottom))
+    assert h.app.state.d.small.dock.part(.Bottom).shut
+}
+
+test "closing the last panel of a side gives its room back" {
+    let d = a_dock()
+    d.apply(.Close { side: .Right, i: 0 })
+    assert d.part(.Right).tabs.len() == 0 && d.part(.Right).at == 0
+    d.apply(.Close { side: .Right, i: 0 })
+    assert d.part(.Left).tabs.len() == 2
+}
+
+test "a popover opens and closes with escape" {
+    let h = stage(.Popover)
+    h.click(demo(.Popover).child("p").child("button").child("hit"))
+    assert h.app.state.d.small.pop
+    h.press("esc")
+    assert !h.app.state.d.small.pop
+}
+
+test "a carousel turns by its dots" {
+    let h = stage(.Carousel)
+    h.click(demo(.Carousel).child("c").child("dots").index(2).child("b").child("hit"))
+    assert h.app.state.d.small.slide == 2
+}
+
+test "a long list never goes past its ends" {
+    assert ichor.rows_top(0.0, -4.0, 100, 10) == 0.0
+    assert ichor.rows_top(80.0, 40.0, 100, 10) == 90.0
+    assert ichor.rows_top(0.0, 5.0, 4, 10) == 0.0
+}
+
+fn drag_by(mut h: ichor.Rig<State, Msg>, id: ichor.Id, dx: f32, dy: f32) {
+    let at = h.spot(id)
+    assert at.w > 0.0
+    let (x, y) = (at.x + at.w * 0.5, at.y + at.h * 0.5)
+    h.press_at(x, y)
+    h.move_to(x + dx * 0.5, y + dy * 0.5)
+    h.move_to(x + dx, y + dy)
+    h.release_at(x + dx, y + dy)
+    h.settle()
+}
+
+test "an end of a selection is dragged and the other one stays, also past it" {
+    let h = stage(.TouchArea)
+    let a = demo(.TouchArea).child("room").child("a")
+    drag_by(mut h, ichor.touch_end(a, false), 60.0, 0.0)
+    let (from, to) = h.app.state.d.small.bio.span()
+    assert from == 5 && to > 9
+    drag_by(mut h, ichor.touch_end(a, true), -200.0, 0.0)
+    assert h.app.state.d.small.bio.span() == (0, to)
+    drag_by(mut h, ichor.touch_end(a, true), 0.0, 18.0)
+    let (low, high) = h.app.state.d.small.bio.span()
+    assert low == to && high > to
+}
+
+test "the bar over a selection is away while an end is dragged, and cuts what is selected" {
+    let h = stage(.TouchArea)
+    let a = demo(.TouchArea).child("room").child("a")
+    let cut = ichor.touch_act(a, "Cut")
+    assert h.has(cut)
+    let end = h.spot(ichor.touch_end(a, false))
+    h.press_at(end.x + 12.0, end.y + 15.0)
+    h.move_to(end.x + 40.0, end.y + 15.0)
+    h.settle()
+    assert !h.has(cut)
+    h.release_at(end.x + 40.0, end.y + 15.0)
+    h.settle()
+    let (from, to) = h.app.state.d.small.bio.span()
+    let n = h.app.state.d.small.bio.text.len()
+    h.click(cut)
+    h.settle()
+    assert h.app.state.d.small.bio.text.len() == n - (to - from)
+    assert !h.has(cut)
+}
+
+test "a window is moved by its strip and sized by an edge, and two presses fill the room" {
+    let h = stage(.WindowBorder)
+    let w = demo(.WindowBorder).child("w")
+    let was = h.app.state.d.small.win.size()
+    drag_by(mut h, ichor.frame_grab(w), 30.0, 20.0)
+    assert h.app.state.d.small.win.place() == (30, 20) && h.app.state.d.small.win.size() == was
+    drag_by(mut h, ichor.frame_edge(w, .BottomRight), 40.0, 25.0)
+    assert h.app.state.d.small.win.size() == (was.0 + 40, was.1 + 25)
+    // The far edge stays when the near one is dragged.
+    drag_by(mut h, ichor.frame_edge(w, .Left), -10.0, 0.0)
+    assert h.app.state.d.small.win.place() == (20, 20) && h.app.state.d.small.win.size() == (was.0 + 50, was.1 + 25)
+    let at = h.spot(ichor.frame_grab(w))
+    for _ in 0..2u64 { h.press_at(at.x + 60.0, at.y + 20.0); h.release_at(at.x + 60.0, at.y + 20.0) }
+    h.settle()
+    assert h.app.state.d.small.win.full
+    assert !h.has(ichor.frame_edge(w, .Left))
+    h.click(ichor.frame_act(w, "fill"))
+    assert !h.app.state.d.small.win.full
+    h.click(ichor.frame_act(w, "close"))
+    assert h.app.state.d.small.shut
+}
+
+test "a live region speaks a change once, and nothing that was there before" {
+    let h = stage(.LiveRegion)
+    h.settle()
+    assert h.said.len() == 0
+    h.click(demo(.LiveRegion).child("all").child("more").child("hit"))
+    h.settle()
+    h.redraw()
+    assert h.said.len() == 1 && h.said[0] == "1 file uploaded"
+    h.click(demo(.LiveRegion).child("all").child("more").child("hit"))
+    h.settle()
+    assert h.said.len() == 2 && h.said[1] == "2 files uploaded"
+}
+
+test "the inspector tells the steps of what is under the pointer, and lets it be pressed" {
+    let h = stage(.Inspector)
+    let on = demo(.Inspector).child("all").child("on").child("hit")
+    assert h.inspected() is .None
+    h.click(on)
+    h.settle()
+    let it = h.inspected() ?? ichor.Inspected { name: "" }
+    assert it.strays.len() == 0 && it.facts.len() > 1
+    h.click(on)
+    h.settle()
+    assert h.inspected() is .None
+}
+
+/// How far the end of what a scroller holds is under its foot.
+fn left_below(h: ichor.Rig<State, Msg>, s: ichor.Id) -> f32 {
+    let (all, view) = (h.spot(ichor.scroller_body(s)), h.spot(s))
+    all.y + all.h - view.y - view.h
+}
+
+test "a scroller opens at its end, follows what is added, and leaves a reader who went up" {
+    let h = stage(.Scroller)
+    let s = demo(.Scroller).child("all").child("s")
+    let more = demo(.Scroller).child("all").child("act").child("more").child("hit")
+    let tall = h.spot(ichor.scroller_body(s)).h
+    assert tall > h.spot(s).h + 100.0
+    assert std.f32.abs(left_below(h, s)) < 1.0
+    h.click(more)
+    h.settle()
+    assert h.spot(ichor.scroller_body(s)).h > tall && std.f32.abs(left_below(h, s)) < 1.0
+    assert !h.has(ichor.scroller_down(s))
+
+    h.scroll(s, -160.0)
+    h.settle()
+    let up = left_below(h, s)
+    assert up > 100.0
+    h.click(more)
+    h.settle()
+    assert left_below(h, s) > up
+    h.click(ichor.scroller_down(s))
+    h.settle()
+    assert std.f32.abs(left_below(h, s)) < 1.0 && !h.has(ichor.scroller_down(s))
+    h.click(more)
+    h.settle()
+    assert std.f32.abs(left_below(h, s)) < 1.0
+}
+
+test "a session shows the newest message without being scrolled" {
+    let h = stage(.SessionView)
+    let s = demo(.SessionView).child("window").child("view").child("said")
+    for i in 0..12u64 { h.app.state.d.start.said.push(ichor.Said { body: "Line ${i}", time: "10:07" }) }
+    h.redraw()
+    h.settle()
+    assert h.spot(ichor.scroller_body(s)).h > h.spot(s).h && std.f32.abs(left_below(h, s)) < 1.0
+}

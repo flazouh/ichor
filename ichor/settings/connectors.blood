@@ -1,0 +1,287 @@
+/// The services an assistant can reach, and what it may do there.
+namespace ichor
+
+/// How the tie to a service stands.
+@derive(Eq)
+pub enum Linked {
+    On { tools: u64 }
+    Expired
+    /// The service ended it.
+    Ended
+    /// Its address does not answer.
+    Away { host: str }
+    /// Another machine keeps it, and is not here.
+    Kept { on: str }
+    MoreAccess
+    Off
+    Connecting
+}
+
+@derive(Eq)
+pub struct Connector { mark: Project, account: str = "", at: Linked = .Connecting }
+
+@derive(Copy, Eq)
+pub enum ConnectorEvent {
+    Open
+    /// The one thing to do: sign in again, try again, grant access, turn it on, or stop.
+    Mend
+    More
+}
+
+fn Linked.said(l: Linked, name: str) -> str {
+    match l {
+        .On { tools } => counted(tools, "tool"), .Expired => "Sign-in expired", .Ended => "Signed out by ${name}", .Away { host } => "${host} does not answer"
+        .Kept { on } => "Waits for ${on}", .MoreAccess => "Needs more access", .Off => "Off", .Connecting => "Waiting for the browser"
+    }
+}
+
+fn Linked.tone(l: Linked) -> Option<Tone> { match l { .On { .. } | .Off => .None, .Connecting => .Some(.Working), .Away { .. } => .Some(.Error), _ => .Some(.Warning) } }
+
+priv fn mend_act(l: Linked) -> Vec<ItemAct> {
+    match l {
+        .On { .. } => []
+        .Expired | .Ended => [ItemAct { label: "Sign in again" }]
+        .Away { .. } => [ItemAct { label: "Try again", icon: .Some(.Refresh) }]
+        .Kept { .. } => [ItemAct { label: "Keep it here" }]
+        .MoreAccess => [ItemAct { label: "Grant access" }]
+        .Off => [ItemAct { label: "Turn on" }]
+        .Connecting => [ItemAct { label: "Cancel" }]
+    }
+}
+
+/// A service in the settings: whose account, how it stands, and the one thing to do about it.
+@inline
+pub fn connector_row<Msg>(mut v: Page<Msg>, key: str, c: Connector, send: |ConnectorEvent| -> Msg) {
+    let it = Item { label: c.mark.name.clone(), mark: .Some(c.mark.clone()), note: c.account.clone(), end: c.at.said(c.mark.name), end_tone: c.at.tone() }
+    item_row(mut v, key, it, mend_act(c.at), ItemSpec { opens: true, more: true }, { ev => send(match ev { .Open => .Open, .Act { .. } => .Mend, .More => .More }) })
+}
+
+/// A service that can be added.
+@derive(Eq)
+pub struct Offer { mark: Project, detail: str }
+
+@derive(Eq)
+pub enum CatalogueEvent { Find { text: str }, Connect { i: u64 }, Custom, Import }
+
+/// The services on offer, found by name or by what they hold.
+pub fn connector_catalogue<Msg>(mut v: Page<Msg>, key: str, list: [Offer], find: str, send: |move CatalogueEvent| -> Msg) {
+    let look = v.look
+    raw_col(mut v, key, ui.Box { gap: SM }) { mut v =>
+        draw_text(mut v, "t", "Add a connector", .Body, .Semibold, look.ink(), look)
+        input_search(mut v, "find", "connectors", .Search, "Search connectors", find, { move t => send(.Find { text: move t }) })
+        let any = false
+        for i in 0..list.len() {
+            let o: view Offer = list[i]
+            if !matches(o.mark.name, find) && !matches(o.detail, find) { continue }
+            any = true
+            raw_col_ix(mut v, i, ui.Box {}) { mut v => item_row(mut v, "row", Item { label: o.mark.name.clone(), note: o.detail.clone(), mark: .Some(o.mark.clone()) }, [ItemAct { label: "Connect" }], ItemSpec {}, { _ => send(.Connect { i }) }) }
+        }
+        if !any { nothing(mut v, "No service matches", look) }
+        raw_row(mut v, "acts", ui.Box { w: .Hug, gap: SM, pad: ui.Insets { top: XS, ..ui.Insets.zero() } }) { mut v =>
+            button(mut v, "custom", "Custom", .None, ButtonSpec {}, send(.Custom))
+            button(mut v, "import", "Import", .None, ButtonSpec {}, send(.Import))
+        }
+    }
+}
+
+/// The button of offer `i` in a [[connector_catalogue]].
+pub fn offer_connect(id: Id, i: u64) -> Id { item_act(id.index(i).child("row"), 0) }
+
+/// Whether an assistant may use a tool: yes, after asking, or not at all.
+@derive(Copy, Eq, Show)
+pub enum Rule { Allow, Ask, Off }
+
+pub const RULES: [Rule; 3] = [.Allow, .Ask, .Off]
+
+/// Something a service lets an assistant do.
+@derive(Eq)
+pub struct Ability { name: str, id: str, writes: bool = false, rule: Rule = .Ask, fresh: bool = false }
+
+/// What a [[connector_page]] shows beside the service itself.
+pub struct Grants {
+    can: Vec<Ability> = []
+    facts: Vec<Fact> = []
+    /// Every project may use it. While not, those in `allowed` may.
+    everywhere: bool = true
+    projects: Vec<str> = []
+    allowed: Vec<bool> = []
+    /// The sessions that used it lately.
+    used: Vec<Item> = []
+}
+
+@derive(Copy, Eq)
+pub enum GrantEvent {
+    Back
+    Mend
+    More
+    Rule { i: u64, rule: Rule }
+    /// The same rule for all that write.
+    Writes { rule: Rule }
+    Everywhere
+    Project { i: u64 }
+    Used { i: u64 }
+    Disconnect
+}
+
+/// What the part can do alone.
+pub fn Grants.apply(mut r: Grants, ev: GrantEvent) {
+    match ev {
+        .Rule { i, rule } => r.can[i].rule = rule
+        .Writes { rule } => for i in 0..r.can.len() { if r.can[i].writes { r.can[i].rule = rule } }
+        .Everywhere => r.everywhere = !r.everywhere
+        .Project { i } => r.allowed[i] = !r.allowed[i]
+        _ => {}
+    }
+}
+
+/// The rule that all that write share, if they do.
+fn Grants.writes(r: Grants) -> Option<Rule> {
+    let one: Option<Rule> = .None
+    for a in r.can { if a.writes { if one is .Some(x) { if x != a.rule { return .None } } else { one = .Some(a.rule) } } }
+    one
+}
+
+/// A service in full: what an assistant may do with it, where, and what used it lately.
+pub fn connector_page<Msg: std.Clone>(mut v: Page<Msg>, key: str, c: Connector, r: Grants, send: |GrantEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    raw_col(mut v, key, ui.Box { gap: XL }) { mut v =>
+        raw_col(mut v, "top", ui.Box { gap: XS }) { mut v =>
+            raw_row(mut v, "way", ui.Box {}) { mut v => button_keys(mut v, "back", "Back", .Some(.ChevronLeft), "esc", ButtonSpec { kind: .Ghost }, send(.Back)) }
+            let it = Item { label: c.mark.name.clone(), mark: .Some(c.mark.clone()), note: c.account.clone(), end: c.at.said(c.mark.name), end_tone: c.at.tone() }
+            item_row(mut v, "row", it, mend_act(c.at), ItemSpec {}, { _ => send(.Mend) })
+        }
+        section(mut v, "tools", "What it may do", "") { mut v =>
+            let all = r.writes()
+            rule_row(mut v, "all", "Everything that writes", if all is .None { "Mixed rules" } else { "The same rule for all" }, "", false, all, width, look, 0, true, send)
+            for i in 0..r.can.len() {
+                let a: view Ability = r.can[i]
+                rule_row(mut v, "a-${i}", a.name, a.id, if a.writes { "Writes" } else { "Reads" }, a.fresh, .Some(a.rule), width, look, i, false, send)
+            }
+        }
+        section(mut v, "account", "Account", "") { mut v =>
+            raw_col(mut v, "in", ui.Box { gap: SM, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+                raw_within(mut v, width - MD * 2.0) { mut v => facts(mut v, "facts", r.facts) }
+                checkbox(mut v, "every", "Every project may use it", if r.everywhere { .On } else { .Off }, send(.Everywhere))
+                if !r.everywhere {
+                    raw_row(mut v, "projects", ui.Box { gap: LG, pad: ui.Insets { left: XXL, ..ui.Insets.zero() } }) { mut v =>
+                        for i in 0..r.projects.len() { raw_col_ix(mut v, i, ui.Box { w: .Hug }) { mut v => checkbox(mut v, "c", r.projects[i], if r.allowed[i] { .On } else { .Off }, send(.Project { i })) } }
+                    }
+                }
+            }
+        }
+        if r.used.len() > 0 {
+            section(mut v, "used", "Used this week", "") { mut v =>
+                for i in 0..r.used.len() { raw_col_ix(mut v, i, ui.Box {}) { mut v => item_row(mut v, "row", r.used[i], [], ItemSpec { opens: true }, { _ => send(.Used { i }) }) } }
+            }
+        }
+        raw_row(mut v, "leave", ui.Box { pad: ui.Insets.xy(MD, 0.0) }) { mut v => button(mut v, "off", "Disconnect", .None, ButtonSpec {}, send(.Disconnect)) }
+    }
+}
+
+priv fn rule_row<Msg>(mut v: Page<Msg>, key: str, name: str, id: str, kind: str, fresh: bool, rule: Option<Rule>, width: f32, look: Look, i: u64, all: bool, send: |GrantEvent| -> Msg) {
+    raw_row(mut v, key, ui.Box { h: .Fixed(44.0), gap: MD, align: .Center, pad: ui.Insets { left: MD, right: MD, ..ui.Insets.zero() } }) { mut v =>
+        let room = width - 240.0
+        raw_col(mut v, "words", ui.Box { w: .Hug }) { mut v =>
+            raw_row(mut v, "top", ui.Box { w: .Hug, gap: SM, align: .Center }) { mut v =>
+                cut_line(mut v, "t", name, .Body, .Normal, look.ink(), room, look)
+                if fresh { badge(mut v, "new", "New", .Solid, .Blue) }
+            }
+            if all { draw_text(mut v, "d", id, .Caption, .Normal, look.muted(), look) } else {
+                let ink = raw_style(mut v, ui.Style { font: look.mono(), color: .Some(look.muted()) })
+                raw_text_box(mut v, "d", cut_to(mut v, id, look.mono(), room), .Hug, .Hug, ink)
+            }
+        }
+        raw_space(mut v)
+        if kind != "" { draw_text(mut v, "kind", kind, .Caption, .Normal, look.muted(), look) }
+        rule_tabs(mut v, name, rule, look, i, all, send)
+    }
+}
+
+/// Allow, Ask or Off. None is lit while the rules differ.
+priv fn rule_tabs<Msg>(mut v: Page<Msg>, name: str, rule: Option<Rule>, look: Look, i: u64, all: bool, send: |GrantEvent| -> Msg) {
+    let w: f32 = 48.0
+    let track = raw_style(mut v, ui.Style { bg: .Some(look.field()), radius: R_SM })
+    raw_stack(mut v, "rule", ui.Box { style: track, ..ui.Box.fixed(w * 3.0, LINE_H) }) { mut v =>
+        let at: u64 = match rule { .Some(.Allow) => 0, .Some(.Ask) => 1, .Some(.Off) => 2, .None => 9 }
+        stretch(mut v, "chosen", rule is .Some(_), ui.Rect.new(std.num.min<u64>(at, 2).to_f32() * w + XXS, XXS, w - XS, LINE_H - XS), R_SM, look.raise(2).selected())
+        raw_row(mut v, "rows", ui.Box { h: .Fill }) { mut v =>
+            for k in 0..3u64 {
+                raw_stack_ix(mut v, k, ui.Box.fixed(w, LINE_H)) { mut v =>
+                    let said = match RULES[k] { .Allow => "Allow", .Ask => "Ask", .Off => "Off" }
+                    let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+                    hit(mut v, "${said}, ${name}", R_SM, send(if all { .Writes { rule: RULES[k] } } else { .Rule { i, rule: RULES[k] } }))
+                    raw_describe(mut v, if k == at { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); draw_text(mut v, "t", said, .Caption, .Semibold, if k == at || warm { look.ink() } else { look.muted() }, look) }
+                }
+            }
+        }
+    }
+}
+
+/// The button of rule `k` for ability `i` in a [[connector_page]], and for all that write.
+pub fn rule_id(page: Id, i: u64, k: u64) -> Id { page.child("tools").child("a-${i}").child("rule").child("rows").index(k).child("hit") }
+pub fn rule_all_id(page: Id, k: u64) -> Id { page.child("tools").child("all").child("rule").child("rows").index(k).child("hit") }
+
+/// A service by its address. `tried` shows what is wrong with it.
+pub struct ServerDraft { address: str = "", secret: Writing = Writing {}, shown: bool = false, tried: bool = false }
+
+@derive(Eq)
+pub enum ServerEvent { Address { text: str }, Write { ev: Stroke }, Show, Connect, Cancel }
+
+/// What is wrong with the address, "" when nothing is.
+pub fn ServerDraft.wrong(d: ServerDraft) -> str {
+    let a = d.address.trim()
+    if a == "" { return "Type the address of the server." }
+    if a.starts_with("https://") { return "" }
+    if a.starts_with("http://localhost") || a.starts_with("http://127.0.0.1") { return "" }
+    if a.starts_with("http://") { "Use https for a server outside this machine." } else { "An address begins with https://" }
+}
+
+pub fn ServerDraft.apply(mut d: ServerDraft, ev: ServerEvent) {
+    match ev {
+        .Address { text } => { d.address = text.clone(); d.tried = false }
+        .Write { ev } => d.secret.apply(ev)
+        .Show => d.shown = !d.shown
+        .Connect => d.tried = true
+        .Cancel => d = ServerDraft {}
+    }
+}
+
+/// Adds a server by hand.
+pub fn server_form<Msg>(mut v: Page<Msg>, key: str, d: ServerDraft, send: |move ServerEvent| -> Msg) {
+    raw_col(mut v, key, ui.Box { gap: LG }) { mut v =>
+        let wrong = if d.tried { d.wrong() } else { "" }
+        input(mut v, "address", "Server address", "https://example.com/mcp", d.address, if wrong != "" { .Error { text: wrong } } else { .None }, { move t => send(.Address { text: move t }) })
+        input_secret(mut v, "secret", "API key", "Only if it asks for one", d.secret, d.shown, .None, send(.Show), { move ev => send(.Write { ev: move ev }) })
+        raw_row(mut v, "acts", ui.Box { gap: SM, justify: .End }) { mut v =>
+            button(mut v, "cancel", "Cancel", .None, ButtonSpec { kind: .Ghost }, send(.Cancel))
+            button(mut v, "go", "Connect", .None, ButtonSpec { kind: .Primary, disabled: d.address.trim() == "" }, send(.Connect))
+        }
+    }
+}
+
+/// A server another app on this machine already uses.
+@derive(Eq)
+pub struct FoundServer { name: str, from: str, on: bool = false }
+
+@derive(Copy, Eq)
+pub enum ImportEvent { Flip { i: u64 }, Import, Cancel }
+
+/// Servers to bring over from other apps.
+pub fn server_import<Msg>(mut v: Page<Msg>, key: str, list: [FoundServer], send: |ImportEvent| -> Msg) {
+    let look = v.look
+    raw_col(mut v, key, ui.Box { gap: XS }) { mut v =>
+        let n: u64 = 0
+        if list.len() == 0 { nothing(mut v, "No servers found in other apps", look) }
+        for i in 0..list.len() {
+            let s: view FoundServer = list[i]
+            if s.on { n += 1 }
+            raw_col_ix(mut v, i, ui.Box { pad: ui.Insets.xy(MD, XS) }) { mut v => choice_card(mut v, "pick", s.name, s.from, s.on, send(.Flip { i })) }
+        }
+        raw_row(mut v, "acts", ui.Box { gap: SM, justify: .End, pad: ui.Insets { top: MD, ..ui.Insets.zero() } }) { mut v =>
+            button(mut v, "cancel", "Cancel", .None, ButtonSpec { kind: .Ghost }, send(.Cancel))
+            button(mut v, "go", if n == 0 { "Import" } else { "Import ${n}" }, .None, ButtonSpec { kind: .Primary, disabled: n == 0 }, send(.Import))
+        }
+    }
+}

@@ -27,7 +27,8 @@ pub fn banner<Msg>(mut v: Page<Msg>, key: str, status: Status, title: str, detai
     let m = look.metrics()
     let pad = MD
     let st = raw_style(mut v, ui.Style { bg: .Some(look.banner_fill()), radius: R_LG, fade_enter: true, fade_exit: true, enter_dy: -6.0, transition: .Curve(MODERATE.enter) })
-    raw_row(mut v, key, ui.Box { gap: MD, align: .Start, style: st, pad: ui.Insets { left: XL, top: pad, right: pad, bottom: pad } }) { mut v =>
+    // Beside one or two lines the buttons stand in the middle, as far from the top as from the foot.
+    raw_row(mut v, key, ui.Box { gap: MD, align: if detail == "" { .Center } else { .Start }, style: st, pad: ui.Insets { left: XL, top: pad, right: LG, bottom: pad } }) { mut v =>
         raw_row(mut v, "mark", ui.Box { w: .Fixed(20.0), h: .Fixed(m.control - 8.0), align: .Center }) { mut v =>
             raw_decorative(mut v)
             draw_icon(mut v, "icon", status.icon(), ICON_LG, status.ink(look))
@@ -36,7 +37,7 @@ pub fn banner<Msg>(mut v: Page<Msg>, key: str, status: Status, title: str, detai
             draw_text(mut v, "title", title, .Body, .Semibold, look.ink(), look)
             if detail != "" { draw_prose(mut v, "detail", detail, .Body, look.ink(), look) }
         }
-        raw_row(mut v, "actions", ui.Box { w: .Hug, gap: SM, align: .Center }) { mut v => raw_with(mut v, look.on_banner()) { mut v => actions(mut v) } }
+        raw_row(mut v, "actions", ui.Box { w: .Hug, h: .Fill, gap: SM, align: .Center }) { mut v => raw_with(mut v, look.on_banner()) { mut v => actions(mut v) } }
     }
 }
 
@@ -61,7 +62,10 @@ pub fn confirmation<Msg>(mut v: Page<Msg>, key: str, title: str, detail: str, an
 /// Code in the colours of its language, which it tells from the end of `title`, with a button that
 /// copies all of it: write `code` with [[clipboard]] when
 /// `copy` arrives and keep `copied` true for two seconds. A line too long for the block is cut.
-pub fn code_block<Msg>(mut v: Page<Msg>, key: str, title: str, code: str, numbers: bool, copied: bool, move copy: Msg) {
+pub fn code_block<Msg>(mut v: Page<Msg>, key: str, title: str, code: str, numbers: bool, copied: bool, move copy: Msg) { code_washed(mut v, key, title, code, numbers, copied, [], move copy) }
+
+/// A [[code_block]] with `washes` behind its letters, each from the corner of the first one.
+priv fn code_washed<Msg>(mut v: Page<Msg>, key: str, title: str, code: str, numbers: bool, copied: bool, washes: [ui.Rect], move copy: Msg) {
     let look = v.look
     let line: f32 = look.type_pt(.Caption) + XS
     let mono = look.mono()
@@ -69,7 +73,11 @@ pub fn code_block<Msg>(mut v: Page<Msg>, key: str, title: str, code: str, number
     let set = set_code(mut v, code, numbers, v.room, look)
     raw_col(mut v, key, ui.Box { style: st }) { mut v =>
         raw_row(mut v, "head", ui.Box { h: .Fixed(36.0), align: .Center, pad: ui.Insets { left: LG, top: 0.0, right: SM, bottom: 0.0 } }) { mut v =>
-            draw_text(mut v, "title", title, .Caption, .Normal, look.muted(), look)
+            // A block that only says its language says it by name.
+            let lang = language_of(title)
+            let named = match lang { .Some(l) if !title.contains(".") => l.name(), _ => title.clone() }
+            if lang is .Some(l) { raw_row(mut v, "mark", ui.Box { w: .Hug, pad: ui.Insets { right: SM, ..ui.Insets.zero() } }) { mut v => draw_icon(mut v, "i", l.icon(), 14.0, look.muted()) } }
+            draw_text(mut v, "title", named, .Caption, .Normal, look.muted(), look)
             raw_space(mut v)
             raw_stack(mut v, "copy", ui.Box.fixed(26.0, 26.0)) { mut v =>
                 let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
@@ -92,8 +100,21 @@ pub fn code_block<Msg>(mut v: Page<Msg>, key: str, title: str, code: str, number
                 }
                 raw_row(mut v, "between", ui.Box.fixed(LG, HAIR)) { mut _v => }
             }
-            draw_code_lines(mut v, set, line, tongue_of(title), look)
+            raw_stack(mut v, "set", ui.Box { h: .Hug }) { mut v =>
+                if washes.len() > 0 { raw_stack(mut v, "washes", ui.Box { h: .Fill }) { mut v => draw_washes(mut v, washes, look) } }
+                draw_code_lines(mut v, set, line, tongue_of(title), look)
+            }
         }
+    }
+}
+
+/// The fill behind selected letters, in the stack that is open.
+priv fn draw_washes<Msg>(mut v: Page<Msg>, washes: [ui.Rect], look: Look) {
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Press)), radius: R_XS })
+    raw_decorative(mut v)
+    for i in 0..washes.len() {
+        let r = washes[i]
+        raw_col_at(mut v, "wash", i, ui.Box { h: .Fill, pad: ui.Insets { left: r.x, top: r.y, ..ui.Insets.zero() } }) { mut v => raw_rect(mut v, "r", ui.Box { style: st, ..ui.Box.fixed(r.w, r.h) }) }
     }
 }
 

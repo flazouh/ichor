@@ -1,0 +1,95 @@
+/// Drives the pages of runs, to-dos, permissions and limits.
+namespace gallery
+
+test "a to-do is ticked off, written again, added and removed" {
+    let h = stage(.Todos)
+    let card = body_id(.Todos).child("todos")
+    h.click(ichor.todo_tick(card, 3))
+    assert h.app.state.d.runs.todos.done() == 3
+    h.click(ichor.todo_words(card, 4))
+    assert h.app.state.d.runs.todos.editing == .Some(4)
+    h.press("end")
+    h.type_text(" and a fast one")
+    h.press("enter")
+    assert h.app.state.d.runs.todos.list[3].text == "Test it with a slow clock and a fast one" && h.app.state.d.runs.todos.editing is .None
+    h.click(ichor.todo_words(card, 5))
+    h.type_text("Never ")
+    h.press("esc")
+    assert h.app.state.d.runs.todos.editing is .None && h.app.state.d.runs.todos.list[4].text == "Say so in the changelog"
+    h.click(ichor.todo_add(card))
+    h.type_text("Ship it")
+    h.press("enter")
+    assert h.app.state.d.runs.todos.list.len() == 6 && h.app.state.d.runs.todos.list[5].text == "Ship it"
+    h.point(ichor.todo_words(card, 1))
+    h.click(ichor.todo_id(card, 1).child("acts").child("off").child("hit"))
+    assert h.app.state.d.runs.todos.list.len() == 5 && h.app.state.d.runs.todos.list[0].id == 2
+}
+
+test "a to-do is dragged to another place by its grip" {
+    let h = stage(.Todos)
+    let card = body_id(.Todos).child("todos")
+    h.point(ichor.todo_words(card, 1))
+    let g = h.spot(ichor.todo_id(card, 1).child("acts").child("grip"))
+    let (x, y) = (g.x + g.w * 0.5, g.y + g.h * 0.5)
+    h.press_at(x, y)
+    h.move_to(x, y + 30.0)
+    h.move_to(x, y + 57.0)
+    h.release_at(x, y + 57.0)
+    h.settle()
+    let list: view Vec<ichor.Todo> = h.app.state.d.runs.todos.list
+    assert list[0].id == 2 && list[1].id == 3 && list[2].id == 1
+}
+
+test "a list saved empty drops the to-do" {
+    let t = ichor.Todos.of(["One", "Two"], 0)
+    t.apply(.Edit { id: 1 })
+    t.words = ichor.Writing.of("  ")
+    t.apply(.Words { ev: .Submit })
+    assert t.list.len() == 1 && t.list[0].text == "Two"
+}
+
+test "a finished run is told in one sentence" {
+    assert a_run(5, "").sum() == "Thought for 4s, edited 1 file, searched once, read 2 files"
+    assert ichor.Worked { took: "9s" }.sum() == "Worked for 9s"
+}
+
+test "a permission is answered by its digit, by Return and by Escape" {
+    let h = stage(.Permission)
+    h.press("2")
+    assert h.app.state.d.runs.said == "Yes, and don’t ask again"
+    h.click(body_id(.Permission).child("said").child("again").child("hit"))
+    h.press("down")
+    h.press("down")
+    h.press("enter")
+    assert h.app.state.d.runs.said == "No, and say what to do instead"
+    h.click(body_id(.Permission).child("said").child("again").child("hit"))
+    h.press("esc")
+    assert h.app.state.d.runs.said == "No, and say what to do instead"
+}
+
+test "a job opens, and one that is told to stop says so" {
+    let h = stage(.Jobs)
+    let jobs = body_id(.Jobs).child("jobs")
+    h.click(ichor.job_id(jobs, 1))
+    assert h.app.state.d.runs.job == .Some(1)
+    h.settle()
+    h.click(ichor.job_stop(jobs, 2))
+    assert h.app.state.d.runs.jobs[2].stopping && h.app.state.d.runs.jobs[1].at is .Running
+}
+
+test "an allowance says how it goes" {
+    assert plan_of("Room left").list[0].going() is .Fine
+    assert plan_of("Ahead of pace").list[0].going() is .Ahead
+    assert plan_of("Used up").list[0].going() is .Spent
+    assert plan_of("No reading").list[0].going() is .Unread
+}
+
+test "a project picks its colour and its icon" {
+    let h = stage(.Project)
+    let pick = demo(.Project).child("pick")
+    h.click(ichor.project_hue_id(pick, 5))
+    h.click(ichor.project_icon_id(pick, 3))
+    assert h.app.state.d.runs.project.hue == .Some(.Red) && h.app.state.d.runs.project.icon == .Some(ichor.PROJECT_ICONS[2])
+    h.click(ichor.project_icon_id(pick, 0))
+    assert h.app.state.d.runs.project.icon is .None
+}

@@ -1,0 +1,59 @@
+/// Words that a screen reader speaks when they change, without the focus going there.
+namespace ichor
+
+@derive(Eq)
+priv struct LiveWords { words: str, urgent: bool = false }
+
+/// Speaks `words` to who listens to the page, each time they change. It shows nothing: draw it beside
+/// the part that says the same to the eye. What stands there when the window opens is not spoken.
+/// `urgent` breaks into what is being read, so keep it for what cannot wait.
+pub fn live_region<Msg>(mut v: Page<Msg>, words: str, urgent: bool = false) {
+    if v.pose is .None && words != "" { v.live.push(LiveWords { words: words.clone(), urgent }) }
+}
+
+priv const LIVE: str = "ichor-live"
+
+/// Leaves the words in the page where the run loop finds them.
+priv fn leave_words<Msg>(mut p: Page<Msg>) {
+    let st = raw_style(mut p, ui.Style { font: p.look.font(.Caption, .Normal), color: .Some(ui.Color.clear()) })
+    let all = std.mem.replace(mut p.live, [])
+    for i in 0..all.len() {
+        raw_stack_at(mut p, LIVE, i, ui.Box.fixed(0.0, 0.0)) { mut p =>
+            raw_decorative(mut p)
+            raw_text_box(mut p, if all[i].urgent { "now" } else { "next" }, all[i].words, .Fixed(0.0), .Fixed(0.0), st)
+        }
+    }
+}
+
+/// The words a drawn page has for who listens.
+priv fn words_of<Msg>(w: ui.Scene<Msg>) -> Vec<LiveWords> {
+    let out: Vec<LiveWords> = []
+    let d: view ui.engine.Decl = w.slab.v.decl
+    let at = root().raw.child(LIVE)
+    for i in 0..d.len() {
+        if d.text_len[i] == 0u32 { continue }
+        let place = at.index(out.len())
+        let urgent = d.id[i] == place.child("now")
+        if urgent || d.id[i] == place.child("next") { out.push(LiveWords { words: node_text(d, i), urgent }) }
+    }
+    out
+}
+
+priv fn node_text(d: ui.engine.Decl, i: u64) -> str {
+    let from = d.text_at[i].to_u64()
+    std.text.from_utf8_lossy(d.bytes[from..from + d.text_len[i].to_u64()])
+}
+
+/// What is new since the last look, and has to be spoken. The first look only listens.
+priv fn newly_said(mut last: Option<Vec<LiveWords>>, move now: Vec<LiveWords>) -> Vec<LiveWords> {
+    let out: Vec<LiveWords> = []
+    if last is .Some(before) {
+        for s in now {
+            let known = false
+            for b in before { if b.words == s.words { known = true } }
+            if !known { out.push(s.clone()) }
+        }
+    }
+    last = .Some(move now)
+    out
+}

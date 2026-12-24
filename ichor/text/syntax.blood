@@ -6,34 +6,18 @@ namespace ichor
 @derive(Copy, Eq, Show)
 priv enum Token { Plain, Keyword, Text, Figure, Kind, Call, Note }
 
-/// How a language marks its comments and its text, picked from the name of the file.
+/// How a language marks its comments and its text, picked by its [[Language]].
 @derive(Copy, Eq, Show)
-priv enum Tongue { None, Slashes, Hashes }
+priv enum Tongue { None, Slashes, Hashes, Dashes, Tags, Prose }
 
 /// The bytes `from..to` of a line, all of one [[Token]].
 @derive(Copy, Eq, Show)
 priv struct Run { from: u64, to: u64, token: Token }
 
-priv const SLASHES: str = " blood rs go ts tsx js jsx mjs c h cc cpp hpp m swift java kt cs css scss json zig dart php rust typescript javascript golang kotlin java swift "
-priv const HASHES: str = " py sh bash zsh yml yaml toml rb pl ex exs conf python shell bash ruby elixir "
-
 /// Shortest first, so a word is only held against those of its length.
-priv const KEYWORDS: [str; 87] = ["as", "do", "fn", "if", "in", "is", "or", "and", "def", "del", "for", "let", "mod", "mut", "new", "nil", "not", "pub", "try", "use", "var", "case", "elif", "else", "enum", "from", "func", "impl", "loop", "move", "none", "null", "pass", "priv", "self", "test", "this", "true", "type", "view", "void", "with", "async", "await", "break", "catch", "class", "const", "crate", "defer", "false", "final", "match", "needs", "raise", "super", "throw", "trait", "union", "where", "while", "yield", "assert", "derive", "export", "extern", "import", "public", "return", "static", "struct", "switch", "unsafe", "default", "extends", "finally", "package", "private", "provide", "abstract", "continue", "function", "interface", "namespace", "protected", "undefined", "implements"]
+priv const KEYWORDS: [str; 100] = ["as", "do", "fn", "if", "in", "is", "or", "and", "def", "del", "for", "let", "mod", "mut", "new", "nil", "not", "pub", "try", "use", "var", "end", "rpc", "case", "elif", "else", "enum", "from", "func", "impl", "loop", "move", "none", "null", "pass", "priv", "self", "test", "this", "true", "type", "view", "void", "with", "then", "async", "await", "break", "catch", "class", "const", "crate", "defer", "false", "final", "match", "needs", "raise", "super", "throw", "trait", "union", "where", "while", "yield", "local", "until", "assert", "derive", "export", "extern", "import", "public", "return", "static", "struct", "switch", "unsafe", "elseif", "repeat", "option", "syntax", "select", "default", "extends", "finally", "package", "private", "provide", "message", "service", "abstract", "continue", "function", "repeated", "interface", "namespace", "protected", "undefined", "implements"]
 
-/// The language of a file, from the end of its name, or of a name that is a language itself.
-priv fn tongue_of(path: str) -> Tongue {
-    let n = path.len()
-    for i in 0..n {
-        let at = n - 1 - i
-        if path.byte(at) == 47u8 { return .None }
-        if path.byte(at) == 46u8 {
-            let end = " ${path[at + 1..n]} "
-            return if SLASHES.contains(end) { .Slashes } else if HASHES.contains(end) { .Hashes } else { .None }
-        }
-    }
-    let whole = " ${path} "
-    if path == "" { .None } else if SLASHES.contains(whole) { .Slashes } else if HASHES.contains(whole) { .Hashes } else { .None }
-}
+priv fn tongue_of(path: str) -> Tongue { match language_of(path) { .Some(l) => tongue_for(l), .None => .None } }
 
 priv fn is_letter(b: u8) -> bool { (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || b == 95u8 || b >= 128u8 }
 priv fn is_figure(b: u8) -> bool { b >= 48u8 && b <= 57u8 }
@@ -56,6 +40,8 @@ priv fn runs_of(s: str, t: Tongue) -> Vec<Run> {
     let n = s.len()
     if n == 0 { return move out }
     if t is .None { out.push(Run { from: 0, to: n, token: .Plain }); return move out }
+    if t is .Tags { return tag_runs(s) }
+    if t is .Prose { return prose_runs(s) }
     let start: u64 = 0
     while start < n && is_gap(s.byte(start)) { start += 1 }
     // A line inside a block comment, as these are written almost everywhere.
@@ -69,7 +55,7 @@ priv fn runs_of(s: str, t: Tongue) -> Vec<Run> {
         let from = i
         let token: Token = .Plain
         let next: u8 = if i + 1 < n { s.byte(i + 1) } else { 0u8 }
-        if (t is .Slashes && b == 47u8 && next == 47u8) || (t is .Hashes && b == 35u8) { i = n; token = .Note }
+        if (t is .Slashes && b == 47u8 && next == 47u8) || (t is .Hashes && b == 35u8) || (t is .Dashes && b == 45u8 && next == 45u8) { i = n; token = .Note }
         else if t is .Slashes && b == 47u8 && next == 42u8 {
             i += 2
             while i < n && !(s.byte(i - 1) == 42u8 && s.byte(i) == 47u8 && i > from + 2) { i += 1 }
@@ -90,6 +76,69 @@ priv fn runs_of(s: str, t: Tongue) -> Vec<Run> {
         } else { i += 1 }
         let last = out.len()
         if last > 0 && out[last - 1].token == token { out[last - 1].to = i } else { out.push(Run { from, to: i, token }) }
+    }
+    move out
+}
+
+priv fn put_run(mut out: Vec<Run>, from: u64, to: u64, token: Token) {
+    let last = out.len()
+    if to <= from { return }
+    if last > 0 && out[last - 1].token == token { out[last - 1].to = to } else { out.push(Run { from, to, token }) }
+}
+
+/// A line of HTML or XML: the names of tags and of what is set in them, and what it is set to.
+priv fn tag_runs(s: str) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let n = s.len()
+    let i: u64 = 0
+    // A line that goes on with a tag from the one above starts with a name that is set.
+    let inside = false
+    while i < n {
+        let from = i
+        let b = s.byte(i)
+        if b == 60u8 && i + 3 < n && s.byte(i + 1) == 33u8 && s.byte(i + 2) == 45u8 {
+            while i < n && !(s.byte(i) == 62u8 && s.byte(i - 1) == 45u8 && i > from + 4) { i += 1 }
+            i = std.num.min<u64>(i + 1, n)
+            put_run(mut out, from, i, .Note)
+        } else if b == 60u8 {
+            i += 1
+            while i < n && (s.byte(i) == 47u8 || s.byte(i) == 33u8 || s.byte(i) == 63u8) { i += 1 }
+            put_run(mut out, from, i, .Plain)
+            let name = i
+            while i < n && (is_letter(s.byte(i)) || is_figure(s.byte(i)) || s.byte(i) == 45u8 || s.byte(i) == 58u8) { i += 1 }
+            put_run(mut out, name, i, .Keyword)
+            inside = i > name
+        } else if b == 62u8 { inside = false; i += 1; put_run(mut out, from, i, .Plain)
+        } else if (b == 34u8 || b == 39u8) && i > 0 && s.byte(i - 1) == 61u8 {
+            i += 1
+            while i < n && s.byte(i) != b { i += 1 }
+            i = std.num.min<u64>(i + 1, n)
+            put_run(mut out, from, i, .Text)
+        } else if is_letter(b) {
+            while i < n && (is_letter(s.byte(i)) || is_figure(s.byte(i)) || s.byte(i) == 45u8 || s.byte(i) == 58u8) { i += 1 }
+            put_run(mut out, from, i, if inside || i + 1 < n && s.byte(i) == 61u8 && s.byte(i + 1) == 34u8 { .Kind } else { .Plain })
+        } else { i += 1; put_run(mut out, from, i, .Plain) }
+    }
+    move out
+}
+
+/// A line of Markdown as it is written: a heading, the sign of a list or a quote, and code.
+priv fn prose_runs(s: str) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let n = s.len()
+    let i: u64 = 0
+    while i < n && is_gap(s.byte(i)) { i += 1 }
+    put_run(mut out, 0, i, .Plain)
+    if i < n && s.byte(i) == 35u8 { put_run(mut out, i, n, .Keyword); return move out }
+    if i + 1 < n && (s.byte(i) == 45u8 || s.byte(i) == 42u8 || s.byte(i) == 62u8) && s.byte(i + 1) == 32u8 { put_run(mut out, i, i + 1, .Figure); i += 1 }
+    while i < n {
+        let from = i
+        i += 1
+        if s.byte(from) == 96u8 {
+            while i < n && s.byte(i) != 96u8 { i += 1 }
+            i = std.num.min<u64>(i + 1, n)
+            put_run(mut out, from, i, .Text)
+        } else { while i < n && s.byte(i) != 96u8 { i += 1 }; put_run(mut out, from, i, .Plain) }
     }
     move out
 }

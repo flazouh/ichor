@@ -1,0 +1,304 @@
+/// From nothing to a first session: putting the app on a computer, the first run, home, and opening a project.
+namespace ichor
+
+/// Where putting an app on this computer, or taking it off, stands.
+@derive(Eq)
+pub enum Install {
+    Ready
+    /// How much is copied, or taken away, from 0 to 1.
+    Going { share: f32 }
+    Done
+    Failed { why: str }
+}
+
+@derive(Copy, Eq)
+pub enum InstallEvent { Desktop, Go, Cancel, Open, Close }
+
+/// What a [[setup_window]] holds. `removing` takes the app off.
+@derive(Eq)
+pub struct Installer { name: str, version: str, folder: str, icon: Icon, desktop: bool = true, removing: bool = false, at: Install = .Ready }
+
+/// The small window that puts the app on this computer or takes it off. Its last button does the
+/// next thing, whatever that is.
+pub fn setup_window<Msg>(mut v: Page<Msg>, key: str, s: Installer, send: |InstallEvent| -> Msg) {
+    let look = v.look
+    let does = if s.removing { "Remove" } else { "Install" }
+    raw_col(mut v, key, ui.Box { h: .Fixed(Span.Md.pt()), gap: XL, pad: ui.Insets.all(XXL) }) { mut v =>
+        raw_row(mut v, "head", ui.Box { gap: LG, align: .Center }) { mut v =>
+            draw_icon(mut v, "mark", s.icon, XXXL, look.ink())
+            raw_col(mut v, "words", ui.Box {}) { mut v =>
+                draw_text(mut v, "t", if s.at is .Done { if s.removing { "${s.name} is removed" } else { "${s.name} is ready" } } else { "${does} ${s.name}" }, .Title, .Semibold, look.ink(), look)
+                draw_text(mut v, "v", "Version ${s.version}", .Caption, .Normal, look.muted(), look)
+            }
+        }
+        raw_within(mut v, v.room - XXL * 2.0) { mut v =>
+            tray(mut v, "about", LG, SM) { mut v => install_words(mut v, s, send) }
+        }
+        raw_col(mut v, "end", ui.Box { h: .Fill, justify: .End }) { mut v =>
+            raw_row(mut v, "acts", ui.Box { gap: SM, justify: .End }) { mut v =>
+                match s.at {
+                    .Ready => {
+                        button(mut v, "off", "Cancel", .None, ButtonSpec { kind: .Ghost }, send(.Cancel))
+                        button(mut v, "next", does, .None, ButtonSpec { kind: if s.removing { .Danger } else { .Primary } }, send(.Go))
+                    }
+                    .Going { .. } => button(mut v, "off", "Cancel", .None, ButtonSpec {}, send(.Cancel))
+                    .Done => if s.removing { button(mut v, "next", "Close", .None, ButtonSpec { kind: .Primary }, send(.Close)) } else { button(mut v, "next", "Open ${s.name}", .None, ButtonSpec { kind: .Primary }, send(.Open)) }
+                    .Failed { .. } => {
+                        button(mut v, "off", "Close", .None, ButtonSpec { kind: .Ghost }, send(.Close))
+                        button(mut v, "next", "Try again", .Some(.Refresh), ButtonSpec {}, send(.Go))
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn setup_go(id: Id) -> Id { id.child("end").child("acts").child("next").child("hit") }
+
+priv fn install_words<Msg>(mut v: Page<Msg>, s: Installer, send: |InstallEvent| -> Msg) {
+    let look = v.look
+    match s.at {
+        .Going { share } => {
+            raw_row(mut v, "line", ui.Box { align: .Center }) { mut v =>
+                draw_text(mut v, "t", if s.removing { "Removing ${s.name}" } else { "Copying ${s.name}" }, .Body, .Normal, look.ink(), look)
+                raw_space(mut v)
+                draw_text(mut v, "n", percent(share), .Caption, .Normal, look.muted(), look)
+            }
+            draw_bar(mut v, "bar", .Some(share), v.room, SM, look)
+        }
+        .Failed { why } => trouble_line(mut v, "why", .Error, why, look)
+        _ => {
+            draw_text(mut v, "of", "Folder", .Caption, .Normal, look.muted(), look)
+            cut_line(mut v, "folder", s.folder, .Body, .Normal, look.ink(), v.room, look)
+            if s.removing { draw_text(mut v, "keep", "Your sessions and settings stay.", .Caption, .Normal, look.muted(), look) }
+            else if s.at is .Ready { checkbox(mut v, "desktop", "Add to the desktop", if s.desktop { .On } else { .Off }, send(.Desktop)) }
+        }
+    }
+}
+
+@derive(Copy, Eq)
+pub enum FirstStep { Welcome, SignIn, Crashes }
+
+/// What a [[first_run]] holds: the step it is on and the accounts someone can sign in to.
+@derive(Eq)
+pub struct FirstRun { app: str, at: FirstStep = .Welcome, accounts: Vec<Account> = [] }
+
+@derive(Copy, Eq)
+pub enum FirstEvent {
+    Go { to: FirstStep }
+    /// Sign in to account `i`, or try it again.
+    SignIn { i: u64 }
+    Cancel { i: u64 }
+    /// The last answer: whether to send reports of crashes.
+    Finish { share: bool }
+}
+
+/// Whether an account is signed in, which is what the first run waits for.
+pub fn FirstRun.ready(f: FirstRun) -> bool { for a in f.accounts { if a.at is .In { return true } }; false }
+
+/// The first minutes with the app, one small card at a time on the sky. It fills the room it gets
+/// and is `h` tall.
+pub fn first_run<Msg>(mut v: Page<Msg>, key: str, f: FirstRun, h: Span, send: |FirstEvent| -> Msg) {
+    let width = v.room
+    let card_w = std.num.min<f32>(width - XXL * 2.0, 360.0)
+    let round = raw_style(mut v, ui.Style { radius: R_LG, clip_children: true })
+    raw_stack(mut v, key, ui.Box { h: .Fixed(h.pt()), style: round }) { mut v =>
+        draw_sky(mut v, "sky", width, h.pt())
+        raw_col(mut v, "middle", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let up = Look { level: 3, shade: 0.0, depth: 2, ..v.look }
+            let come = raw_style(mut v, ui.Style { fade_enter: true, transition: .Curve(MODERATE.enter), ..up.solid(R_LG) })
+            raw_col(mut v, "on-${f.at.ix()}", ui.Box { w: .Fixed(card_w), gap: LG, style: come, pad: ui.Insets.all(XL) }) { mut v =>
+                raw_standing(mut v, up, card_w - XL * 2.0) { mut v => first_card(mut v, f, send) }
+            }
+        }
+    }
+}
+
+fn FirstStep.ix(s: FirstStep) -> u64 { match s { .Welcome => 0, .SignIn => 1, .Crashes => 2 } }
+
+pub fn first_next(id: Id, f: FirstRun) -> Id { id.child("middle").child("on-${f.at.ix()}").child("acts").child("next").child("hit") }
+pub fn first_account(id: Id, i: u64) -> Id { id.child("middle").child("on-1").child("who").index(i).child("act").child("hit") }
+
+priv fn first_card<Msg>(mut v: Page<Msg>, f: FirstRun, send: |FirstEvent| -> Msg) {
+    let look = v.look
+    let (title, detail): (str, str) = match f.at {
+        .Welcome => ("Welcome to ${f.app}", "Set up your first session.")
+        .SignIn => ("Sign in", "Use an account you already pay for. One is enough.")
+        .Crashes => ("Send crash reports?", "They say what broke and never what you wrote. You can change this in the settings.")
+    }
+    raw_col(mut v, "words", ui.Box { gap: XS }) { mut v =>
+        draw_text(mut v, "t", title, .Title, .Semibold, look.ink(), look)
+        draw_prose(mut v, "d", detail, .Body, look.muted(), look)
+    }
+    if f.at is .SignIn { raw_col(mut v, "who", ui.Box { gap: XXS }) { mut v => for i in 0..f.accounts.len() { first_who(mut v, f.accounts[i], i, send) } } }
+    raw_row(mut v, "acts", ui.Box { gap: SM, justify: .End }) { mut v =>
+        match f.at {
+            .Welcome => button(mut v, "next", "Get started", .None, ButtonSpec { kind: .Primary }, send(.Go { to: .SignIn }))
+            .SignIn => {
+                button(mut v, "back", "Back", .None, ButtonSpec { kind: .Ghost }, send(.Go { to: .Welcome }))
+                button(mut v, "next", "Continue", .None, ButtonSpec { kind: .Primary, disabled: !f.ready() }, send(.Go { to: .Crashes }))
+            }
+            .Crashes => {
+                button(mut v, "back", "No thanks", .None, ButtonSpec { kind: .Ghost }, send(.Finish { share: false }))
+                button(mut v, "next", "Send them", .None, ButtonSpec { kind: .Primary }, send(.Finish { share: true }))
+            }
+        }
+    }
+}
+
+/// An account of the first run: whose it is, how it stands and the one thing to do.
+priv fn first_who<Msg>(mut v: Page<Msg>, a: Account, i: u64, send: |FirstEvent| -> Msg) {
+    let look = v.look
+    let room = v.room - 24.0 - MD * 2.0 - 84.0
+    raw_row_ix(mut v, i, ui.Box { h: .Fixed(40.0), gap: MD, align: .Center }) { mut v =>
+        draw_project(mut v, "mark", a.mark, .Md, look)
+        raw_col(mut v, "words", ui.Box {}) { mut v =>
+            cut_line(mut v, "t", a.mark.name, .Body, .Normal, look.ink(), room, look)
+            if !(a.at is .Out) { cut_line(mut v, "d", if a.at is .In { a.name.clone() } else { a.said() }, .Caption, .Normal, if a.at is .Failed { .. } { look.danger_text() } else { look.muted() }, room, look) }
+        }
+        match a.at {
+            .In => tone_mark(mut v, "in", .Done, ICON_MD, look)
+            .Waiting | .Code { .. } => button(mut v, "act", "Cancel", .None, ButtonSpec {}, send(.Cancel { i }))
+            .Failed { .. } => button(mut v, "act", "Try again", .None, ButtonSpec {}, send(.SignIn { i }))
+            _ => button(mut v, "act", "Sign in", .None, ButtonSpec {}, send(.SignIn { i }))
+        }
+    }
+}
+
+/// A project that was open before, or a folder that can be opened as one.
+@derive(Eq)
+pub struct Recent { project: Project, path: str, when: str = "" }
+
+@derive(Copy, Eq)
+pub enum HomeEvent { Open { i: u64 }, Choose }
+
+/// The projects someone had open, the last one first, and a way to open another. With none yet it
+/// says what to do.
+pub fn recent_projects<Msg>(mut v: Page<Msg>, key: str, list: [Recent], send: |HomeEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    raw_col(mut v, key, ui.Box { gap: XS }) { mut v =>
+        raw_row(mut v, "head", ui.Box { h: .Fixed(LINE_H), align: .Center, pad: ui.Insets { left: MD, ..ui.Insets.zero() } }) { mut v =>
+            draw_text(mut v, "t", "Projects", .Body, .Semibold, look.ink(), look)
+            raw_space(mut v)
+            button(mut v, "open", "Open a project", .Some(.Folder), ButtonSpec { kind: if list.len() == 0 { .Primary } else { .Secondary } }, send(.Choose))
+        }
+        if list.len() == 0 { raw_row(mut v, "none", ui.Box { h: .Fixed(LINE_H), align: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v => draw_text(mut v, "t", "Open a folder and start a session in it.", .Body, .Normal, look.muted(), look) } }
+        for i in 0..list.len() { recent_row(mut v, list[i], i, width, look, send) }
+    }
+}
+
+pub fn recent_id(id: Id, i: u64) -> Id { id.index(i).child("row").child("hit") }
+
+priv fn recent_row<Msg>(mut v: Page<Msg>, r: Recent, i: u64, width: f32, look: Look, send: |HomeEvent| -> Msg) {
+    raw_col_ix(mut v, i, ui.Box {}) { mut v =>
+        press_line(mut v, "row", "Open ${r.project.name}", 40.0, false, 0.0, send(.Open { i })) { mut v, _warm =>
+            draw_project(mut v, "mark", r.project, .Lg, look)
+            let end = words_w(mut v, r.when, .Caption, .Normal, look)
+            raw_col(mut v, "words", ui.Box { w: .Hug }) { mut v =>
+                draw_text(mut v, "t", r.project.name, .Body, .Normal, look.ink(), look)
+                cut_line(mut v, "p", r.path, .Caption, .Normal, look.muted(), width - end - 72.0, look)
+            }
+            raw_space(mut v)
+            if r.when != "" { draw_text(mut v, "when", r.when, .Caption, .Normal, look.muted(), look) }
+        }
+    }
+}
+
+/// A folder in an [[open_project]] list. One that is a project opens; any other is gone into.
+@derive(Eq)
+pub struct FoundFolder { name: str, project: bool = false, note: str = "" }
+
+/// Where an [[open_project]] list stands. `path` is the folders from the first one down.
+@derive(Eq)
+pub struct Opening { path: Vec<str>, find: str = "", lit: u64 = 0, missing: bool = false }
+
+@derive(Eq)
+pub enum OpenEvent {
+    Find { text: str }
+    Light { i: u64 }
+    /// Go into folder `i`, by its place in the whole list.
+    Inside { i: u64 }
+    /// Open folder `i` as the project.
+    Take { i: u64 }
+    /// Up to the folder at `depth` of the path.
+    Up { depth: u64 }
+    Close
+}
+
+pub fn Opening.apply(mut o: Opening, list: [FoundFolder], ev: OpenEvent) {
+    match ev {
+        .Find { text } => { o.find = text.clone(); o.lit = 0 }
+        .Light { i } => o.lit = i
+        .Inside { i } => if i < list.len() { o.path.push(list[i].name.clone()); o.find = ""; o.lit = 0 }
+        .Up { depth } => { let left: Vec<str> = []; for k in 0..o.path.len() { if k <= depth { left.push(o.path[k].clone()) } }; o.path = move left; o.find = ""; o.lit = 0 }
+        _ => {}
+    }
+}
+
+/// The folders that hold what is typed.
+fn Opening.shown(o: Opening, list: [FoundFolder]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let want = lower(o.find.trim())
+    for i in 0..list.len() { if want == "" || lower(list[i].name).contains(want) { out.push(i) } }
+    out
+}
+
+/// Finds a folder to open as a project. Focus its field, [[open_find]], when it opens. Typing filters, Up and Down move, Tab goes inside, Return
+/// opens and Escape goes up, then closes.
+pub fn open_project<Msg>(mut v: Page<Msg>, key: str, o: Opening, list: [FoundFolder], send: |move OpenEvent| -> Msg) {
+    let look = v.look
+    let shown = o.shown(list)
+    let n = shown.len()
+    let lit = if n == 0 { 0 } else { std.num.min<u64>(o.lit, n - 1) }
+    raw_col(mut v, key, ui.Box { gap: SM }) { mut v =>
+        raw_row(mut v, "path", ui.Box { h: .Fixed(CHIP_H), gap: XXS, align: .Center }) { mut v =>
+            for k in 0..o.path.len() {
+                if k > 0 { draw_icon(mut v, "to${k}", .ChevronRight, 10.0, look.muted()) }
+                folder_step(mut v, o.path[k], k, k + 1 == o.path.len(), look, send)
+            }
+        }
+        entry(mut v, "find", "Find a folder", "Find a folder", o.find, EntrySpec {}, look, { move t => send(.Find { text: move t }) })
+        if n > 0 {
+            raw_on_key(mut v, .Down, ui.Mods {}, send(.Light { i: wrap_step(lit, n, true) }))
+            raw_on_key(mut v, .Up, ui.Mods {}, send(.Light { i: wrap_step(lit, n, false) }))
+            raw_on_key(mut v, .Tab, ui.Mods {}, send(.Inside { i: shown[lit] }))
+            raw_on_key(mut v, .Enter, ui.Mods {}, send(if list[shown[lit]].project { .Take { i: shown[lit] } } else { .Inside { i: shown[lit] } }))
+        }
+        raw_on_key(mut v, .Escape, ui.Mods {}, send(if o.path.len() > 1 { .Up { depth: o.path.len() - 2 } } else { .Close }))
+        raw_stack(mut v, "rows", ui.Box { h: .Fixed(std.num.max<u64>(n, 1).to_f32() * LINE_H) }) { mut v =>
+            glide(mut v, "lit", n > 0, ui.Rect.new(0.0, lit.to_f32() * LINE_H, 0.0, LINE_H), R_SM, look.selected(), FAST)
+            if n == 0 { nothing(mut v, if o.missing { "This folder is gone" } else { "No folder by that name" }, look) }
+            for at in 0..n {
+                let i = shown[at]
+                raw_col_ix(mut v, i, ui.Box { h: .Fill, pad: ui.Insets { top: at.to_f32() * LINE_H, ..ui.Insets.zero() } }) { mut v =>
+                    press_line(mut v, "row", list[i].name, LINE_H, false, 0.0, send(if list[i].project { .Take { i } } else { .Inside { i } })) { mut v, _warm => place_face(mut v, list[i], at == lit, look) }
+                }
+            }
+        }
+    }
+}
+
+pub fn open_find(id: Id) -> Id { id.child("find").child("field") }
+pub fn place_id(id: Id, i: u64) -> Id { id.child("rows").index(i).child("row").child("hit") }
+
+priv fn place_face<Msg>(mut v: Page<Msg>, p: FoundFolder, lit: bool, look: Look) {
+    draw_icon(mut v, "i", .Folder, ICON_MD, if p.project { Hue.Blue.mark(look) } else { look.muted() })
+    draw_text(mut v, "t", p.name, .Body, .Normal, look.ink(), look)
+    if p.note != "" { draw_text(mut v, "n", p.note, .Caption, .Normal, look.muted(), look) }
+    raw_space(mut v)
+    if lit {
+        if p.project { draw_text(mut v, "open", "Open", .Caption, .Normal, look.muted(), look); kbd(mut v, "enter", "↵") }
+        draw_text(mut v, "in", "Go inside", .Caption, .Normal, look.muted(), look)
+        kbd(mut v, "tab", "Tab")
+    }
+}
+
+priv fn folder_step<Msg>(mut v: Page<Msg>, name: str, depth: u64, last: bool, look: Look, send: |move OpenEvent| -> Msg) {
+    let w = words_w(mut v, name, .Caption, .Normal, look) + XS * 2.0
+    raw_stack_at(mut v, "step", depth, ui.Box.fixed(w, CHIP_H)) { mut v =>
+        let warm = !last && raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        if !last { surface(mut v, w, CHIP_H, R_XS, if warm { look.hover() } else { ui.Color.clear() }, look.selected()); hit(mut v, "Go to ${name}", R_XS, send(.Up { depth })) }
+        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => if !last { raw_decorative(mut v) }; draw_text(mut v, "t", name, .Caption, .Normal, if last || warm { look.ink() } else { look.muted() }, look) }
+    }
+}

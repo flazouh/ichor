@@ -1,0 +1,355 @@
+/// What stops an assistant: it needs a yes, something failed, or there is no credit left.
+namespace ichor
+
+/// Something an assistant may not do until the reader says so.
+@derive(Eq)
+pub struct Permit {
+    /// "Run this command?"
+    title: str
+    /// Who asks: the name of the tool.
+    tool: str = ""
+    /// Why it wants to, in a sentence.
+    reason: str = ""
+    /// The command, when it is one.
+    command: str = ""
+    answers: Vec<str> = ["Yes", "Yes, and don’t ask again", "No, and say what to do instead"]
+    /// How many ask in all, and which this one is.
+    at: u64 = 0
+    of: u64 = 1
+}
+
+@derive(Copy, Eq)
+pub enum PermitEvent {
+    /// Answer `i`. The last one says no, and so does Escape.
+    Pick { i: u64 }
+    Light { i: u64 }
+    /// Show or hide what it wants to do.
+    Fold
+}
+
+/// Asks before something is done. The digits answer, the arrows go through the answers and Return
+/// takes the lit one, whatever has the focus; Escape is the last answer, which says no. `what` draws
+/// more of what it wants to do, such as a [[file_diff]].
+pub fn permission<Msg>(mut v: Page<Msg>, key: str, p: Permit, lit: u64, open: bool, send: |PermitEvent| -> Msg, what: |mut Page<Msg>| -> ()) {
+    let n = p.answers.len()
+    tray(mut v, key, MD, XS) { mut v =>
+        permit_head(mut v, p, open, send(.Fold))
+        if open {
+            raw_col(mut v, "what", ui.Box { gap: SM, pad: ui.Insets { left: XS, top: 0.0, right: XS, bottom: XS } }) { mut v =>
+                raw_within(mut v, v.room - XS * 2.0) { mut v =>
+                    if p.command != "" { shell_line(mut v, "line", p.command) }
+                    what(mut v)
+                    if p.reason != "" { prose(mut v, "why", p.reason) }
+                }
+            }
+        }
+        for i in 0..n { permit_row(mut v, p, i, lit == i, send(.Pick { i })) }
+        permit_keys(mut v, n, lit, send)
+    }
+}
+
+priv fn permit_head<Msg>(mut v: Page<Msg>, p: Permit, open: bool, move fold: Msg) {
+    let up = v.look
+    press_line(mut v, "head", p.title, LINE_H, false, 0.0, move fold) { mut v, warm =>
+        draw_icon(mut v, "mark", .Shield, ICON_MD, Hue.Amber.mark(up))
+        draw_text(mut v, "t", p.title, .Body, .Semibold, up.ink(), up)
+        if p.tool != "" { draw_text(mut v, "tool", p.tool, .Caption, .Normal, up.muted(), up) }
+        raw_space(mut v)
+        if p.of > 1 { draw_text(mut v, "n", "${p.at + 1} of ${p.of}", .Caption, .Normal, up.muted(), up) }
+        chevron(mut v, open, warm, 14.0, up.muted())
+    }
+}
+
+priv fn permit_row<Msg>(mut v: Page<Msg>, p: Permit, i: u64, on: bool, move msg: Msg) {
+    let up = v.look
+    raw_col_at(mut v, "answer", i, ui.Box {}) { mut v =>
+        press_line(mut v, "row", p.answers[i], LINE_H, on, 0.0, move msg) { mut v, _warm =>
+            raw_with(mut v, up) { mut v => kbd(mut v, "n", if on { "↵" } else { "${i + 1}" }) }
+            draw_text(mut v, "t", p.answers[i], .Body, .Normal, up.ink(), up)
+        }
+    }
+}
+
+priv fn permit_keys<Msg>(mut v: Page<Msg>, n: u64, lit: u64, send: |PermitEvent| -> Msg) {
+    if n == 0 { return }
+    for i in 0..std.num.min<u64>(n, 9) { raw_key(mut v, .Char { ch: 49u32 + i.to_u32() }, ui.Mods {}, send(.Pick { i })) }
+    raw_key(mut v, .Down, ui.Mods {}, send(.Light { i: wrap_step(lit, n, true) }))
+    raw_key(mut v, .Up, ui.Mods {}, send(.Light { i: wrap_step(lit, n, false) }))
+    raw_key(mut v, .Enter, ui.Mods {}, send(.Pick { i: lit }))
+    raw_key(mut v, .Escape, ui.Mods {}, send(.Pick { i: n - 1 }))
+}
+
+/// Answer `i` of a [[permission]].
+pub fn permit_id(id: Id, i: u64) -> Id { id.child("answer").index(i).child("row").child("hit") }
+
+/// A command as it would be typed, in a well.
+pub fn shell_line<Msg>(mut v: Page<Msg>, key: str, line: str) {
+    let look = v.look
+    let well = raw_style(mut v, ui.Style { bg: .Some(look.field()), radius: R_SM })
+    raw_row(mut v, key, ui.Box { style: well, gap: SM, pad: ui.Insets.xy(MD, SM) }) { mut v =>
+        let sign = raw_style(mut v, ui.Style { font: look.mono(), color: .Some(Hue.Green.mark(look)) })
+        raw_text_box(mut v, "sign", "%", .Hug, .Hug, sign)
+        command_line(mut v, line, look)
+    }
+}
+
+/// Something that went wrong, in a session or in a part of an app.
+@derive(Eq)
+pub struct Failure {
+    title: str
+    /// What it means for the reader, in a sentence.
+    detail: str = ""
+    /// The words of the machine, kept behind the chevron.
+    cause: str = ""
+    /// It tries again on its own: "in 8 s, attempt 2 of 5".
+    again: str = ""
+}
+
+@derive(Copy, Eq)
+pub enum FailureEvent { Retry, Stop, Fold }
+
+/// What failed, what it means and the one thing to do about it. While it tries again on its own
+/// nothing is red: it says when, and can be stopped.
+pub fn failure<Msg>(mut v: Page<Msg>, key: str, f: Failure, open: bool, send: |FailureEvent| -> Msg) {
+    let has = f.cause != ""
+    let trying = f.again != ""
+    let lh = v.look.type_pt(.Caption) + XS
+    let n = std.num.min<u64>(line_count(f.cause), 8)
+    let now = folding(mut v, "${key}-room", open && has, n.to_f32() * lh + MD * 2.0 + SM)
+    tray(mut v, key, MD, 0.0) { mut v =>
+        let up = v.look
+        raw_row(mut v, "top", ui.Box { gap: MD, align: .Center, pad: ui.Insets { left: XS, ..ui.Insets.zero() } }) { mut v =>
+            if trying { draw_mark(mut v, "mark", .Acting, ICON_MD, up) } else { tone_mark(mut v, "mark", .Error, ICON_MD, up) }
+            raw_col(mut v, "words", ui.Box { w: .Fill, gap: XXS }) { mut v =>
+                draw_text(mut v, "t", f.title, .Body, .Semibold, up.ink(), up)
+                let said = if trying { "Trying again ${f.again}" } else { f.detail.clone() }
+                if said != "" { draw_prose(mut v, "d", said, .Caption, up.muted(), up) }
+            }
+            if trying { button(mut v, "act", "Stop", .Some(.Stop), ButtonSpec { kind: .Ghost }, send(.Stop)) } else { button(mut v, "act", "Retry", .Some(.Refresh), ButtonSpec {}, send(.Retry)) }
+            if has { fold_button(mut v, "fold", "What the machine said", open, send(.Fold)) }
+        }
+        folded(mut v, "cause", open && has, now) { mut v =>
+            raw_col(mut v, "pad", ui.Box { pad: ui.Insets { top: SM, ..ui.Insets.zero() } }) { mut v => written(mut v, "out", f.cause, 8, up) }
+        }
+    }
+}
+
+/// A chevron that is a button of its own.
+priv fn fold_button<Msg>(mut v: Page<Msg>, key: str, name: str, open: bool, move msg: Msg) {
+    let look = v.look
+    raw_stack(mut v, key, ui.Box.fixed(24.0, 24.0)) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        surface(mut v, 24.0, 24.0, R_SM, if warm { look.tint(.Fill) } else { ui.Color.clear() }, look.tint(.Press))
+        hit(mut v, name, R_SM, move msg)
+        raw_describe(mut v, if open { ui.EXPANDED } else { 0 }, "")
+        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); chevron(mut v, open, warm, 14.0, look.muted()) }
+    }
+}
+
+/// An account that has run dry, and when it has credit again.
+@derive(Eq)
+pub struct Dry { mark: Project, back: str, account: str = "" }
+
+@derive(Copy, Eq)
+pub enum DryEvent {
+    /// Pay for the rest.
+    Pay
+    /// Go on by itself once the first is back.
+    Wait
+}
+
+/// Work that stands still because every account is used up. It is not an error, so nothing in it
+/// is red. `pay` and `how` name what it costs to go on now, and `wait` when it goes on by itself;
+/// one left empty is not offered.
+pub fn out_of_credit<Msg>(mut v: Page<Msg>, key: str, title: str, list: [Dry], pay: str, how: str, wait: str, send: |DryEvent| -> Msg) {
+    tray(mut v, key, LG, MD) { mut v =>
+        let up = v.look
+        raw_row(mut v, "head", ui.Box { h: .Fixed(20.0), gap: MD, align: .Center }) { mut v =>
+            draw_icon(mut v, "mark", .Gauge, ICON_MD, Hue.Amber.mark(up))
+            draw_text(mut v, "t", title, .Body, .Semibold, up.ink(), up)
+        }
+        raw_col(mut v, "rows", ui.Box {}) { mut v =>
+            for i in 0..list.len() {
+                raw_row_ix(mut v, i, ui.Box { h: .Fixed(24.0), gap: MD, align: .Center }) { mut v =>
+                    draw_project(mut v, "mark", list[i].mark, .Sm, up)
+                    draw_text(mut v, "name", list[i].mark.name, .Body, .Normal, up.ink(), up)
+                    if list[i].account != "" { draw_text(mut v, "who", list[i].account, .Caption, .Normal, up.muted(), up) }
+                    raw_space(mut v)
+                    draw_text(mut v, "back", list[i].back, .Caption, .Normal, up.muted(), up)
+                }
+            }
+        }
+        raw_row(mut v, "acts", ui.Box { gap: MD, align: .Center }) { mut v =>
+            if pay != "" { button(mut v, "pay", pay, .None, ButtonSpec { kind: .Primary }, send(.Pay)) }
+            if how != "" { draw_text(mut v, "how", how, .Caption, .Normal, up.muted(), up) }
+            raw_space(mut v)
+            if wait != "" { button(mut v, "wait", wait, .None, ButtonSpec {}, send(.Wait)) }
+        }
+    }
+}
+
+/// One of the windows a plan is measured in.
+@derive(Eq)
+pub struct Allowance {
+    /// "5 hours", "Week".
+    label: str
+    /// How much of it is used, 0 to 1, or `.None` when nobody could say.
+    used: Option<f32> = .None
+    /// How much would be used at an even pace by now.
+    even: f32 = 0.0
+    /// "Resets 14:30".
+    resets: str = ""
+}
+
+/// How an [[Allowance]] stands.
+@derive(Copy, Eq, Show)
+pub enum Going { Fine, Ahead, Spent, Unread }
+
+pub fn Allowance.going(a: Allowance) -> Going {
+    let used = a.used ?? return .Unread
+    if used >= 0.999 { .Spent } else if used > a.even + 0.04 && a.even > 0.0 || used > 0.95 { .Ahead } else { .Fine }
+}
+
+fn Going.ink(g: Going, look: Look) -> ui.Color { match g { .Fine => look.accent_ink(), .Ahead => Hue.Amber.mark(look), .Spent => Hue.Red.mark(look), .Unread => look.tint(.Bold) } }
+
+fn Allowance.said(a: Allowance) -> str {
+    match a.going() { .Unread => "No reading", .Spent => "Used up", _ => "${percent(a.used ?? 0.0)} used" }
+}
+
+/// Someone who sells an assistant, the plan with them and how much of it is left.
+@derive(Eq)
+pub struct Plan { mark: Project, plan: str = "", price: str = "", list: Vec<Allowance> = [] }
+
+/// The window of a plan that runs out first.
+fn Plan.worst(p: Plan) -> Option<u64> {
+    let (at, most): (Option<u64>, f32) = (.None, -1.0)
+    for i in 0..p.list.len() { let x = p.list[i].used ?? -0.5; if x > most { at = .Some(i); most = x } }
+    at
+}
+
+/// How much of a plan is used, as a ring round its mark. A dot stands where an even pace would be.
+/// Its words come up under the pointer.
+pub fn quota_ring<Msg>(mut v: Page<Msg>, key: str, p: Plan) {
+    let look = v.look
+    let size: f32 = 28.0
+    let a = if p.worst() is .Some(i) { p.list[i].clone() } else { Allowance { label: "" } }
+    let said = "${p.mark.name}, ${lower_first(a.said())}"
+    raw_stack(mut v, key, ui.Box.fixed(size, size)) { mut v =>
+        raw_describe(mut v, 0, said)
+        let over = raw_hover_within(mut v, raw_scope_id(v))
+        let at = ui.clamp01(raw_spring(mut v, "at", ui.clamp01(a.used ?? 0.0), SLOW))
+        let ink = a.going().ink(look)
+        raw_canvas_static(mut v, "ring", ui.Size { w: size, h: size }) { mut c =>
+            let mid = ui.canvas.Pt.new(size * 0.5, size * 0.5)
+            let r = size * 0.5 - 1.5
+            let top: f32 = -0.25 * ui.motion.TAU
+            c.arc(mid, r, 0.0, ui.motion.TAU, ui.canvas.StrokeStyle { width: 2.0, ink: look.tint(.Well) })
+            if at > 0.004 { c.arc(mid, r, top, top + ui.motion.TAU * at, ui.canvas.StrokeStyle { width: 2.0, ink, caps: ui.CAP_ROUND }) }
+            if a.even > 0.0 && a.used is .Some(_) {
+                let turn = top + ui.motion.TAU * a.even
+                let q = ui.canvas.Pt.new(mid.x + std.f32.cos(turn) * r, mid.y + std.f32.sin(turn) * r)
+                c.arc(q, 0.75, 0.0, ui.motion.TAU, ui.canvas.StrokeStyle { width: 1.5, ink: look.ink(), caps: ui.CAP_ROUND })
+            }
+        }
+        raw_decorative(mut v)
+        raw_row(mut v, "mark", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => draw_project(mut v, "m", p.mark, .Sm, look) }
+        shared_tip(mut v, if over { .Some(Tip { at: ui.Rect.new(0.0, 0.0, size, size), text: said, ix: 0 }) } else { .None }, false, look)
+    }
+    feel(mut v)
+}
+
+priv fn lower_first(s: str) -> str { if s.len() == 0 { "" } else { "${lower(s[0..1])}${s[1..s.len()]}" } }
+
+/// A bar for one [[Allowance]], with a tick where an even pace would be.
+priv fn pace_bar<Msg>(mut v: Page<Msg>, key: str, a: Allowance, w: f32, look: Look) {
+    let at = ui.clamp01(raw_spring(mut v, "${key}-at", ui.clamp01(a.used ?? 0.0), SLOW))
+    let ink = a.going().ink(look)
+    let h: f32 = SM
+    raw_canvas_static(mut v, key, ui.Size { w, h }) { mut c =>
+        let (x0, x1, y) = (h * 0.5, w - h * 0.5, h * 0.5)
+        c.line(ui.canvas.Pt.new(x0, y), ui.canvas.Pt.new(x1, y), ui.canvas.StrokeStyle { width: h, ink: look.tint(.Well), caps: ui.CAP_ROUND })
+        if at > 0.004 { c.line(ui.canvas.Pt.new(x0, y), ui.canvas.Pt.new(x0 + (x1 - x0) * at + 0.02, y), ui.canvas.StrokeStyle { width: h, ink, caps: ui.CAP_ROUND }) }
+        if a.even > 0.0 && a.used is .Some(_) {
+            let x = x0 + (x1 - x0) * a.even
+            c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, h), ui.canvas.StrokeStyle { width: 1.5, ink: look.ink() })
+        }
+    }
+    raw_describe(mut v, 0, a.said())
+}
+
+/// One line on a window of a plan: its name, a bar, how much is used and when it starts again.
+pub fn allowance<Msg>(mut v: Page<Msg>, key: str, a: Allowance) {
+    let look = v.look
+    let width = v.room
+    raw_col(mut v, key, ui.Box { gap: XS }) { mut v =>
+        raw_row(mut v, "words", ui.Box { h: .Fixed(line_pt(.Caption)), gap: SM, align: .Center }) { mut v =>
+            draw_text(mut v, "label", a.label, .Caption, .Normal, look.ink(), look)
+            draw_text(mut v, "used", a.said(), .Caption, .Normal, look.muted(), look)
+            raw_space(mut v)
+            let g = a.going()
+            if g is .Ahead { draw_text(mut v, "pace", "Ahead of pace", .Caption, .Normal, look.ink(), look) }
+            if a.resets != "" { draw_text(mut v, "resets", a.resets, .Caption, .Normal, look.muted(), look) }
+        }
+        pace_bar(mut v, "bar", a, width, look)
+    }
+}
+
+/// Every plan and how much of each is left. `total` is a line over them all, such as what the
+/// month has cost so far.
+pub fn usage_panel<Msg>(mut v: Page<Msg>, key: str, title: str, total: Option<Allowance>, plans: [Plan]) {
+    tray(mut v, key, LG, LG) { mut v =>
+        let up = v.look
+        draw_text(mut v, "t", title, .Body, .Semibold, up.ink(), up)
+        if total is .Some(a) { allowance(mut v, "total", a) }
+        for i in 0..plans.len() {
+            let p: view Plan = plans[i]
+            raw_col_ix(mut v, i, ui.Box { gap: MD }) { mut v =>
+                raw_row(mut v, "head", ui.Box { h: .Fixed(20.0), gap: SM, align: .Center }) { mut v =>
+                    draw_project(mut v, "mark", p.mark, .Sm, up)
+                    draw_text(mut v, "name", p.mark.name, .Body, .Semibold, up.ink(), up)
+                    draw_text(mut v, "plan", p.plan, .Caption, .Normal, up.muted(), up)
+                    raw_space(mut v)
+                    draw_text(mut v, "price", p.price, .Caption, .Normal, up.muted(), up)
+                }
+                for k in 0..p.list.len() { allowance(mut v, "a-${k}", p.list[k]) }
+            }
+        }
+    }
+}
+
+/// What kind of computer something runs on.
+@derive(Copy, Eq, Show)
+pub enum MachineKind { Laptop, Desktop, Server, Phone }
+
+pub fn MachineKind.icon(k: MachineKind) -> Icon { match k { .Laptop => .Laptop, .Desktop => .Desktop, .Server => .Server, .Phone => .Phone } }
+
+/// A computer that sessions run on.
+@derive(Eq)
+pub struct Machine {
+    name: str
+    kind: MachineKind = .Laptop
+    /// "This machine", "macOS 27, 2.4.0".
+    note: str = ""
+    online: bool = true
+    /// The projects that are on it.
+    has: Vec<Project> = []
+}
+
+/// Computers a line each: what each is, whether it answers, and the projects on it. One that is
+/// off is muted.
+pub fn machine_lines<Msg>(mut v: Page<Msg>, key: str, list: [Machine]) {
+    let look = v.look
+    raw_col(mut v, key, ui.Box {}) { mut v =>
+        for i in 0..list.len() {
+            let m: view Machine = list[i]
+            raw_row_ix(mut v, i, ui.Box { h: .Fixed(LINE_H), gap: MD, align: .Center }) { mut v =>
+                draw_icon(mut v, "icon", m.kind.icon(), ICON_MD, if m.online { look.ink() } else { look.muted() })
+                draw_text(mut v, "name", m.name, .Body, .Normal, if m.online { look.ink() } else { look.muted() }, look)
+                if m.note != "" { draw_text(mut v, "note", m.note, .Caption, .Normal, look.muted(), look) }
+                if !m.online { draw_text(mut v, "off", "Offline", .Caption, .Normal, look.muted(), look) }
+                raw_space(mut v)
+                for k in 0..m.has.len() { project_chip(mut v, "p-${k}", m.has[k]) }
+            }
+        }
+    }
+}

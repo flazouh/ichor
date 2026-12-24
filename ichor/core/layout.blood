@@ -68,7 +68,7 @@ pub fn card_row<Msg>(mut v: Page<Msg>, key: str, n: u64, filled: u64, gap: Space
 pub fn scroll<Msg>(mut v: Page<Msg>, key: str, body: |mut Page<Msg>| -> ()) {
     let look = v.look
     // On the window itself it keeps clear of the window's own buttons when no [[side]] is under them.
-    let top: f32 = if v.edge is .Open { BUTTONS } else { 0.0 }
+    let top: f32 = if v.edge is .Open { BUTTONS / v.scale } else { 0.0 }
     let room = v.room - XXL * 2.0
     raw_col(mut v, key, ui.Box { h: .Fill }) { mut v =>
         raw_scroll(mut v, "view", ui.Box { h: .Fill }) { mut v =>
@@ -135,18 +135,25 @@ pub fn frame<Msg>(mut v: Page<Msg>, key: str, h: Span, body: |mut Page<Msg>| -> 
 /// A fixed column at the left edge for the pages of an app or of a dialog. Call it in a [[row]]: what
 /// comes after it gets the width that is left. For one that can be resized or shut, see [[sidebar]].
 @inline
-pub fn side<Msg>(mut v: Page<Msg>, key: str, gap: Space, body: |mut Page<Msg>| -> ()) {
+pub fn side<Msg>(mut v: Page<Msg>, key: str, gap: Space, body: |mut Page<Msg>| -> ()) { side_of(mut v, key, gap, SIDE) { mut v => body(mut v) } }
+
+/// A [[side]] with the room that names of files need, for a [[file_tree]] beside what it opens.
+@inline
+pub fn side_wide<Msg>(mut v: Page<Msg>, key: str, gap: Space, body: |mut Page<Msg>| -> ()) { side_of(mut v, key, gap, Span.Md.pt()) { mut v => body(mut v) } }
+
+@inline
+priv fn side_of<Msg>(mut v: Page<Msg>, key: str, gap: Space, w: f32, body: |mut Page<Msg>| -> ()) {
     let look = v.look
     // On the window it starts under the window's own buttons, and the window cuts its corners.
     let window = v.edge is .Open
-    let (round, top): (f32, f32) = if window { (0.0, BUTTONS) } else { (R_XL, 0.0) }
+    let (round, top): (f32, f32) = if window { (0.0, BUTTONS / v.scale) } else { (R_XL, 0.0) }
     let st = raw_style(mut v, ui.Style { bg: .Some(look.hover()), radii: .Some(ui.CornerRadii { tl: round, tr: 0.0, br: 0.0, bl: round }) })
-    raw_col(mut v, key, ui.Box { w: .Fixed(SIDE), h: .Fill }) { mut v =>
+    raw_col(mut v, key, ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
         raw_col(mut v, "in", ui.Box { h: .Fill, gap: gap.pt(), style: st, pad: ui.Insets { top: LG + top, ..ui.Insets.all(LG) } }) { mut v =>
-            raw_standing(mut v, look.on_strip(), SIDE - LG * 2.0) { mut v => body(mut v) }
+            raw_standing(mut v, look.on_strip(), w - LG * 2.0) { mut v => body(mut v) }
         }
     }
-    v.room -= SIDE
+    v.room -= w
     if window { v.edge = .Beside }
 }
 

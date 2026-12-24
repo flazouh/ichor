@@ -1,0 +1,184 @@
+/// Recording a meeting, reading it afterwards, and all of them.
+namespace ichor
+
+/// How a [[Recorder]] stands.
+@derive(Eq)
+pub enum Taping {
+    Running
+    Paused
+    Saving
+    Broken { why: str }
+}
+
+/// A meeting being recorded. `theirs` is `.None` while the system's sound may not be heard.
+@derive(Eq)
+pub struct Recorder {
+    title: str
+    seconds: u64 = 0
+    at: Taping = .Running
+    mine: f32 = 0.0
+    theirs: Option<f32> = .Some(0.0)
+    lines: Vec<Speech> = []
+}
+
+@derive(Copy, Eq)
+pub enum RecorderEvent { Mark, Pause, Resume, Stop, Allow }
+
+/// The recorder of a meeting: how long, both sides, and the words as they come.
+pub fn meeting_recorder<Msg>(mut v: Page<Msg>, key: str, r: Recorder, send: |RecorderEvent| -> Msg) {
+    tray(mut v, key, LG, MD) { mut v =>
+        let look = v.look
+        let width = v.room
+        let live = r.at is .Running
+        raw_row(mut v, "head", ui.Box { h: .Fixed(LINE_H), gap: MD, align: .Center }) { mut v =>
+            match r.at {
+                .Running => raw_col(mut v, "mark", ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(ICON_MD, ICON_MD) }) { mut v => draw_dot(mut v, "dot", MD, Hue.Red.mark(look)) }
+                .Paused => tone_mark(mut v, "mark", .Stopped, ICON_MD, look)
+                .Saving => tone_mark(mut v, "mark", .Working, ICON_MD, look)
+                .Broken { .. } => tone_mark(mut v, "mark", .Error, ICON_MD, look)
+            }
+            cut_line(mut v, "t", r.title, .Body, .Semibold, look.ink(), width - 320.0, look)
+            draw_text(mut v, "time", match r.at { .Saving => "Saving", .Paused => "Paused at ${playtime(r.seconds)}", _ => playtime(r.seconds) }, .Caption, .Normal, look.muted(), look)
+            raw_space(mut v)
+            match r.at {
+                .Saving => {}
+                .Running => { button(mut v, "mark-it", "Mark", .Some(.Bookmark), ButtonSpec { kind: .Ghost }, send(.Mark)); button(mut v, "pause", "Pause", .None, ButtonSpec {}, send(.Pause)); tape_stop(mut v, look, send(.Stop)) }
+                _ => { button(mut v, "resume", "Resume", .None, ButtonSpec {}, send(.Resume)); tape_stop(mut v, look, send(.Stop)) }
+            }
+        }
+        if r.at is .Broken { why } { trouble_line(mut v, "why", .Error, why, look) }
+        raw_row(mut v, "sides", ui.Box { h: .Fixed(24.0), gap: XL, align: .Center }) { mut v =>
+            tape_side(mut v, "you", "You", if live { .Some(r.mine) } else { .None }, look)
+            if r.theirs is .Some(x) { tape_side(mut v, "others", "Others", if live { .Some(x) } else { .None }, look) } else {
+                raw_row(mut v, "only", ui.Box { w: .Hug, gap: SM, align: .Center }) { mut v =>
+                    tone_mark(mut v, "m", .Warning, 14.0, look)
+                    draw_text(mut v, "t", "Only your voice", .Caption, .Normal, look.muted(), look)
+                    button(mut v, "allow", "Allow the others", .None, ButtonSpec { kind: .Ghost }, send(.Allow))
+                }
+            }
+        }
+        if r.lines.len() == 0 { if live { draw_text(mut v, "wait", "Listening", .Body, .Normal, look.muted(), look) }; return }
+        let n = r.lines.len()
+        let from = if n > 3 { n - 3 } else { 0 }
+        raw_col(mut v, "lines", ui.Box { gap: SM }) { mut v =>
+            for i in from..n {
+                let s: view Speech = r.lines[i]
+                raw_col_ix(mut v, i, ui.Box {}) { mut v =>
+                    draw_text(mut v, "who", s.who.name, .Caption, .Semibold, look.muted(), look)
+                    draw_lines(mut v, "t", s.text, .Body, if s.live { look.muted() } else { look.ink() }, width, look)
+                }
+            }
+        }
+    }
+}
+
+priv fn tape_stop<Msg>(mut v: Page<Msg>, look: Look, move msg: Msg) { tap(mut v, "stop", "Stop", .Stop, look.danger_text(), move msg) }
+
+priv fn tape_side<Msg>(mut v: Page<Msg>, key: str, name: str, level: Option<f32>, look: Look) {
+    raw_row(mut v, key, ui.Box { w: .Hug, gap: SM, align: .Center }) { mut v =>
+        draw_text(mut v, "t", name, .Caption, .Normal, look.muted(), look)
+        draw_meter(mut v, "m", level, look)
+    }
+    raw_describe(mut v, 0, name)
+}
+
+pub fn recorder_act(id: Id, act: str) -> Id { id.child("head").child(act).child("hit") }
+
+/// A meeting that is over. `ready` is how much of it is written down.
+@derive(Eq)
+pub struct Meeting { title: str, detail: str, ready: f32 = 1.0, failed: str = "" }
+
+/// What to save a meeting as.
+pub const MEETING_FORMS: [str; 5] = ["Share", "Text", "Markdown", "Subtitles", "Recording"]
+
+@derive(Eq)
+pub enum MeetingEvent {
+    Back
+    Copy
+    /// Row `i` of [[MEETING_FORMS]], or the state of that list.
+    Export { ev: RowEvent }
+    Play { ev: PlayerEvent }
+    Line { ev: SpeechEvent }
+    Find { text: str }
+}
+
+/// One meeting: its recording and what was said. The words follow the recording.
+pub fn meeting_view<Msg: std.Clone>(mut v: Page<Msg>, key: str, m: Meeting, p: Player, lines: [Speech], find: str, menu: Popup, send: |move MeetingEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    let done = m.ready >= 1.0
+    let playing: Option<u64> = .None
+    if p.sound is .Playing || p.at > 0.0 { for i in 0..lines.len() { if lines[i].at.to_f32() <= p.at { playing = .Some(i) } } }
+    raw_col(mut v, key, ui.Box { gap: MD }) { mut v =>
+        raw_row(mut v, "back", ui.Box { w: .Hug }) { mut v => button_keys(mut v, "b", "Meetings", .Some(.ChevronLeft), "esc", ButtonSpec { kind: .Ghost }, send(.Back)) }
+        raw_row(mut v, "head", ui.Box { gap: SM, align: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+            raw_col(mut v, "words", ui.Box { gap: XXS }) { mut v =>
+                cut_line(mut v, "t", m.title, .Title, .Semibold, look.ink(), width - 220.0, look)
+                draw_text(mut v, "d", m.detail, .Caption, .Normal, look.muted(), look)
+            }
+            if !done { draw_ring(mut v, "ring", .Some(m.ready), ICON_MD, Hue.Blue.mark(look), look); draw_text(mut v, "p", "Writing it down, ${percent(m.ready)}", .Caption, .Normal, look.muted(), look) }
+            button(mut v, "copy", "Copy", .Some(.Copy), ButtonSpec { disabled: !done }, send(.Copy))
+            if done { meeting_export(mut v, menu, look, send) } else { button(mut v, "export", "Export", .None, ButtonSpec { disabled: true }, send(.Copy)) }
+        }
+        raw_within(mut v, width - MD * 2.0) { mut v => raw_col(mut v, "tape", ui.Box { pad: ui.Insets.xy(MD, 0.0) }) { mut v => player(mut v, "p", p, { ev => send(.Play { ev }) }) } }
+        if done && lines.len() > 0 { raw_col(mut v, "find", ui.Box {}) { mut v => input_search(mut v, "field", "the words", .Search, "Search what was said", find, { move t => send(.Find { text: move t }) }) } }
+        transcript(mut v, "lines", lines, playing, find, { ev => send(.Line { ev }) })
+    }
+}
+
+priv fn meeting_export<Msg>(mut v: Page<Msg>, p: Popup, look: Look, send: |move MeetingEvent| -> Msg) {
+    let icons: [Icon; 5] = [.Share, .Document, .File, .Message, .Waves]
+    let items: Vec<MenuItem> = []
+    for i in 0..MEETING_FORMS.len() { items.push(MenuItem { label: MEETING_FORMS[i].clone(), icon: .Some(icons[i]), group: if i == 0 { "" } else { "Save as" } }) }
+    drop_list(mut v, "export", "Export", .None, items, p, MenuSpec {}, look, { _ => false }, { move ev => send(.Export { ev: move ev }) })
+}
+
+@derive(Copy, Eq)
+pub enum LibraryEvent { Import, Open { i: u64 }, Delete { i: u64 }, Retry { i: u64 } }
+
+/// Every meeting there is. One that is still being written down says how far it is.
+pub fn meeting_library<Msg>(mut v: Page<Msg>, key: str, list: [Meeting], send: |LibraryEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    if list.len() == 0 {
+        raw_col(mut v, key, ui.Box { gap: MD, align: .Center, pad: ui.Insets.all(XXL) }) { mut v =>
+            draw_icon(mut v, "i", .Record, ICON_XL, look.muted())
+            draw_text(mut v, "t", "No meetings yet", .Body, .Semibold, look.ink(), look)
+            draw_text(mut v, "d", "Record one, or bring a recording you have.", .Body, .Normal, look.muted(), look)
+            button(mut v, "import", "Import a recording", .Some(.Upload), ButtonSpec {}, send(.Import))
+        }
+        return
+    }
+    raw_col(mut v, key, ui.Box { gap: XXS }) { mut v =>
+        raw_row(mut v, "head", ui.Box { align: .Center, pad: ui.Insets { left: MD, bottom: XS, ..ui.Insets.zero() } }) { mut v =>
+            draw_text(mut v, "t", counted(list.len(), "meeting"), .Caption, .Semibold, look.muted(), look)
+            raw_space(mut v)
+            button(mut v, "import", "Import a recording", .Some(.Upload), ButtonSpec {}, send(.Import))
+        }
+        for i in 0..list.len() {
+            let m: view Meeting = list[i]
+            let busy = m.ready < 1.0 && m.failed == ""
+            let bad = m.failed != ""
+            raw_stack_ix(mut v, i, ui.Box { h: .Fixed(44.0) }) { mut v =>
+                let end = if bad { 130.0 } else { 32.0 }
+                press_line(mut v, "row", m.title, 44.0, false, end, send(.Open { i })) { mut v, _warm =>
+                    raw_col(mut v, "words", ui.Box { w: .Hug }) { mut v =>
+                        cut_line(mut v, "t", m.title, .Body, .Semibold, look.ink(), width - end - 200.0, look)
+                        raw_row(mut v, "under", ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v =>
+                            if bad { tone_mark(mut v, "m", .Error, ICON_SM, look) }
+                            cut_line(mut v, "d", if bad { m.failed.clone() } else { m.detail.clone() }, .Caption, .Normal, look.muted(), width - end - 200.0, look)
+                        }
+                    }
+                    raw_space(mut v)
+                    if busy { draw_ring(mut v, "ring", .Some(m.ready), 14.0, Hue.Blue.mark(look), look); draw_text(mut v, "p", "Writing it down, ${percent(m.ready)}", .Caption, .Normal, look.muted(), look) }
+                }
+                raw_row(mut v, "end", ui.Box { h: .Fill, gap: SM, align: .Center, justify: .End, pad: ui.Insets { right: XS, ..ui.Insets.zero() } }) { mut v =>
+                    if bad { button(mut v, "retry", "Try again", .Some(.Refresh), ButtonSpec {}, send(.Retry { i })) }
+                    tap(mut v, "delete", "Delete ${m.title}", .Delete, look.muted(), send(.Delete { i }))
+                }
+            }
+        }
+    }
+}
+
+pub fn meeting_id(id: Id, i: u64) -> Id { id.index(i).child("row").child("hit") }

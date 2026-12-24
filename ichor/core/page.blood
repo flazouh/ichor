@@ -8,6 +8,8 @@ pub struct Page<Msg> {
     priv v: ui.View<Sent<Msg>>
     priv look: Look
     priv room: f32
+    /// How much larger than life everything is shown. The window's own buttons are not.
+    priv scale: f32 = 1.0
     /// What is drawn here still touches the edges of the window, so it keeps clear of them itself.
     priv edge: Edge = .Open
     priv notes: Vec<Memo> = []
@@ -16,6 +18,8 @@ pub struct Page<Msg> {
     priv ring: bool = false
     /// Something here runs on its own, so the page has to be drawn again on the next [[beat]].
     priv runs: bool = false
+    /// What a [[live_region]] has to say.
+    priv live: Vec<LiveWords> = []
 }
 
 /// How a control looks while something is done to it.
@@ -58,8 +62,8 @@ pub fn disabled<Msg>(mut p: Page<Msg>, key: str, off: bool, body: |mut Page<Msg>
 /// its ring.
 ///
 /// A part can also send word to itself, which the app never sees: `to` moves the focus and `note`
-/// is something to remember until the next one with the same id.
-pub struct Sent<Msg> { priv msg: Option<Msg> = .None, priv from: ui.Id = ui.Id.none(), priv to: Option<ui.Id> = .None, priv note: Option<Memo> = .None }
+/// is something to remember until the next one with the same id. A `wish` is for the window.
+pub struct Sent<Msg> { priv msg: Option<Msg> = .None, priv from: ui.Id = ui.Id.none(), priv to: Option<ui.Id> = .None, priv note: Option<Memo> = .None, priv wish: Option<Wish> = .None }
 
 /// What a part remembers between frames that is no business of the app: where the pointer is in
 /// it, or a value half typed. It is dropped when `on` is false.
@@ -79,11 +83,12 @@ priv enum Edge {
 
 /// Lends the engine's view to `body` as a page.
 @inline
-priv fn on_page<Msg: std.Storable>(mut v: ui.View<Sent<Msg>>, look: Look, notes: [Memo], body: |mut Page<Msg>| -> ()) -> bool {
+priv fn on_page<Msg: std.Storable>(mut v: ui.View<Sent<Msg>>, look: Look, notes: [Memo], scale: f32, body: |mut Page<Msg>| -> ()) -> bool {
     let room = v.width()
-    let p = Page<Msg> { v: std.mem.replace(mut v, ui.View.empty<Sent<Msg>>(0.0, 0.0)), look, room }
+    let p = Page<Msg> { v: std.mem.replace(mut v, ui.View.empty<Sent<Msg>>(0.0, 0.0)), look, room, scale }
     for n in notes { p.notes.push(n.clone()) }
     body(mut p)
+    leave_words(mut p)
     // The engine's own ways to keep moving, a spring or a drift, draw on every frame of the display.
     // This only leaves word that something runs, and whoever holds the page draws it on each beat.
     let runs = p.runs
@@ -339,6 +344,23 @@ priv fn raw_on_drag_both<Msg>(mut p: Page<Msg>, send: |ui.DragEvent| -> (Option<
     }
 }
 
+/// An edge that sizes something `now` big. The engine says where the pointer went down, so the size
+/// at that time is kept until it is let go. `down` counts up and down, `back` from the far side.
+/// `send` gets the new size, and whether the edge was only pressed.
+@inline
+priv fn raw_on_size<Msg>(mut p: Page<Msg>, now: f32, down: bool, back: bool, send: |f32, bool| -> Msg) {
+    let id = raw_scope_id(p).child("sized")
+    let from = if raw_memo(p, id) is .Some(m) { m.at } else { now }
+    raw_on_drag_both(mut p) { ev =>
+        let far = if down { ev.y - ev.start_y } else { ev.x - ev.start_x }
+        let still = std.f32.abs(far) < 2.0
+        let to = if back { from - far } else { from + far }
+        let note: Option<Memo> = match ev.kind { .Start => .Some(Memo { id, at: now }), .Move => .None, _ => .Some(Memo { id, on: false }) }
+        let says = ev.kind is .End || ev.kind is .Move && !still
+        (if says { .Some(send(to, still)) } else { .None }, move note, .None)
+    }
+}
+
 /// A press that a part keeps to itself, and where the focus goes with it.
 priv fn raw_on_click_to<Msg>(mut p: Page<Msg>, to: ui.Id, move note: Memo) { if p.pose is .None { p.v.on_click(Sent<Msg> { to: .Some(to), note: .Some(move note) }) } else { let _ = move note } }
 
@@ -348,3 +370,13 @@ priv fn raw_on_key_both<Msg>(mut p: Page<Msg>, key: ui.KeyIn, mods: ui.Mods, mov
 /// A field that tells the app and leaves a note.
 @inline
 priv fn raw_field_both<Msg>(mut p: Page<Msg>, key: str, label: str, value: str, spec: ui.FieldSpec, note: Memo, send: |move str| -> Msg) { p.v.field(key, label, value, spec, { move a => Sent<Msg> { msg: .Some(send(move a)), note: .Some(note.clone()) } }) }
+
+/// A key that asks the window for something.
+priv fn raw_key_wish<Msg>(mut p: Page<Msg>, key: ui.KeyIn, mods: ui.Mods, wish: Wish) { p.v.key(key, mods, Sent<Msg> { wish: .Some(wish) }) }
+
+/// The [[hit]] of a part that asks the window for something.
+priv fn hit_wish<Msg>(mut p: Page<Msg>, label: str, radius: f32, wish: Wish) {
+    let id = p.v.scope_id().child("hit")
+    let st = p.v.style(ui.Style { font: NO_FONT, bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), radius, focus_for: id })
+    p.v.button_box("hit", label, .Fill, .Fill, st, Sent<Msg> { from: id, wish: .Some(wish) })
+}

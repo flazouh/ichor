@@ -1,0 +1,46 @@
+/// Drives the pages of sessions.
+namespace gallery
+
+test "sessions are picked, filtered and their agents opened" {
+    let h = stage(.SessionRows)
+    let side = demo(.SessionRows).child("side")
+    let rows = side.child("rows")
+    h.click(ichor.session_row_id(rows, 1))
+    assert h.app.state.d.desk.rows.chosen == .Some(1)
+    h.press("down")
+    h.press("enter")
+    assert h.app.state.d.desk.rows.chosen == .Some(2)
+    h.click(ichor.session_fold(rows, 0))
+    assert h.app.state.d.desk.rows.open.len() == 2
+    h.settle()
+    assert h.spot(ichor.session_agent(rows, 0, 1)).h > 0.0
+    h.click(side.child("head").child("urgent").child("hit"))
+    h.settle()
+    assert h.app.state.d.desk.rows.urgent && h.spot(ichor.session_row_id(rows, 2)).h == 0.0
+}
+
+test "what presses most about a pull request comes first" {
+    assert ichor.Pull { number: 1, title: "", checks: .Failed { n: 1 }, verdict: .Waiting }.ready() == false
+    assert ichor.Pull { number: 1, title: "", checks: .Passed, verdict: .Approved }.ready()
+    assert !ichor.Pull { number: 1, title: "", checks: .Running }.ready()
+    assert !ichor.Pull { number: 1, title: "", at: .Draft }.ready()
+}
+
+test "an agent is stopped and the finished ones open" {
+    let h = stage(.Agents)
+    let list = demo(.Agents).child("agents")
+    h.click(ichor.agent_stop(list, 1))
+    assert h.app.state.d.desk.agents[1].at is .Held
+    h.click(list.child("rest").child("hit"))
+    assert h.app.state.d.desk.rest
+}
+
+test "an app of the rail is opened, and the arrows pass one that is off" {
+    let h = stage(.AppRail)
+    let rail = demo(.AppRail).child("edge").child("rail")
+    h.click(ichor.rail_app(rail, 4))
+    assert h.app.state.d.desk.app == 4
+    h.press("down")
+    h.press("enter")
+    assert h.app.state.d.desk.app == 0
+}

@@ -1,0 +1,92 @@
+/// Themes from elsewhere: picking one, and seeing one before it is used. An app that shows them
+/// draws its own surfaces with this library; these colours are only pictured.
+namespace ichor
+
+/// A theme as it is known before it is used: its ground, its words and two of its accents.
+@derive(Eq)
+pub struct ThemeCard { name: str, group: str = "", dark: bool = true, inks: Vec<Hsv> }
+
+/// Every colour a preview of this theme draws. They are the theme's own, not Ichor's.
+pub fn ThemeCard.paints(t: ThemeCard) -> Vec<Hsv> {
+    let out: Vec<Hsv> = [t.lift(), t.quiet()]
+    for i in t.inks { out.push(i) }
+    move out
+}
+priv fn ThemeCard.lift(t: ThemeCard) -> Hsv { Hsv { a: if t.dark { 0.03 } else { 0.1 }, ..t.text() } }
+priv fn ThemeCard.quiet(t: ThemeCard) -> Hsv { Hsv { a: 0.72, ..t.text() } }
+priv fn ThemeCard.text(t: ThemeCard) -> Hsv { if t.inks.len() > 1 { t.inks[1] } else { Hsv {} } }
+fn ThemeCard.ink(t: ThemeCard, i: u64) -> ui.Color { if i < t.inks.len() { t.inks[i].color() } else { ui.Color.clear() } }
+
+/// Four of its colours side by side, on one small tile.
+priv fn draw_strip<Msg>(mut v: Page<Msg>, key: str, inks: [Hsv]) {
+    let (w, h): (f32, f32) = (28.0, 16.0)
+    let n = std.num.max<u64>(inks.len(), 1)
+    let each = w / n.to_f32()
+    raw_row(mut v, key, ui.Box.fixed(w, h)) { mut v =>
+        raw_decorative(mut v)
+        for i in 0..inks.len() {
+            let (l, r): (f32, f32) = (if i == 0 { R_XS } else { 0.0 }, if i + 1 == n { R_XS } else { 0.0 })
+            let st = raw_style(mut v, ui.Style { bg: .Some(inks[i].color()), radii: .Some(ui.CornerRadii { tl: l, tr: r, br: r, bl: l }) })
+            raw_row_ix(mut v, i, ui.Box { style: st, ..ui.Box.fixed(each, h) }) { mut _v => () }
+        }
+    }
+}
+
+/// A list of themes that opens under a button. Type to find one by its name or its family.
+pub fn theme_picker<Msg>(mut v: Page<Msg>, key: str, list: [ThemeCard], chosen: u64, p: Popup, send: |move RowEvent| -> Msg) {
+    let look = v.look
+    let h = look.metrics().control
+    let items: Vec<MenuItem> = []
+    for t in list { items.push(MenuItem { label: t.name.clone(), group: t.group.clone(), word: if t.dark { "Dark" } else { "Light" }, strip: t.inks.clone() }) }
+    raw_stack(mut v, key, ui.Box { w: .Hug, h: .Fixed(h) }) { mut v =>
+        menu_button(mut v, "button", if chosen < list.len() { list[chosen].name.clone() } else { "Pick a theme" }, .Some(if chosen < list.len() && !list[chosen].dark { .Sun } else { .Moon }), p.open, look, send(.Popup { ev: .Toggle }))
+        let grow = opening(mut v, "grow", p.open)
+        if p.open {
+            let up = look.float()
+            let rows = found(items, p.query)
+            panel(mut v, .Bottom, h, Span.Md.pt(), grow, up) { mut v =>
+                raw_key(mut v, .Escape, ui.Mods {}, send(.Popup { ev: .Close }))
+                entry(mut v, "search", "Search themes", "Search themes", p.query, EntrySpec {}, up, { move t => send(.Popup { ev: .Type { text: move t } }) })
+                raw_spacer(mut v, "gap", .Fill, .Fixed(XS))
+                if rows.len() == 0 { nothing(mut v, "No theme matches", up) }
+                menu_rows(mut v, "menu", items, rows, p, ListLook { width: Span.Md.pt() }, "", up, { i => i == chosen }, send)
+            }
+        }
+    }
+}
+
+/// What reading a theme's file came to.
+@derive(Eq)
+pub enum ThemeRead {
+    Fine
+    /// Some of its colours were moved so that they can be read, such as "quiet text".
+    Moved { what: str }
+    /// The file holds no theme.
+    NoTheme
+}
+
+/// A theme brought from a file, drawn small in its own colours, and what was done to it.
+pub fn theme_preview<Msg>(mut v: Page<Msg>, key: str, t: ThemeCard, file: str, read: ThemeRead) {
+    let look = v.look
+    raw_col(mut v, key, ui.Box { gap: MD }) { mut v =>
+        raw_row(mut v, "head", ui.Box { h: .Fixed(24.0), gap: MD, align: .Center }) { mut v =>
+            if !(read is .NoTheme) { draw_strip(mut v, "strip", t.inks); draw_text(mut v, "t", t.name, .Body, .Semibold, look.ink(), look) }
+            chip(mut v, "file", Chip { label: file.clone() })
+        }
+        if read is .NoTheme { trouble_line(mut v, "none", .Error, "It holds no colours. Pick a colour theme of VS Code.", look); return }
+        let ground = raw_style(mut v, ui.Style { bg: .Some(t.ink(0)), radius: R_LG })
+        let lift = raw_style(mut v, ui.Style { bg: .Some(t.lift().color()), radius: R_SM })
+        let quiet = t.quiet().color()
+        raw_col(mut v, "small", ui.Box { style: ground, gap: MD, pad: ui.Insets.all(LG) }) { mut v =>
+            raw_decorative(mut v)
+            draw_text(mut v, "t", "Recent projects", .Body, .Semibold, t.ink(1), look)
+            raw_row(mut v, "row", ui.Box { h: .Fixed(LINE_H), style: lift, gap: MD, align: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+                draw_icon(mut v, "i", .Folder, ICON_MD, t.ink(2))
+                draw_text(mut v, "t", "Atlas", .Body, .Normal, t.ink(1), look)
+                raw_space(mut v)
+                draw_text(mut v, "w", "Yesterday", .Caption, .Normal, quiet, look)
+            }
+        }
+        if read is .Moved { what } { trouble_line(mut v, "said", .Warning, "Moved to be read well: ${what}", look) } else { trouble_line(mut v, "said", .Done, "Every colour reads well as it is", look) }
+    }
+}

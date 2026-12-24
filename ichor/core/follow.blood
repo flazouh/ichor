@@ -1,0 +1,77 @@
+/// A scroll that keeps to its end, as a conversation does.
+namespace ichor
+
+/// Where a [[message_scroller]] stood at the last look.
+@derive(Copy, Eq)
+priv struct Follow { id: ui.Id, at: f32 = 0.0, on: bool = true }
+
+/// The mark a [[message_scroller]] leaves beside its scroll for the run loop.
+priv const FOLLOWS: str = "ichor-follows"
+/// This near to the end is at the end.
+priv const FOLLOW_NEAR: f32 = 4.0
+/// The way back shows once this much is under the fold.
+priv const FOLLOW_FAR: f32 = 56.0
+
+/// What grows at its end: it opens there and follows what is added. A reader who scrolls up is left
+/// where they are, and a button takes them back down. It takes the height that is left, unless `h`
+/// says another.
+@inline
+pub fn message_scroller<Msg>(mut v: Page<Msg>, key: str, h: Span, body: |mut Page<Msg>| -> ()) {
+    raw_stack(mut v, key, ui.Box { h: h.sizing() }) { mut v =>
+        let view = raw_scope_id(v).child("view")
+        raw_scroll(mut v, "view", ui.Box { h: .Fill }) { mut v => raw_col(mut v, "page", ui.Box {}) { mut v => body(mut v) } }
+        raw_rect(mut v, FOLLOWS, ui.Box.fixed(0.0, 0.0))
+        way_down(mut v, view)
+    }
+}
+
+/// What a [[message_scroller]] holds, and its button.
+pub fn scroller_body(id: Id) -> Id { id.child("view").child("page") }
+pub fn scroller_down(id: Id) -> Id { id.child("down").child("float").child("panel").child("b").child("hit") }
+
+priv fn way_down<Msg>(mut v: Page<Msg>, view: ui.Id) {
+    let up = v.look.float()
+    let away = raw_memo(v, view.child("away")) is .Some(_)
+    let grow = opening(mut v, "grow", away)
+    if !away { return }
+    let c = up.metrics().control
+    let st = raw_style(mut v, arriving(grow))
+    raw_col(mut v, "down", ui.Box { h: .Fill, align: .Center, justify: .End, style: st, pad: ui.Insets { bottom: MD, ..ui.Insets.zero() } }) { mut v =>
+        floating(mut v, FloatSpec { width: c + XXS * 2.0, pad: XXS, radius: R_MD, grow, centred: true }, up) { mut v => wish_button(mut v, "b", "Go to the newest", .ArrowDown, false, .Newest { of: view }) }
+    }
+}
+
+/// Moves every scroll that follows, a part of the way on each frame. True while one is on its way.
+priv fn follow<Msg>(mut list: Vec<Follow>, mut notes: Vec<Memo>, mut w: ui.Scene<Msg>) -> bool {
+    let views: Vec<ui.Id> = []
+    let d: view ui.engine.Decl = w.slab.v.decl
+    let still = !(w.slab.v.springs.pref is .Full)
+    for i in 1..d.len() {
+        let of = d.id[d.parent[i].to_u64()]
+        if d.id[i] == of.child(FOLLOWS) { views.push(of.child("view")) }
+    }
+    let next: Vec<Follow> = []
+    let moved = false
+    for id in views {
+        let least = (w.rect_of(id) ?? ui.Rect.zero()).h
+        let most = std.num.max<f32>((w.rect_of(id.child("page")) ?? ui.Rect.zero()).h - least, 0.0)
+        let at = w.scroll_of(id)
+        let known: Option<Follow> = .None
+        for f in list { if f.id == id { known = .Some(f) } }
+        // It is new here, and starts at the end. After that, going up is the reader's doing.
+        let on = match known { .Some(f) => at >= most - FOLLOW_NEAR || f.on && at >= f.at - 1.0, .None => true }
+        if on && at < most - 0.5 {
+            let left = most - at
+            let by = if known is .None || still || left < 1.0 { left } else { std.num.max<f32>(left * 0.25, 1.0) }
+            if w.eph.scroll_by(id, by, most, w.now_ns) { moved = true }
+        }
+        next.push(Follow { id, at: w.scroll_of(id), on })
+        let away = !on && most - at > FOLLOW_FAR
+        let mark = id.child("away")
+        let was = false
+        for n in notes { if n.id == mark { was = true } }
+        if away != was { keep(mut notes, Memo { id: mark, on: away }); moved = true }
+    }
+    list = move next
+    moved
+}

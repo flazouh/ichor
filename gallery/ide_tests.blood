@@ -1,0 +1,221 @@
+namespace gallery
+
+fn editor_id() -> ichor.Id { demo(.Editor).child("all").child("e") }
+
+test "a word is offered while it is typed, and Enter takes the one the arrows are on" {
+    let h = stage(.Editor)
+    h.app.state.d.ide.code = ichor.Writing.of("")
+    h.redraw()
+    h.click(ichor.editor_field(editor_id()))
+    h.type_text("se")
+    h.settle()
+    assert h.has(ichor.editor_word(editor_id(), 1)) && !h.has(ichor.editor_word(editor_id(), 2))
+    h.press("down")
+    h.press("enter")
+    assert h.app.state.d.ide.code.text == "session_of"
+    h.type_text(" se")
+    h.press("esc")
+    h.settle()
+    assert !h.has(ichor.editor_word(editor_id(), 0))
+    h.press("enter")
+    assert h.app.state.d.ide.code.text == "session_of se\n"
+}
+
+test "a new line keeps its indent, goes a step in after a bracket, and Tab types a step" {
+    let h = stage(.Editor)
+    h.app.state.d.ide.code = ichor.Writing.of("")
+    h.redraw()
+    h.click(ichor.editor_field(editor_id()))
+    h.type_text("a {")
+    h.press("enter")
+    h.type_text("b;")
+    h.press("enter")
+    h.press("tab")
+    h.type_text("c;")
+    assert h.app.state.d.ide.code.text == "a {\n    b;\n        c;"
+}
+
+test "a problem is told where the caret is in it, and its button puts it right" {
+    let h = stage(.Editor)
+    h.app.state.d.ide.code = at_word("erly", ichor.Writing.of(EDITED.clone()))
+    h.redraw()
+    h.click(ichor.editor_fix_row(editor_id(), 0))
+    assert !h.app.state.d.ide.code.text.contains("erly") && h.app.state.d.ide.code.text.contains("TTL - early")
+    h.settle()
+    assert !h.has(ichor.editor_fix_row(editor_id(), 0))
+    assert ichor.found_in("aXbXX", "X") == 3 && ichor.found_in("a", "") == 0 && ichor.found_in("a", "abc") == 0
+}
+
+test "conflicts are read, settled one by one, and written out as they were chosen" {
+    let c = ichor.read_conflicts("a.blood", CLASHED)
+    assert c.clashes.len() == 2 && c.clashes[0].line == 2 && c.clashes[0].our_name == "main" && c.clashes[1].theirs == ""
+    assert c.left([.Ours, .Open]) == 1 && c.settled([.Ours, .Open]) is .None
+    assert c.settled([.Theirs, .Theirs]) == .Some("fn renew(s: Session) {\n    s.renew(s.ttl / 10)\n}\n\nfn drop_all() {\n}")
+    assert c.settled([.Both, .Ours]) == .Some("fn renew(s: Session) {\n    let early = 30\n    s.renew(early)\n    s.renew(s.ttl / 10)\n}\n\nfn drop_all() {\n    log(\"dropped\")\n}")
+    // The common base is no choice, and marks that do not close are text.
+    let d = ichor.read_conflicts("a", "<<<<<<< a\n1\n||||||| base\n0\n=======\n2\n>>>>>>> b\nend\n")
+    assert d.clashes[0].ours == "1" && d.clashes[0].theirs == "2" && d.settled([.Ours]) == .Some("1\nend\n")
+    let e = ichor.read_conflicts("a", "<<<<<<< a\n1\n=======")
+    assert e.clashes.len() == 0 && e.settled([]) == .Some("<<<<<<< a\n1\n=======")
+}
+
+test "a choice in a conflict can be taken back, and the file is marked once none is open" {
+    let h = stage(.Conflicts)
+    let c = demo(.Conflicts).child("c")
+    assert !h.has(ichor.conflict_done(c))
+    h.click(ichor.conflict_button(c, 0, "ours"))
+    h.click(ichor.conflict_button(c, 1, "both"))
+    h.click(ichor.conflict_button(c, 0, "back"))
+    assert h.app.state.d.ide.picks[0] is .Open && h.app.state.d.ide.picks[1] is .Both
+    h.click(ichor.conflict_button(c, 0, "theirs"))
+    h.settle()
+    h.click(ichor.conflict_done(c))
+    assert h.app.state.d.ide.settled
+}
+
+test "the menus of a strip follow the pointer and the arrows once one is open" {
+    let h = stage(.MenuStrip)
+    let m = demo(.MenuStrip).child("all").child("m")
+    let view_ = h.spot(ichor.strip_id(m, 1))
+    h.move_to(view_.x + 4.0, view_.y + 4.0)
+    assert h.app.state.d.ide.strip.at is .None
+    h.click(ichor.strip_id(m, 0))
+    h.settle()
+    h.move_to(view_.x + 6.0, view_.y + 6.0)
+    assert h.app.state.d.ide.strip.at == .Some(1)
+    h.press("right")
+    h.press("right")
+    assert h.app.state.d.ide.strip.at == .Some(0)
+    h.settle()
+    h.click(ichor.strip_row(m, 0, 1))
+    assert h.app.state.d.ide.said == "Open project" && h.app.state.d.ide.strip.at is .None
+    h.click(ichor.strip_id(m, 2))
+    h.press("esc")
+    assert h.app.state.d.ide.strip.at is .None
+}
+
+test "the app asks the system for a menu, and hears what was picked in it" {
+    let h = stage(.SystemMenu)
+    assert h.menu_open() == ""
+    h.click(demo(.SystemMenu).child("all").child("open").child("hit"))
+    assert h.menu_open() == "Session"
+    h.menu("Session", 4)
+    assert h.menu_open() == "" && h.app.state.d.ide.chosen == "You picked Desktop app"
+    h.menu("Go", 0)
+    assert h.app.state.page is .Overview
+}
+
+test "the search of the settings goes to the page of what it found and shows where it is" {
+    let h = stage(.SettingsView)
+    let s = demo(.SettingsView).child("s")
+    h.app.state.d.ide.set.query = "crash"
+    h.redraw()
+    assert !h.has(ichor.settings_found(s, 1))
+    h.click(ichor.settings_found(s, 0))
+    assert h.app.state.d.ide.set.page == 1 && h.app.state.d.ide.set.shown == .Some(3) && h.app.state.d.ide.set.query == ""
+    for _ in 0..5u64 { h.settle() }
+    assert h.app.state.d.ide.set.shown is .None
+    h.click(ichor.settings_page(s, 0))
+    assert h.app.state.d.ide.set.page == 0
+}
+
+test "a status control works, fails with a way to try again, is done, and can be stopped" {
+    let h = stage(.StatusControl)
+    let s = demo(.StatusControl).child("s")
+    h.click(s.child("hit"))
+    assert h.app.state.d.ide.doing is .Working { .. }
+    for _ in 0..4u64 { h.settle() }
+    assert h.app.state.d.ide.doing is .Failed { .. }
+    let tall = h.spot(s).h
+    h.click(ichor.status_act(s))
+    h.settle()
+    assert h.app.state.d.ide.doing is .Working { .. } && h.spot(s).h == tall
+    for _ in 0..6u64 { h.settle() }
+    assert h.app.state.d.ide.doing is .Done && !h.has(ichor.status_act(s))
+    h.app.state.d.ide.doing = .Working { share: .None }
+    h.redraw()
+    h.click(ichor.status_act(s))
+    assert h.app.state.d.ide.doing is .Idle
+}
+
+test "the editor says what is under the pointer once it rests, and not where nothing is known" {
+    let h = stage(.Editor)
+    let f = h.spot(ichor.editor_field(editor_id()))
+    h.move_to(f.x + 40.0, f.y + 5.5 * 18.0)
+    assert h.app.state.d.ide.code.over == .Some(0) && !h.has(ichor.editor_hint(editor_id()))
+    h.settle()
+    h.settle()
+    assert h.has(ichor.editor_hint(editor_id()))
+    h.move_to(f.x + 400.0, f.y + 5.5 * 18.0)
+    h.settle()
+    assert h.app.state.d.ide.code.over is .None && !h.has(ichor.editor_hint(editor_id()))
+}
+
+test "text to read is selected and copied, and typing does not change it" {
+    let h = stage(.SelectText)
+    let t = h.spot(demo(.SelectText).child("all").child("t"))
+    h.press_at(t.x + 1.0, t.y + 9.0)
+    h.move_to(t.x + 200.0, t.y + 9.0)
+    h.release_at(t.x + 200.0, t.y + 9.0)
+    let (a, b) = h.app.state.d.ide.read.span()
+    assert a == 0 && b > 10
+    h.type_text("x")
+    h.press("enter")
+    h.press("backspace")
+    h.press("mod+x")
+    assert h.app.state.d.ide.read.text == READ
+    h.press("mod+c")
+    assert h.app.state.d.ide.read.clip is .Put { text } && text == READ[a..b]
+}
+
+test "command and z takes back a word at a time, and with shift brings it back" {
+    let h = stage(.Editor)
+    let f = h.spot(ichor.editor_field(editor_id()))
+    let start = h.app.state.d.ide.code.text.clone()
+    h.press_at(f.x + 300.0, f.y + 9.0)
+    h.release_at(f.x + 300.0, f.y + 9.0)
+    for c in ["o", "n", "e", " ", "t", "w", "o"] { h.type_text(c) }
+    let both = h.app.state.d.ide.code.text.clone()
+    assert both.contains("use std.timeone two")
+    h.press("mod+z")
+    assert h.app.state.d.ide.code.text.contains("use std.timeone \n")
+    h.press("mod+z")
+    assert h.app.state.d.ide.code.text == start
+    h.press("mod+z")
+    assert h.app.state.d.ide.code.text == start
+    h.press("mod+shift+z")
+    h.press("mod+shift+z")
+    assert h.app.state.d.ide.code.text == both
+    h.press("backspace")
+    h.press("backspace")
+    h.press("mod+z")
+    assert h.app.state.d.ide.code.text == both
+}
+
+test "a drag selects from a heading through a table into code, and copies plain words" {
+    let h = stage(.SelectText)
+    let t = h.spot(demo(.SelectText).child("all").child("notes"))
+    h.press_at(t.x + 1.0, t.y + 6.0)
+    h.move_to(t.x + 60.0, t.y + 100.0)
+    h.move_to(t.x + t.w - 10.0, t.y + t.h - 14.0)
+    h.release_at(t.x + t.w - 10.0, t.y + t.h - 14.0)
+    let w: view ichor.Writing = h.app.state.d.ide.notes
+    assert w.span() == (0, w.text.len()) && !w.held
+    assert w.text == "Why sessions drop\n\nThe store ends them on time, even while a request runs. See the report.\n\n1. Refresh a session early\n2. Try the request again\n\nLimit\tMinutes\nSession\t60\nEarly\t5\n\nconst EARLY: u64 = 300\nfn early(end: u64) -> u64 { end - EARLY }"
+    h.press("mod+c")
+    assert h.app.state.d.ide.notes.clip is .Put { text } && text.starts_with("Why sessions drop") && text.ends_with("end - EARLY }")
+    // Near the first press it would count as the second of two.
+    h.settle()
+    h.settle()
+    h.press_at(t.x + 60.0, t.y + 6.0)
+    h.release_at(t.x + 60.0, t.y + 6.0)
+    let (a, b) = h.app.state.d.ide.notes.span()
+    assert a == b
+}
+
+test "a link in a text that can be selected is still pressed" {
+    let h = stage(.SelectText)
+    let notes = demo(.SelectText).child("all").child("notes")
+    h.click(ichor.formatted_link(notes.child("text"), 1, 0, 3))
+    assert h.app.state.d.ide.said == "text"
+}

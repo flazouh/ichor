@@ -1,0 +1,106 @@
+/// Pieces that many cards and rows are put together from, on top of `parts.blood`.
+namespace ichor
+
+/// The surface of a card with `pad` round what it holds. Draw on it with `v.look`.
+@inline
+priv fn tray<Msg>(mut v: Page<Msg>, key: str, pad: f32, gap: f32, body: |mut Page<Msg>| -> ()) {
+    let up = v.look.raise(2)
+    let room = v.room - pad * 2.0
+    let st = raw_style(mut v, up.elevated(R_LG))
+    raw_col(mut v, key, ui.Box { style: st, gap, pad: ui.Insets.all(pad) }) { mut v => raw_standing(mut v, up, room) { mut v => body(mut v) } }
+}
+
+/// The height of a row in a list of things to open.
+priv const LINE_H: f32 = 28.0
+
+/// A row that is one button. It fills under the pointer and while it is `on`. `face` draws what is
+/// on it and is told whether the pointer is there. `end` is the room to leave for buttons at its end.
+@inline
+priv fn press_line<Msg>(mut v: Page<Msg>, key: str, name: str, h: f32, on: bool, end: f32, move msg: Msg, face: |mut Page<Msg>, bool| -> ()) {
+    let look = v.look
+    raw_stack(mut v, key, ui.Box { h: .Fixed(h) }) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        let bg = if on { look.selected() } else if warm { look.hover() } else { ui.Color.clear() }
+        let fill = raw_style(mut v, ui.Style { bg: .Some(bg), radius: R_SM, transition: .Curve(FAST.enter) })
+        raw_rect(mut v, "fill", ui.Box { h: .Fill, style: fill })
+        raw_decorative(mut v)
+        hit(mut v, name, R_SM, move msg)
+        if on { raw_describe(mut v, ui.SELECTABLE | ui.SELECTED, "") }
+        raw_row(mut v, "face", ui.Box { h: .Fill, gap: MD, align: .Center, pad: ui.Insets { left: MD, top: 0.0, right: MD + end, bottom: 0.0 } }) { mut v => raw_decorative(mut v); face(mut v, warm) }
+    }
+}
+
+/// One line that ends in dots where `w` runs out.
+priv fn cut_line<Msg>(mut v: Page<Msg>, key: str, s: str, role: Role, weight: Weight, ink: ui.Color, w: f32, look: Look) {
+    let short = cut_to(mut v, s, look.font(role, weight), std.num.max<f32>(w, 0.0))
+    draw_text(mut v, key, short, role, weight, ink, look)
+}
+
+/// How wide a line of words is.
+priv fn words_w<Msg>(mut v: Page<Msg>, s: str, role: Role, weight: Weight, look: Look) -> f32 { if s == "" { 0.0 } else { std.f32.ceil(raw_measure_text(mut v, s, look.font(role, weight))) + 1.0 } }
+
+/// The small heading over a part of a card: what it is, and a word or a count.
+priv fn small_head<Msg>(mut v: Page<Msg>, key: str, title: str, note: str, look: Look) {
+    raw_row(mut v, key, ui.Box { h: .Fixed(24.0), gap: SM, align: .Center }) { mut v =>
+        draw_text(mut v, "t", title, .Caption, .Semibold, look.muted(), look)
+        if note != "" { draw_text(mut v, "n", note, .Caption, .Normal, look.muted(), look) }
+    }
+}
+
+/// A small disc that says one thing with its colour. Beside words, never in their place.
+priv fn draw_dot<Msg>(mut v: Page<Msg>, key: str, size: f32, ink: ui.Color) {
+    let st = raw_style(mut v, ui.Style { bg: .Some(ink), corners: .Circle })
+    raw_rect(mut v, key, ui.Box { style: st, ..ui.Box.fixed(size, size) })
+    raw_decorative(mut v)
+}
+
+/// An icon in the middle of a square box, so icons of any size stand in one column.
+priv fn icon_cell<Msg>(mut v: Page<Msg>, key: str, icon: Icon, size: f32, cell: f32, ink: ui.Color) {
+    raw_col(mut v, key, ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(cell, cell) }) { mut v => raw_decorative(mut v); draw_icon(mut v, "i", icon, size, ink) }
+}
+
+/// A circle nothing has filled yet: a thing to do.
+priv fn draw_open_ring<Msg>(mut v: Page<Msg>, key: str, size: f32, ink: ui.Color, dashed: bool) {
+    raw_canvas_static(mut v, key, ui.Size { w: size, h: size }) { mut c =>
+        let mid = ui.canvas.Pt.new(size * 0.5, size * 0.5)
+        let pen = ui.canvas.StrokeStyle { width: 1.5, ink, caps: ui.CAP_ROUND }
+        if dashed {
+            for i in 0..8u64 {
+                let from = i.to_f32() / 8.0 * ui.motion.TAU
+                c.arc(mid, size * 0.5 - 1.5, from, from + 0.4, pen)
+            }
+        } else { c.arc(mid, size * 0.5 - 1.5, 0.0, ui.motion.TAU, pen) }
+    }
+    raw_decorative(mut v)
+}
+
+/// Lines of what a program wrote, in a well. Only the last `most` show, with a word on the rest.
+priv fn written<Msg>(mut v: Page<Msg>, key: str, output: str, most: u64, look: Look) {
+    let width = v.room - MD * 2.0
+    let lines: Vec<str> = []
+    if output != "" { for l in output.split("\n") { lines.push(l.clone()) } }
+    let n = lines.len()
+    let from = if n > most { n - most } else { 0 }
+    let lh = look.type_pt(.Caption) + XS
+    let well = raw_style(mut v, ui.Style { bg: .Some(look.field()), radius: R_SM })
+    let ink = raw_style(mut v, ui.Style { font: look.mono(), color: .Some(look.ink()) })
+    raw_col(mut v, key, ui.Box { style: well, pad: ui.Insets.all(MD) }) { mut v =>
+        if n == 0 { draw_text(mut v, "none", "Nothing written yet", .Caption, .Normal, look.muted(), look) }
+        for i in from..n { raw_row_at(mut v, "line", i, ui.Box { h: .Fixed(lh), align: .Center }) { mut v => raw_text_box(mut v, "t", cut_to(mut v, lines[i], look.mono(), width), .Hug, .Hug, ink) } }
+    }
+}
+
+priv fn line_count(s: str) -> u64 { if s == "" { 0 } else { s.split("\n").len() } }
+
+/// "1 file", "3 files".
+priv fn counted(n: u64, one: str) -> str { if n == 1 { "1 ${one}" } else { "${n} ${one}s" } }
+
+/// A sentence begins with a capital.
+priv fn upper_first(s: str) -> str {
+    if s.len() == 0 { return "" }
+    let b = s.byte(0)
+    if b < 97u8 || b > 122u8 { return s.clone() }
+    let all = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    let i = (b - 97u8).to_u64()
+    "${all[i..i + 1]}${s[1..s.len()]}"
+}

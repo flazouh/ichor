@@ -398,7 +398,7 @@ priv fn rail_edge<Msg>(mut v: Page<Msg>, r: Rail, look: Look, send: |RailEvent| 
     raw_stack(mut v, "edge", ui.Box { w: .Fixed(8.0), h: .Fill }) { mut v =>
         let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
         hit(mut v, if r.shut { "Open the sidebar" } else { "Resize the sidebar" }, XXS, send(.Toggle))
-        raw_on_drag(mut v) { ev => if ev.kind is .Cancel | .Start { .None } else { .Some(send(.Drag { x: from + ev.x - ev.rect.x - 4.0 })) } }
+        raw_on_size(mut v, from, false, false) { x, still => if still && r.shut { send(.Toggle) } else { send(.Drag { x }) } }
         let line = raw_style(mut v, ui.Style { bg: .Some(if warm { look.tint(.Bold) } else { ui.Color.clear() }), radius: HAIR, transition: .Curve(FAST.enter) })
         raw_row(mut v, "line", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: MD, right: 0.0, bottom: MD } }) { mut v =>
             raw_decorative(mut v)

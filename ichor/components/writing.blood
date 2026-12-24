@@ -32,7 +32,21 @@ pub struct Writing {
     lit: Option<u64> = .None
     /// Escape closed that list, until the text changes.
     hushed: bool = false
+    /// The hint of a [[code_editor]] the pointer is on.
+    over: Option<u64> = .None
+    /// What the text was before each change, the latest last, and what an undo took away.
+    done: Vec<Draft> = []
+    undone: Vec<Draft> = []
+    /// Where the last change ended, and whether it took letters away: the next one may go on from it.
+    seam: Option<(u64, bool)> = .None
 }
+
+/// A text as it was at one moment.
+@derive(Eq)
+pub struct Draft { text: str, caret: u64, anchor: u64, pieces: Vec<Piece> }
+
+/// How many changes can be taken back.
+priv const DRAFTS: u64 = 100
 
 @derive(Copy, Eq)
 pub struct Piece { from: u64, to: u64 }
@@ -61,6 +75,8 @@ pub enum Stroke {
     /// Moves the caret to a byte offset; the component knows the lines, so it works out which.
     Place { at: u64, extend: bool, hold: bool }
     Word { at: u64 }
+    /// A finger took hold of one end of what is selected; the other end stays.
+    Grab { start: bool }
     All
     Copy
     Cut
@@ -77,6 +93,11 @@ pub enum Stroke {
     /// Brings back the message before, or the one after.
     Past { back: bool }
     Hush
+    /// Takes back the last change, or brings back what was taken back. A word typed is one change.
+    Undo
+    Redo
+    /// The pointer came to a hint of a [[code_editor]], or left it.
+    Over { hint: Option<u64> }
 }
 
 pub fn Writing.of(move text: str) -> Writing {
@@ -113,13 +134,43 @@ priv fn word_right(s: str, from: u64) -> u64 {
     i
 }
 
+priv fn Writing.draft(w: Writing) -> Draft { Draft { text: w.text.clone(), caret: w.caret, anchor: w.anchor, pieces: w.pieces.clone() } }
+priv fn Writing.back_to(mut w: Writing, move d: Draft) {
+    w.caret = d.caret
+    w.anchor = d.anchor
+    w.pieces = d.pieces.clone()
+    w.text = d.text.clone()
+    w.seam = .None
+    w.lit = .None
+    w.over = .None
+    w.recalled = .None
+    w.pending = ""
+}
+/// Keeps the text as it is before `a..b` becomes `with`, unless that goes on from the last change:
+/// letters of one word, or letters taken away one by one.
+priv fn Writing.keep(mut w: Writing, a: u64, b: u64, with: str) {
+    if a == b && with == "" { return }
+    let goes_on = match w.seam {
+        .Some((at, erased)) => if erased { with == "" && b == at } else { with != "" && a == b && a == at && a > 0 && (is_gap(with.byte(0)) || !is_gap(w.text.byte(a - 1))) }
+        .None => false
+    }
+    if !goes_on {
+        if w.done.len() >= DRAFTS { let _ = w.done.remove(0) ?? w.draft() }
+        w.done.push(w.draft())
+    }
+    w.undone = []
+    w.seam = .Some((a + with.len(), with == ""))
+}
+
 priv fn Writing.swap(mut w: Writing, a: u64, b: u64, with: str) {
+    w.keep(a, b, with)
     let kept: Vec<Piece> = []
     for p in w.pieces {
         if p.to <= a { kept.push(p) } else if p.from >= b { kept.push(Piece { from: p.from + with.len() - (b - a), to: p.to + with.len() - (b - a) }) }
     }
     w.pieces = move kept
     w.lit = .None
+    w.over = .None
     w.recalled = .None
     w.hushed = false
     let out = w.text[0..a].clone()
@@ -146,6 +197,7 @@ pub fn Writing.apply(mut w: Writing, stroke: Stroke) {
     let (a, b) = w.span()
     match stroke {
         .Release => { w.held = false; return }
+        .Grab { start } => { w.caret = if start { a } else { b }; w.anchor = if start { b } else { a }; return }
         .Wheel { top } => { w.top = top; w.adrift = true; return }
         .Focus { on } => { w.focused = on; w.held = false; if !on { w.pending = "" }; return }
         .Submit => return
@@ -157,6 +209,9 @@ pub fn Writing.apply(mut w: Writing, stroke: Stroke) {
         .Back => { let from = if a != b { a } else if w.piece(a, true) is .Some(p) { p.from } else { before(w.text, a) }; w.swap(from, b, "") }
         .Delete => { let to = if a != b { b } else if w.piece(b, false) is .Some(p) { p.to } else { after(w.text, b) }; w.swap(a, to, "") }
         .Light { row } => { w.lit = row; return }
+        .Over { hint } => { w.over = hint; return }
+        .Undo => { if w.done.len() > 0 { let now = w.draft(); let d = w.done.pop() ?? w.draft(); w.undone.push(move now); w.back_to(move d) } }
+        .Redo => { if w.undone.len() > 0 { let now = w.draft(); let d = w.undone.pop() ?? w.draft(); w.done.push(move now); w.back_to(move d) } }
         .Hush => { w.hushed = true; w.lit = .None; return }
         .Take { from, to, text: t, piece } => {
             w.swap(from, to, t)
@@ -337,7 +392,10 @@ pub struct AreaSpec {
 
 /// A list beside a text, which the arrows walk while the text keeps the focus.
 @derive(Eq)
-priv struct Docked { words: Vec<str> = [], lit: Option<u64> = .None, from: u64 = 0, piece: bool = false }
+priv struct Docked { words: Vec<str> = [], lit: Option<u64> = .None, from: u64 = 0, piece: bool = false, code: Option<Coded> = .None
+    /// The text can be selected and copied, and not changed.
+    fixed: bool = false
+}
 
 /// Three bytes, as in the text drawn for a masked one.
 priv const DOT: str = "•"
@@ -363,11 +421,34 @@ priv fn from_dots(s: str, at: u64) -> u64 {
     i
 }
 
-pub fn text_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w: Writing, spec: AreaSpec, send: |move Stroke| -> Msg) {
-    docked_area(mut v, key, label, example, w, spec, Docked {}, send)
+/// Text to read that can be selected, by the pointer or with Shift and the arrows, and copied. It
+/// wraps in the room it has. Hand it to [[App.writings]] as any [[Writing]], or it cannot copy.
+pub fn selectable_text<Msg>(mut v: Page<Msg>, key: str, label: str, w: Writing, mono: bool, send: |move Stroke| -> Msg) {
+    let _ = docked_area(mut v, key, label, "", w, AreaSpec { min_lines: 1, max_lines: 100_000, bare: true, mono }, Docked { fixed: true }, send)
 }
 
-priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w: Writing, spec: AreaSpec, dock: Docked, send: |move Stroke| -> Msg) {
+pub fn text_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w: Writing, spec: AreaSpec, send: |move Stroke| -> Msg) {
+    let _ = docked_area(mut v, key, label, example, w, spec, Docked {}, send)
+}
+
+/// The marks of a line of code, under its letters.
+priv fn code_marks<Msg>(mut v: Page<Msg>, c: Coded, laid: Laid, i: u64, row: u64, y: f32, lh: f32, look: Look) {
+    let l = laid.lines[i]
+    for k in 0..c.marks.len() {
+        let m = c.marks[k]
+        if m.to <= l.from || m.from >= l.to { continue }
+        let (x0, x1) = (Laid.x_of(laid, i, m.from), Laid.x_of(laid, i, m.to))
+        let (tall, top): (f32, f32) = if m.tone is .Some(_) { (XXS, y + lh - XXS) } else { (lh, y) }
+        let st = raw_style(mut v, ui.Style { bg: .Some(match m.tone { .Some(t) => t.ink(look), .None => look.marker() }), radius: if m.tone is .Some(_) { HAIR } else { R_XS } })
+        raw_col_at(mut v, "mark-${k}", row, ui.Box { h: .Fill, pad: ui.Insets { left: x0, top, ..ui.Insets.zero() } }) { mut v => raw_rect(mut v, "r", ui.Box { style: st, ..ui.Box.fixed(x1 - x0, tall) }) }
+    }
+}
+
+/// Where a text area put its text: its lines, what they show, what of it is selected, and the
+/// lines on show.
+priv struct AreaShape { laid: Laid, shown: str, a: u64, b: u64, top: u64, room: u64, pad_x: f32, pad_y: f32 }
+
+priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w: Writing, spec: AreaSpec, dock: Docked, send: |move Stroke| -> Msg) -> AreaShape {
     let look = v.look
     let width = v.room
     let m = look.metrics()
@@ -401,6 +482,8 @@ priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w
         if caret_line >= top + room { top = caret_line + 1 - room }
     }
     let h = room.to_f32() * lh + pad_y * 2.0
+    let cw = if dock.code is .Some(_) { code_w(mut v, look) } else { 0.0 }
+    let inks: Vec<ui.StyleId> = if dock.code is .Some(_) { code_styles(mut v, look) } else { [] }
     raw_stack(mut v, key, ui.Box { w: .Fixed(width), h: .Fixed(h) }) { mut v =>
         let red = look.danger_text()
         let fill = raw_style(mut v, ui.Style {
@@ -429,6 +512,7 @@ priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w
                                 }
                             }
                         }
+                        if dock.code is .Some(c) && w.pending == "" { code_marks(mut v, c, laid, i, row, y, lh, look) }
                         if sel_b > sel_a && w.pending == "" && sel_b >= l.from && sel_a <= l.to {
                             let x0 = laid.x_of(i, sel_a)
                             let x1 = laid.x_of(i, sel_b)
@@ -442,7 +526,13 @@ priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w
                         let ink = raw_style(mut v, ui.Style { font, color: .Some(look.ink()) })
                         raw_col_at(mut v, "line", row, ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
                             raw_row(mut v, "r", ui.Box { h: .Fixed(lh), align: .Center }) { mut v =>
-                                raw_text_box(mut v, "t", shown[l.from..l.to], .Fixed(inner + 8.0), .Hug, ink)
+                                if dock.code is .Some(c) {
+                                    let start = line_start(shown, l.from)
+                                    let end = l.to
+                                    while end < shown.len() && shown.byte(end) != 10u8 { end += 1 }
+                                    let whole_line: view str = shown[start..end]
+                                    draw_code(mut v, whole_line, runs_of(whole_line, c.tongue), l.from - start, l.to - start, 0, 0, cw, inks)
+                                } else { raw_text_box(mut v, "t", shown[l.from..l.to], .Fixed(inner + 8.0), .Hug, ink) }
                             }
                         }
                     }
@@ -453,7 +543,7 @@ priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w
                         if w.hint != "" { raw_spacer(mut v, "s", .Fixed(SM), .Fixed(HAIR)); kbd(mut v, "tab", "Tab") }
                     }
                 }
-                if w.focused && caret_line >= top && caret_line < top + room {
+                if w.focused && !dock.fixed && caret_line >= top && caret_line < top + room {
                     let x = laid.x_of(caret_line, caret)
                     let y = (caret_line - top).to_f32() * lh
                     raw_col(mut v, "caret", ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y + XXS, right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -480,14 +570,24 @@ priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w
                     else { .Send(send(.Place { at, extend: e.mods.shift, hold: true })) }
                 }
                 .Move => {
-                    if !w.held { return .Pass }
                     let at = real(w.text, spec.masked, laid.offset(shown, row, e.x - pad_x))
+                    if !w.held {
+                        if dock.code is .Some(c) {
+                            let hint: Option<u64> = .None
+                            let x = e.x - pad_x
+                            for k in 0..c.hints.len() { let h = c.hints[k]; if at >= h.from && at <= h.to && r < n.to_f32() && x >= Laid.x_of(laid, row, h.from) && x <= Laid.x_of(laid, row, h.to) { hint = .Some(k) } }
+                            if hint != w.over { return .Send(send(.Over { hint })) }
+                        }
+                        return .Pass
+                    }
                     if at == w.caret { .Take } else { .Send(send(.Place { at, extend: true, hold: true })) }
                 }
+                .Leave => if w.over is .Some(_) { .Send(send(.Over { hint: .None })) } else { .Pass }
                 .Up { .. } => .Send(send(.Release))
                 .Cancel => .Send(send(.Release))
                 .Focus => .Send(send(.Focus { on: true }))
                 .Blur => .Send(send(.Focus { on: false }))
+                .Text { .. } | .Composing { .. } if dock.fixed => .Pass
                 .Text { text: t } => .Send(send(.Type { text: t.clone() }))
                 .Composing { text: t, .. } => .Send(send(.Compose { text: t.clone() }))
                 .Wheel { dy, .. } => {
@@ -498,6 +598,8 @@ priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w
                 .Key { key: k, .. } => {
                     let md = e.mods
                     let rows = dock.words.len()
+                    // What changes the text is not for this field, so it goes on to the page.
+                    if dock.fixed { match k { .Enter | .Tab | .Backspace | .Delete => return .Pass, .Char { ch } if ch == 120u32 || ch == 118u32 => return .Pass, _ => {} } }
                     if rows > 0 && !md.shift && !md.cmd {
                         let to: Option<u64> = match k {
                             .Down => .Some(if dock.lit is .Some(i) { wrap_step(i, rows, true) } else { 0 })
@@ -507,6 +609,10 @@ priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w
                         if to is .Some(i) { return .Send(send(.Light { row: .Some(i) })) }
                         if k is .Escape { return .Send(send(.Hush)) }
                         if k is .Enter | .Tab && dock.lit is .Some(i) { return .Send(send(.Take { from: dock.from, to: w.caret, text: dock.words[i].clone(), piece: dock.piece })) }
+                    }
+                    if dock.code is .Some(_) && !md.cmd {
+                        if k is .Tab && !md.shift { return .Send(send(.Type { text: INDENT.clone() })) }
+                        if k is .Enter { return .Send(send(.Type { text: next_line(w.text, sel_a) })) }
                     }
                     if k is .Tab && w.text == "" && w.hint != "" { return .Send(send(.Take { from: 0, to: 0, text: w.hint.clone(), piece: false })) }
                     if spec.enter_sends && (w.text == "" || w.recalled is .Some(_)) {
@@ -537,6 +643,10 @@ priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w
                         .Char { ch } => {
                             if !md.cmd { return .Pass }
                             if ch == 97u32 { .Send(send(.All)) }
+                            else if ch == 122u32 || ch == 90u32 {
+                                // With nothing to take back here, the page may have something.
+                                if dock.fixed || (if md.shift { w.undone.len() } else { w.done.len() }) == 0 { .Pass } else { .Send(send(if md.shift { .Redo } else { .Undo })) }
+                            }
                             else if spec.masked && (ch == 99u32 || ch == 120u32) { .Take }
                             else if ch == 99u32 { .Send(send(.Copy)) }
                             else if ch == 120u32 { .Send(send(.Cut)) }
@@ -550,4 +660,5 @@ priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w
             }
         }
     }
+    AreaShape { laid: move laid, shown: move shown, a: sel_a, b: sel_b, top, room, pad_x, pad_y }
 }

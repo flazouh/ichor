@@ -1,0 +1,190 @@
+/// What stands round a session: the apps at the edge of the window, its head and the agents at work for it.
+namespace ichor
+
+/// An app of an [[app_rail]]. One without an icon shows its first letter.
+@derive(Eq)
+pub struct RailApp {
+    name: str
+    icon: Option<Icon> = .None
+    /// Something in it waits for the reader.
+    urgent: bool = false
+    /// How much is new in it.
+    count: u64 = 0
+    off: bool = false
+    combo: str = ""
+}
+
+priv const RAIL_W: f32 = 44.0
+
+pub fn rail_app(rail: Id, i: u64) -> Id { rail.child("apps").child("body").index(i).child("name").child("app").child("hit") }
+
+/// The apps at the edge of a window: the open one is a raised key and the rest are icons, named
+/// under the pointer. As many as there are fit, since they scroll over what `foot` holds.
+pub fn app_rail<Msg>(mut v: Page<Msg>, key: str, apps: [RailApp], chosen: u64, pick: |u64| -> Msg, foot: |mut Page<Msg>| -> ()) {
+    raw_col(mut v, key, ui.Box { w: .Fixed(RAIL_W), h: .Fill, gap: MD, pad: ui.Insets.xy(0.0, MD) }) { mut v =>
+        let list = raw_scope_id(v)
+        raw_scroll(mut v, "apps", ui.Box { h: .Fill }) { mut v =>
+            raw_col(mut v, "body", ui.Box { gap: XS }) { mut v =>
+                for i in 0..apps.len() {
+                    raw_row_ix(mut v, i, ui.Box { justify: .Center }) { mut v =>
+                        let a: view RailApp = apps[i]
+                        tooltip(mut v, "name", a.name, a.combo, .Right) { mut v => rail_key(mut v, a, i == chosen, Id { raw: list }, i, apps, pick) }
+                    }
+                }
+            }
+        }
+        raw_col(mut v, "foot", ui.Box { gap: XS, align: .Center }) { mut v => foot(mut v) }
+    }
+    v.room -= RAIL_W
+}
+
+/// The next app that can be opened from app `i`.
+priv fn rail_step(apps: [RailApp], i: u64, down: bool) -> u64 {
+    let at = wrap_step(i, apps.len(), down)
+    for _ in 0..apps.len() { if !apps[at].off { return at }; at = wrap_step(at, apps.len(), down) }
+    i
+}
+
+priv fn rail_key<Msg>(mut v: Page<Msg>, a: RailApp, on: bool, list: Id, i: u64, apps: [RailApp], pick: |u64| -> Msg) {
+    let look = v.look
+    let side = LINE_H
+    raw_stack(mut v, "app", ui.Box.fixed(side, side)) { mut v =>
+        let warm = !a.off && raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        let up = look.raise(2)
+        if on { let st = raw_style(mut v, up.elevated(R_SM)); raw_rect(mut v, "key", ui.Box { style: st, ..ui.Box.fixed(side, side) }) } else { surface(mut v, side, side, R_SM, if warm { look.hover() } else { ui.Color.clear() }, look.tint(.Press)) }
+        raw_decorative(mut v)
+        if !a.off {
+            let said = if a.urgent { "${a.name}, needs you" } else if a.count > 0 { "${a.name}, ${a.count} new" } else { a.name.clone() }
+            hit(mut v, said, R_SM, pick(i))
+            raw_describe(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            for down in [true, false] { raw_on_key_to(mut v, if down { .Down } else { .Up }, ui.Mods {}, rail_app(list, rail_step(apps, i, down)).raw) }
+        }
+        let ink = if a.off { look.faded() } else if on || warm { look.ink() } else { look.muted() }
+        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            raw_decorative(mut v)
+            if a.icon is .Some(icon) { draw_icon(mut v, "i", icon, ICON_LG, ink) } else { draw_text(mut v, "t", initials(a.name, 1), .Body, .Semibold, ink, look) }
+        }
+        if a.urgent || a.count > 0 {
+            raw_col(mut v, "dot", ui.Box { align: .End, pad: ui.Insets { left: 0.0, top: XS, right: XS, bottom: 0.0 } }) { mut v => draw_dot(mut v, "d", SM, if a.urgent { Hue.Amber.mark(look) } else { look.ink() }) }
+        }
+    }
+}
+
+/// How far a new version of the app is.
+@derive(Copy, Eq)
+pub enum Update {
+    Downloading { share: f32 }
+    /// It waits for the app to start again.
+    Ready
+    Restarting
+    Failed
+}
+
+/// The new version of the app, for the foot of a [[sidebar]]: a button once there is something to
+/// do, and a line until then.
+pub fn app_update<Msg>(mut v: Page<Msg>, key: str, at: Update, move act: Msg) {
+    let look = v.look
+    match at {
+        .Ready => button(mut v, key, "Restart to update", .Some(.Download), ButtonSpec {}, move act)
+        .Failed => button(mut v, key, "Update failed", .Some(.Refresh), ButtonSpec {}, move act)
+        _ => {
+            let _ = move act
+            raw_row(mut v, key, ui.Box { w: .Hug, h: .Fixed(LINE_H), gap: SM, align: .Center }) { mut v =>
+                if at is .Downloading { share } {
+                    draw_ring(mut v, "ring", .Some(share), ICON_MD, look.ink(), look)
+                    draw_text(mut v, "t", "Downloading update", .Body, .Normal, look.muted(), look)
+                    draw_text(mut v, "n", percent(share), .Caption, .Normal, look.muted(), look)
+                } else {
+                    draw_mark(mut v, "m", .Acting, ICON_MD, look)
+                    draw_text(mut v, "t", "Restarting", .Body, .Normal, look.muted(), look)
+                }
+            }
+        }
+    }
+}
+
+@derive(Copy, Eq)
+pub enum BarEvent { Rename, Pull, Merge, Review, More }
+
+/// The head of an open session: its title and project, its pull request, Merge once it can be
+/// merged, the lines it changed and a menu. A narrow one keeps the title and the menu.
+pub fn session_bar<Msg>(mut v: Page<Msg>, key: str, s: Session, send: |BarEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    let wide = width > 420.0
+    raw_row(mut v, key, ui.Box { h: .Fixed(40.0), gap: SM, align: .Center, pad: ui.Insets { left: MD, top: 0.0, right: XS, bottom: 0.0 } }) { mut v =>
+        let end: f32 = 24.0 + MD
+        if wide && s.pull is .Some(p) { end += 96.0 + if p.ready() { 72.0 } else { 0.0 } }
+        if wide && s.added + s.removed > 0 { end += lines_w(mut v, s.added, s.removed, look) + XXL }
+        let of = if wide { words_w(mut v, s.project.name, .Caption, .Normal, look) + SM } else { 0.0 }
+        cut_line(mut v, "t", s.title, .Body, .Semibold, look.ink(), width - end - of - LG, look)
+        if wide { draw_text(mut v, "of", s.project.name, .Caption, .Normal, look.muted(), look) }
+        raw_space(mut v)
+        if wide && s.pull is .Some(p) {
+            chip_link(mut v, "pull", Chip { label: "#${p.number}", kind: .Pull, hue: .Some(p.signal().1) }, send(.Pull))
+            if p.ready() { button(mut v, "merge", "Merge", .None, ButtonSpec { kind: .Primary }, send(.Merge)) }
+        }
+        if wide && s.added + s.removed > 0 { lines_button(mut v, "lines", s.added, s.removed, send(.Review)) }
+        tap(mut v, "more", "More", .More, look.muted(), send(.More))
+    }
+}
+
+/// The lines that changed, as a button to read them.
+priv fn lines_button<Msg>(mut v: Page<Msg>, key: str, added: u64, removed: u64, move msg: Msg) {
+    let look = v.look
+    let w = lines_w(mut v, added, removed, look) + MD * 2.0
+    raw_stack(mut v, key, ui.Box.fixed(w, 24.0)) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        surface(mut v, w, 24.0, R_SM, if warm { look.tint(.Fill) } else { look.selected() }, look.tint(.Well))
+        hit(mut v, "Review ${added} lines added and ${removed} removed", R_SM, move msg)
+        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); line_counts(mut v, "n", added, removed) }
+    }
+}
+
+@derive(Copy, Eq)
+pub enum AgentEvent {
+    Open { i: u64 }
+    Stop { i: u64 }
+    /// Show those that are over, or fold them again.
+    Rest
+}
+
+pub fn agent_stop(list: Id, i: u64) -> Id { list.child("a").index(i).child("acts").child("stop").child("hit") }
+
+/// The agents that work for a session, a line each: what each does, what it changed and for how
+/// long. A running one can be stopped. Those that are over fold to one line.
+pub fn agent_rows<Msg>(mut v: Page<Msg>, key: str, list: [Agent], all: bool, send: |AgentEvent| -> Msg) {
+    let look = v.look
+    let over: u64 = 0
+    for a in list { if a.at is .Done { over += 1 } }
+    let room = folding(mut v, "${key}-room", all, over.to_f32() * 36.0)
+    raw_col(mut v, key, ui.Box {}) { mut v =>
+        for i in 0..list.len() { if !(list[i].at is .Done) { agent_row(mut v, list[i], i, look, send) } }
+        if over > 0 {
+            press_line(mut v, "rest", "${over} finished", LINE_H, false, 0.0, send(.Rest)) { mut v, warm =>
+                chevron(mut v, all, warm, ICON_MD, look.muted())
+                draw_text(mut v, "t", "${over} finished", .Body, .Normal, look.muted(), look)
+            }
+            folded(mut v, "over", all, room) { mut v => for i in 0..list.len() { if list[i].at is .Done { agent_row(mut v, list[i], i, look, send) } } }
+        }
+    }
+}
+
+priv fn agent_row<Msg>(mut v: Page<Msg>, a: Agent, i: u64, look: Look, send: |AgentEvent| -> Msg) {
+    let width = v.room
+    let runs = a.at is .Working
+    let stop: f32 = if runs { 28.0 } else { 0.0 }
+    raw_stack_at(mut v, "a", i, ui.Box { h: .Fixed(36.0) }) { mut v =>
+        press_line(mut v, "row", "${a.name}, ${lower_first(a.at.said())}", 36.0, false, stop, send(.Open { i })) { mut v, _warm =>
+            if a.at is .Idle { draw_mark(mut v, "at", .Rest, ICON_MD, look) } else { standing_mark(mut v, "at", a.at, ICON_MD, look) }
+            draw_text(mut v, "t", a.name, .Body, .Normal, look.ink(), look)
+            let doing = if a.doing != "" { a.doing.clone() } else { a.at.said() }
+            let side = words_w(mut v, a.name, .Body, .Normal, look) + words_w(mut v, a.took, .Caption, .Normal, look) + lines_w(mut v, a.added, a.removed, look) + ICON_MD + stop + MD * 6.0
+            cut_line(mut v, "doing", doing, .Caption, .Normal, if a.at is .Failed { look.danger_text() } else { look.muted() }, width - side, look)
+            raw_space(mut v)
+            if a.added + a.removed > 0 { line_counts(mut v, "lines", a.added, a.removed) }
+            if a.took != "" { draw_text(mut v, "took", a.took, .Caption, .Normal, look.muted(), look) }
+        }
+        if runs { raw_row(mut v, "acts", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: XS, ..ui.Insets.zero() } }) { mut v => tap(mut v, "stop", "Stop ${a.name}", .Stop, look.danger_text(), send(.Stop { i })) } }
+    }
+}

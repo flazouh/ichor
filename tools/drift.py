@@ -12,7 +12,7 @@ import re
 import sys
 
 # Where values are defined, or are maths about colours and pictures.
-SOURCES = {"scale", "tokens", "glass", "icon", "icons", "colors", "rig", "sky", "backdrop", "palette"}
+SOURCES = {"scale", "tokens", "glass", "icon", "icons", "brands", "colors", "rig", "sky", "backdrop", "palette"}
 STEPS = {0, 1, 2, 4, 6, 8, 12, 16, 24, 32}
 
 NUMBER = r"-?\d+(?:\.\d+)?"
@@ -106,7 +106,7 @@ def app(root):
             continue
         for n, line in enumerate(text.split("\n"), 1):
             line = strip(line)
-            rest = re.sub(r"(?:provide|needs) \{ ?ui\.WindowHost(?:, ichor\.SystemTheme)? ?\}", "", line)
+            rest = re.sub(r"(?:provide|needs) \{ ?ui\.WindowHost(?:, ichor\.System)? ?\}", "", line)
             if re.search(r"(?<![\w.])ui\.", rest):
                 yield f, n, "reaches past Ichor into the engine"
             if re.match(r"namespace ichor\b", line):

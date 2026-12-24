@@ -1,0 +1,363 @@
+/// The pages of dictation, of recordings and of what the app says about itself.
+namespace gallery
+
+@derive(Eq)
+pub enum VoiceDemo {
+    Get { ev: ichor.DownloadEvent }
+    Allow { ev: ichor.PermissionEvent }
+    Mic { i: u64 }
+    Model { ev: ichor.ModelEvent }
+    Word { ev: ichor.WordEvent }
+    Over { ev: ichor.OverlayEvent }
+    Shape { i: u64 }
+    Swap { ev: ichor.InsertedEvent }
+    Bar { ev: ichor.RowEvent }
+    Setup { ev: ichor.SetupEvent }
+    Play { ev: ichor.PlayerEvent }
+    Line { ev: ichor.SpeechEvent }
+    Past { ev: ichor.PastEvent }
+    Record { ev: ichor.RecorderEvent }
+    Meet { ev: ichor.MeetingEvent }
+    Library { ev: ichor.LibraryEvent }
+    Licence { ev: ichor.LicenceEvent }
+    About { ev: ichor.AboutEvent }
+    Report { ev: ichor.ReportEvent }
+    Filter { ev: ichor.FilterEvent }
+    Ask { open: bool }
+    Quit { open: bool }
+    Gone
+}
+
+pub struct VoiceDemos {
+    file: ichor.Getting = .Available
+    granted: ichor.Granted = .NotAsked
+    mic: u64 = 0
+    models: Vec<ichor.SpeechModel> = speech_models()
+    words: ichor.WordList = ichor.WordList { list: words() }
+    over: ichor.Overlay = an_overlay("Words coming")
+    shape: ichor.OverlayStyle = .Line
+    raw: bool = false
+    bar: ichor.BarMenu = a_bar("Ready")
+    bar_open: ichor.Popup = ichor.Popup {}
+    setup: ichor.VoiceSetup = a_setup("Permissions")
+    player: ichor.Player = ichor.Player { length: 252.0, at: 63.0 }
+    line: u64 = 1
+    spoken: Vec<ichor.Spoken> = spoken()
+    past: ichor.Past = ichor.Past {}
+    filters: ichor.Filters = filters()
+    tape: ichor.Recorder = a_recorder("Running")
+    find: str = ""
+    export: ichor.Popup = ichor.Popup {}
+    meetings: Vec<ichor.Meeting> = meetings()
+    licence: ichor.Licence = .Free
+    check: ichor.KeyCheck = .Idle
+    typed: str = ""
+    newer: ichor.Newer = .Current { checked: "today" }
+    report: ichor.Report = ichor.Report {}
+    asks: bool = false
+    quits: bool = false
+}
+
+const LOUD: [f32; 24] = [0.0, 0.1, 0.3, 0.5, 0.35, 0.2, 0.05, 0.0, 0.15, 0.4, 0.7, 0.55, 0.3, 0.2, 0.45, 0.6, 0.35, 0.1, 0.05, 0.25, 0.5, 0.65, 0.4, 0.2]
+
+fn levels(k: str) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for x in LOUD { out.push(match k { "Silence" => 0.0, "Loud" => std.num.min<f32>(1.0, x + 0.4), _ => x }) }
+    out
+}
+
+fn getting(k: str) -> ichor.Getting {
+    match k {
+        "Downloading" => .Running { share: 0.42, speed: "12 MB/s", left: "28 s left" }, "Paused" => .Paused { share: 0.42 }, "Checking" => .Checking, "Offline" => .Offline
+        "Disk full" => .Full { needs: "1.2 GB" }, "Failed" => .Broken { why: "The server stopped answering" }, "Ready" => .Ready, _ => .Available
+    }
+}
+
+fn a_file(at: ichor.Getting) -> ichor.Download { ichor.Download { name: "Small model", detail: "Fast, 24 languages", size: "640 MB", at: at.clone() } }
+
+fn granted(k: str) -> ichor.Granted { match k { "Allowed" => .Allowed, "Turned off" => .Refused, "After a restart" => .AfterRestart, _ => .NotAsked } }
+
+fn mics(k: str) -> Vec<ichor.Microphone> {
+    if k == "None" { return [] }
+    [ichor.Microphone { name: "MacBook Pro Microphone", level: .Some(0.55), main: true }, ichor.Microphone { name: "Desk microphone", level: .Some(0.1) }, ichor.Microphone { name: "Headphones", level: .None }]
+}
+
+fn speech_models() -> Vec<ichor.SpeechModel> {
+    [
+        ichor.SpeechModel { file: ichor.Download { name: "Small", detail: "Fast", size: "640 MB", at: .Ready }, used: true }, ichor.SpeechModel { file: ichor.Download { name: "Medium", detail: "Better with names", size: "1.5 GB", at: .Ready } }
+        ichor.SpeechModel { file: ichor.Download { name: "Large", detail: "The most exact", size: "3.1 GB", at: getting("Downloading") } }, ichor.SpeechModel { file: ichor.Download { name: "English only", detail: "The fastest", size: "480 MB" } }
+    ]
+}
+
+fn words() -> Vec<ichor.Word> { [ichor.Word { written: "Ichor", said: "eye core" }, ichor.Word { written: "PostgreSQL", said: "post gres" }, ichor.Word { written: "Dana Brooks" }, ichor.Word { written: "kubectl", said: "cube control" }] }
+
+fn a_words(k: str) -> ichor.WordList {
+    match k {
+        "Empty" => ichor.WordList {}
+        "Found" => ichor.WordList { list: words(), find: "core" }
+        "No match" => ichor.WordList { list: words(), find: "zebra" }
+        "Adding" => ichor.WordList { list: words(), at: .Some(4) }
+        _ => ichor.WordList { list: words(), at: .Some(0), draft: ichor.Word { written: "PostgreSQL", said: "eye core" }, wrong: "Already in the list" }
+    }
+}
+
+const SAID: str = "Move the review to Thursday, and ask Dana whether the numbers for the second quarter are final before we send them to everyone on the list."
+
+fn an_overlay(k: str) -> ichor.Overlay {
+    let base = ichor.Overlay { levels: levels(""), language: "English", held: true }
+    match k {
+        "Words coming" => ichor.Overlay { words: "Move the review to Thursday", ..base }
+        "Many words" => ichor.Overlay { words: SAID, muted: true, ..base }
+        "Without the key" => ichor.Overlay { words: "Move the review", held: false, ..base }
+        "Card" => ichor.Overlay { style: .Card, words: SAID, muted: true, ..base }
+        "At the caret" => ichor.Overlay { style: .Caret, words: SAID, ..base }
+        "Finishing" => ichor.Overlay { at: .Finishing }
+        "Inserted" => ichor.Overlay { at: .Inserted }
+        "Nothing heard" => ichor.Overlay { at: .NothingHeard }
+        "Copied" => ichor.Overlay { at: .Copied }
+        "Mic blocked" => ichor.Overlay { at: .Blocked }
+        "No model" => ichor.Overlay { at: .NoModel }
+        "Key taken" => ichor.Overlay { at: .KeyTaken { by: "Siri" } }
+        _ => ichor.Overlay { levels: levels("Silence"), language: "English", held: true }
+    }
+}
+
+fn a_bar(k: str) -> ichor.BarMenu {
+    let at: ichor.BarState = match k { "Listening" => .Listening, "Getting the model" => .Fetching { share: 0.42 }, "Not allowed" => .NotAllowed, "Off" => .Off, "Recording" => .Recording { time: "12:04" }, _ => .Ready }
+    ichor.BarMenu { app: "Ichor", at, languages: ["English", "French", "Dutch"], paid: k != "Not allowed", update: true }
+}
+
+fn a_setup(k: str) -> ichor.VoiceSetup {
+    let all: Vec<ichor.Granted> = [.Allowed, .Allowed, .Allowed, .NotAsked]
+    let part: Vec<ichor.Granted> = [.Allowed, .Refused, .NotAsked, .NotAsked]
+    let key = ichor.KeyHearing { on: "mod+shift+d" }
+    match k {
+        "Model" => ichor.VoiceSetup { at: 1, granted: all, model: a_file(getting("Downloading")) }
+        "Key" => ichor.VoiceSetup { at: 2, granted: all, model: a_file(.Ready), key, hold: false }
+        "It worked" => ichor.VoiceSetup { at: 3, granted: all, model: a_file(.Ready), key, tried: "Hello from my own voice" }
+        _ => ichor.VoiceSetup { granted: part, model: a_file(.Available) }
+    }
+}
+
+fn a_player(k: str) -> ichor.Player {
+    let sound: ichor.Sound = match k { "Playing" => .Playing, "Loading" => .Loading, "Not kept" => .Missing, _ => .Paused }
+    ichor.Player { length: 252.0, at: if k == "Loading" { 0.0 } else { 63.0 }, sound }
+}
+
+fn talk() -> Vec<ichor.Speech> {
+    [
+        ichor.Speech { who: TEAM[0], at: 4, text: "Let's start with the review. The numbers for the second quarter are in, and most of them are where we thought." }
+        ichor.Speech { who: TEAM[1], at: 41, text: "Two are not. The review of the churn needs another day.", marked: true }
+        ichor.Speech { who: TEAM[1], at: 58, text: "I can have it on Thursday." }
+        ichor.Speech { who: TEAM[0], at: 73, text: "Good. Then we send it on Friday." }
+    ]
+}
+
+fn said_live_talk() -> Vec<ichor.Speech> { [ichor.Speech { who: TEAM[0], at: 4, text: "Let's start with the review." }, ichor.Speech { who: TEAM[1], at: 41, text: "The numbers for the second quarter are", live: true }] }
+
+fn spoken() -> Vec<ichor.Spoken> {
+    [
+        ichor.Spoken { app: "Mail", day: "Today", time: "14:20", words: "Move the review to Thursday, and ask Dana whether the numbers are final.", raw: "uh move the review to wednesday no thursday and ask dana whether the numbers are final", seconds: 9 }
+        ichor.Spoken { app: "Notes", day: "Today", time: "11:02", words: "Buy a longer cable for the desk.", raw: "buy a longer cable for the desk", seconds: 3 }
+        ichor.Spoken { app: "Mail", day: "Yesterday", time: "17:45", words: "Thank you, that works for me.", raw: "thank you that works for me", seconds: 2 }
+    ]
+}
+
+fn filters() -> ichor.Filters { ichor.Filters { list: [ichor.Filter { name: "App", options: ["Mail", "Notes"] }, ichor.Filter { name: "Date", options: ["Today", "Yesterday"] }] } }
+
+/// The entries that `f` lets through.
+fn passing(list: [ichor.Spoken], f: ichor.Filters) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..list.len() {
+        let s: view ichor.Spoken = list[i]
+        let ok = ichor.matches("${s.words} ${s.raw} ${s.app}", f.find)
+        if f.list[0].chosen is .Some(k) && f.list[0].options[k] != s.app { ok = false }
+        if f.list[1].chosen is .Some(k) && f.list[1].options[k] != s.day { ok = false }
+        if ok { out.push(i) }
+    }
+    out
+}
+
+fn a_recorder(k: str) -> ichor.Recorder {
+    let base = ichor.Recorder { title: "Second quarter", seconds: 724, mine: 0.5, theirs: .Some(0.25), lines: said_live_talk() }
+    match k {
+        "Just started" => ichor.Recorder { seconds: 2, lines: [], ..base }, "Only your voice" => ichor.Recorder { theirs: .None, ..base }, "Paused" => ichor.Recorder { at: .Paused, ..base }
+        "Saving" => ichor.Recorder { at: .Saving, ..base }, "Stopped by itself" => ichor.Recorder { at: .Broken { why: "The microphone was unplugged. What came before is safe." }, ..base }, _ => base
+    }
+}
+
+fn meetings() -> Vec<ichor.Meeting> {
+    [
+        ichor.Meeting { title: "Second quarter", detail: "Today 10:00, 42 min, Dana and Sam" }, ichor.Meeting { title: "Call with the bank", detail: "Yesterday, 18 min", ready: 0.4 }
+        ichor.Meeting { title: "Interview", detail: "12 December, 1 h", ready: 0.2, failed: "The file cannot be read" }
+    ]
+}
+
+fn a_licence(k: str) -> (ichor.Licence, ichor.KeyCheck, str) {
+    let paid: ichor.Licence = .Paid { tail: "TEST", seats: 1, of: 3, until: "24 December 2027" }
+    let key = "EXAMPLE-0000-TEST"
+    match k {
+        "Checking" => (.Free, .Checking, key), "Unknown key" => (.Free, .Unknown, key), "Too many machines" => (.Free, .Full { of: 3 }, key), "No server" => (.Free, .Away { last: "" }, key)
+        "Paid" => (move paid, .Idle, ""), "Paid, offline" => (move paid, .Away { last: "9 days ago" }, ""), "Updates ended" => (.Ended { tail: "TEST", on: "1 December" }, .Idle, ""), _ => (.Free, .Idle, "")
+    }
+}
+
+fn a_newer(k: str) -> ichor.Newer {
+    match k {
+        "Checking" => .Checking, "Found" => .Found { version: "1.9", what: "Meetings in the menu bar" }, "Downloading" => .Fetching { share: 0.42 }, "Ready" => .Ready { version: "1.9" }
+        "Failed" => .Failed { why: "The server does not answer" }, "Ended" => .Ended, _ => .Current { checked: "today" }
+    }
+}
+
+fn a_report(k: str) -> ichor.Report {
+    let said = ichor.Writing.of("The words went into the wrong window.")
+    match k { "Filled" => ichor.Report { words: said, tape: true }, "Sending" => ichor.Report { words: said, at: .Sending }, "Sent" => ichor.Report { at: .Sent }, "Not sent" => ichor.Report { words: said, at: .Failed { why: "You are offline. What you wrote is kept." } }, _ => ichor.Report {} }
+}
+
+fn voice_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
+    match p {
+        .VoiceLevel => ichor.row(mut v, "both", ichor.Flow { w: .Hug, gap: .Xl, cross: .Center }) { mut v =>
+            ichor.voice_trail(mut v, "trail", "Voice", if k == "Off" { Vec<f32>.new() } else { levels(k) })
+            ichor.voice_meter(mut v, "meter", "Voice", match k { "Off" => .None, "Silence" => .Some(0.0), "Loud" => .Some(0.95), _ => .Some(0.5) })
+        }
+        .DownloadRow => ichor.download_row(mut v, "row", a_file(getting(k)), { _ => .Nothing })
+        .PermissionRow => ichor.permission_line(mut v, "row", if k == "Optional" { .Sound } else { .Microphone }, granted(k), k == "Optional", { _ => .Nothing })
+        .Microphones => ichor.microphone_list(mut v, "list", mics(k), if k == "Unplugged" { 2 } else { 0 }, { _ => .Nothing })
+        .SpeechModels => ichor.model_list(mut v, "list", speech_models(), { _ => .Nothing })
+        .WordList => ichor.word_list(mut v, "list", a_words(k), { move _ => .Nothing })
+        .NetworkCalls => ichor.network_calls(mut v, "list", if k == "None" { Vec<ichor.NetCall>.new() } else { net_calls() })
+        .Overlay => ichor.overlay(mut v, "over", an_overlay(k), { _ => .Nothing })
+        .OverlayShapes => ichor.overlay_styles(mut v, "shape", if k == "Card" { .Card } else { .Caret }, { _ => .Nothing })
+        .InsertUndo => ichor.insert_undo(mut v, "undo", k == "As heard", { _ => .Nothing })
+        .BarMenu => ichor.bar_menu(mut v, "bar", a_bar(k), ichor.Popup {}, { move _ => .Nothing })
+        .VoiceSetup => ichor.voice_setup(mut v, "setup", a_setup(k), { move _ => .Nothing })
+        .Player => ichor.player(mut v, "player", a_player(k), { _ => .Nothing })
+        .Transcript => ichor.transcript(mut v, "lines", if k == "Coming in" { said_live_talk() } else { talk() }, if k == "Playing" { .Some(1) } else { .None }, if k == "Found" { "review" } else { "" }, { _ => .Nothing })
+        .Dictations => {
+            let all = spoken()
+            let past = if k == "Selected" { ichor.Past { ticked: [0, 1] } } else if k == "Open" { ichor.Past { open: .Some(0), player: ichor.Player { length: 9.0, at: 3.0 } } } else { ichor.Past {} }
+            let rows: Vec<u64> = if k == "Nothing found" { Vec<u64>.new() } else { [0, 1, 2] }
+            ichor.dictations(mut v, "past", if k == "Empty" { Vec<ichor.Spoken>.new() } else { move all }, rows, past, k == "Locked", { _ => .Nothing })
+        }
+        .MeetingRecorder => ichor.meeting_recorder(mut v, "tape", a_recorder(k), { _ => .Nothing })
+        .MeetingView => ichor.meeting_view(mut v, "view", if k == "Being written" { ichor.Meeting { title: "Second quarter", detail: "Today 10:00, 42 min", ready: 0.4 } } else { meetings()[0].clone() }, a_player(""), if k == "Being written" { Vec<ichor.Speech>.new() } else { talk() }, if k == "Found" { "review" } else { "" }, ichor.Popup {}, { move _ => .Nothing })
+        .MeetingLibrary => ichor.meeting_library(mut v, "all", if k == "Empty" { Vec<ichor.Meeting>.new() } else { meetings() }, { _ => .Nothing })
+        .Licence => { let (l, c, t) = a_licence(k); ichor.licence_panel(mut v, "licence", l, c, t, { move _ => .Nothing }) }
+        .LockedFeature => ichor.locked_feature(mut v, "locked", if k == "Languages" { .Globe } else { .Record }, if k == "Languages" { "Translate as you speak" } else { "Meetings" }, if k == "Languages" { "Say it in one language, write it in another." } else { "Records both sides and writes them down." }, .Nothing)
+        .About => ichor.column(mut v, "all", ichor.Flow { cross: .Center }) { mut v =>
+            ichor.about_panel(mut v, "about", "Ichor", "1.8.4", .Mic, a_newer(k), { _ => .Nothing })
+            if k == "Part of a family" { ichor.part_of(mut v, "part", "Ace", .Nothing) }
+        }
+        .ProblemReport => ichor.problem_report(mut v, "report", "Ichor", a_report(k), { move _ => .Nothing })
+        .FilterBar => {
+            let f = filters()
+            if k == "Typed" { f.find = "review" } else if k == "Filtered" { f.list[0].chosen = .Some(0) } else { f.find = "zebra" }
+            ichor.filter_bar(mut v, "bar", f, "dictations", if k == "Typed" { 1 } else if k == "Filtered" { 2 } else { 0 }, { move _ => .Nothing })
+        }
+        .ConfirmDelete => ichor.confirm_delete(mut v, "m", true, if k == "Several" { "Delete 12 dictations?" } else { "Delete this recording?" }, if k == "Several" { "Their words and recordings go for good." } else { "The recording goes for good. Its words stay." }, "Delete", .Nothing, .Nothing)
+        _ => ichor.quit_confirm(mut v, "m", true, "12 minutes", .Nothing, .Nothing)
+    }
+}
+
+fn net_calls() -> Vec<ichor.NetCall> {
+    [ichor.NetCall { what: "Looked for an update", host: "updates.example.com", when: "Today 09:12", sends: "The version of the app" }, ichor.NetCall { what: "Got a speech model", host: "models.example.com", when: "Yesterday", sends: "The name of the model" }]
+}
+
+fn voice_live(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
+    let r: view VoiceDemos = d.voice
+    match p {
+        .DownloadRow => ichor.download_row(mut v, "row", a_file(r.file), { ev => .Demo(.Voice { ev: .Get { ev } }) })
+        .PermissionRow => ichor.permission_line(mut v, "row", .Microphone, r.granted, false, { ev => .Demo(.Voice { ev: .Allow { ev } }) })
+        .Microphones => ichor.microphone_list(mut v, "list", mics(""), r.mic, { i => .Demo(.Voice { ev: .Mic { i } }) })
+        .SpeechModels => ichor.model_list(mut v, "list", r.models, { ev => .Demo(.Voice { ev: .Model { ev } }) })
+        .WordList => ichor.word_list(mut v, "list", r.words, { move ev => .Demo(.Voice { ev: .Word { ev: move ev } }) })
+        .Overlay => ichor.overlay(mut v, "over", r.over, { ev => .Demo(.Voice { ev: .Over { ev } }) })
+        .OverlayShapes => ichor.overlay_styles(mut v, "shape", r.shape, { i => .Demo(.Voice { ev: .Shape { i } }) })
+        .InsertUndo => ichor.insert_undo(mut v, "undo", r.raw, { ev => .Demo(.Voice { ev: .Swap { ev } }) })
+        .BarMenu => ichor.bar_menu(mut v, "bar", r.bar, r.bar_open, { move ev => .Demo(.Voice { ev: .Bar { ev: move ev } }) })
+        .VoiceSetup => ichor.voice_setup(mut v, "setup", r.setup, { move ev => .Demo(.Voice { ev: .Setup { ev: move ev } }) })
+        .Player => ichor.player(mut v, "player", r.player, { ev => .Demo(.Voice { ev: .Play { ev } }) })
+        .Transcript => ichor.transcript(mut v, "lines", talk(), .Some(r.line), "", { ev => .Demo(.Voice { ev: .Line { ev } }) })
+        .Dictations => ichor.column(mut v, "all", ichor.Flow { gap: .Md }) { mut v =>
+            let rows = passing(r.spoken, r.filters)
+            ichor.filter_bar(mut v, "bar", r.filters, "dictations", rows.len(), { move ev => .Demo(.Voice { ev: .Filter { ev: move ev } }) })
+            ichor.dictations(mut v, "past", r.spoken, rows, r.past, false, { ev => .Demo(.Voice { ev: .Past { ev } }) })
+        }
+        .FilterBar => ichor.filter_bar(mut v, "bar", r.filters, "dictations", passing(r.spoken, r.filters).len(), { move ev => .Demo(.Voice { ev: .Filter { ev: move ev } }) })
+        .MeetingRecorder => ichor.meeting_recorder(mut v, "tape", r.tape, { ev => .Demo(.Voice { ev: .Record { ev } }) })
+        .MeetingView => ichor.meeting_view(mut v, "view", meetings()[0], r.player, talk(), r.find, r.export, { move ev => .Demo(.Voice { ev: .Meet { ev: move ev } }) })
+        .MeetingLibrary => ichor.meeting_library(mut v, "all", r.meetings, { ev => .Demo(.Voice { ev: .Library { ev } }) })
+        .Licence => ichor.licence_panel(mut v, "licence", r.licence, r.check, r.typed, { move ev => .Demo(.Voice { ev: .Licence { ev: move ev } }) })
+        .About => ichor.about_panel(mut v, "about", "Ichor", "1.8.4", .Mic, r.newer, { ev => .Demo(.Voice { ev: .About { ev } }) })
+        .ProblemReport => ichor.problem_report(mut v, "report", "Ichor", r.report, { move ev => .Demo(.Voice { ev: .Report { ev: move ev } }) })
+        .ConfirmDelete => ichor.button(mut v, "ask", "Delete the recording", .None, ichor.ButtonSpec {}, .Demo(.Voice { ev: .Ask { open: true } }))
+        .QuitConfirm => ichor.button(mut v, "ask", "Quit", .None, ichor.ButtonSpec {}, .Demo(.Voice { ev: .Quit { open: true } }))
+        _ => voice_state(p, "", mut v)
+    }
+}
+
+/// The questions that stand over the whole window.
+fn voice_asks(r: VoiceDemos, mut v: ichor.Page<Msg>) {
+    ichor.confirm_delete(mut v, "gone", r.asks, "Delete ${if r.past.asks.len() > 1 { "these recordings" } else { "this recording" }}?", "The recording goes for good, with its words.", "Delete", .Demo(.Voice { ev: .Ask { open: false } }), .Demo(.Voice { ev: .Gone }))
+    ichor.quit_confirm(mut v, "leave", r.quits, "12 minutes", .Demo(.Voice { ev: .Quit { open: false } }), .Demo(.Voice { ev: .Quit { open: false } }))
+}
+
+fn next_getting(ev: ichor.DownloadEvent) -> ichor.Getting { match ev { .Start | .Resume | .Retry => getting("Downloading"), .Pause => getting("Paused"), .Cancel => .Available } }
+
+fn VoiceDemos.apply(mut r: VoiceDemos, ev: VoiceDemo, mut cmds: ichor.Cmds<Msg>) {
+    match ev {
+        .Get { ev: e } => r.file = next_getting(e)
+        .Allow { .. } => r.granted = .Allowed
+        .Mic { i } => r.mic = i
+        .Model { ev: e } => match e {
+            .Use { i } => for k in 0..r.models.len() { r.models[k].used = k == i }
+            .Get { i, ev: x } => r.models[i].file.at = next_getting(x)
+            .Remove { i } => r.models[i].file.at = .Available
+        }
+        .Word { ev: e } => { r.words.apply(e); if e is .Add | .Edit { .. } { cmds.focus(ichor.word_field(demo(.WordList).child("list"))) } }
+        .Over { ev: e } => match e { .Lock => r.over.held = false, .Stop => r.over = an_overlay("Inserted"), _ => r.over = an_overlay("Words coming") }
+        .Shape { i } => r.shape = ichor.OVERLAYS[i]
+        .Swap { ev: e } => r.raw = e is .Swap && !r.raw
+        .Bar { ev: e } => match e {
+            .Popup { ev: x } => r.bar_open.apply(x)
+            .Pick { i } => {
+                match r.bar.act(i) { .Dictation => r.bar.at = if r.bar.at is .Off { .Ready } else { .Off }, .Mute => r.bar.muting = !r.bar.muting, .Detect => r.bar.language = .None, .Language { i: k } => r.bar.language = .Some(k), _ => {} }
+                r.bar_open = ichor.Popup {}
+            }
+        }
+        .Setup { ev: e } => {
+            r.setup.apply(e)
+            match e { .Allow { i, .. } => r.setup.granted[i] = .Allowed, .Model { ev: x } => r.setup.model.at = if x is .Start { .Ready } else { next_getting(x) }, .Finish => r.setup = a_setup("Permissions"), _ => {} }
+        }
+        .Play { ev: e } => r.player.apply(e)
+        .Line { ev: e } => if e is .Seek { i } { r.line = i }
+        .Past { ev: e } => { r.past.apply(e, r.spoken); if e is .Delete { .. } | .DeleteTicked { r.asks = true; cmds.focus(ichor.confirm_cancel("gone")) } }
+        .Filter { ev: e } => r.filters.apply(e)
+        .Record { ev: e } => match e { .Pause | .Stop => r.tape.at = .Paused, .Resume => r.tape.at = .Running, _ => {} }
+        .Meet { ev: e } => match e {
+            .Find { text } => r.find = text.clone()
+            .Play { ev: x } => r.player.apply(x)
+            .Line { ev: x } => if x is .Seek { i } { r.player.apply(.Seek { to: talk()[i].at.to_f32() }) }
+            .Export { ev: x } => match x { .Popup { ev: y } => r.export.apply(y), .Pick { .. } => r.export = ichor.Popup {} }
+            _ => {}
+        }
+        .Library { ev: e } => if e is .Retry { i } { r.meetings[i].failed = "" }
+        .Licence { ev: e } => match e {
+            .Type { text } => { r.typed = text.clone(); r.check = .Idle }
+            .Activate => { if r.typed.contains("TEST") { r.licence = a_licence("Paid").0; r.check = .Idle } else { r.check = .Unknown } }
+            .Deactivate => { r.licence = .Free; r.typed = "" }
+            _ => {}
+        }
+        .About { ev: e } => match e { .Check => r.newer = a_newer("Found"), .Fetch => r.newer = a_newer("Ready"), _ => r.newer = a_newer("") }
+        .Report { ev: e } => { r.report.apply(e); if e is .Send { r.report.at = .Sent } }
+        .Ask { open } => { r.asks = open; if open { cmds.focus(ichor.confirm_cancel("gone")) } }
+        .Quit { open } => r.quits = open
+        .Gone => {
+            r.asks = false
+            let left: Vec<ichor.Spoken> = []
+            for i in 0..r.spoken.len() { let gone = false; for k in r.past.asks { if k == i { gone = true } }; if !gone { left.push(r.spoken[i].clone()) } }
+            r.spoken = move left
+            r.past = ichor.Past {}
+        }
+    }
+}

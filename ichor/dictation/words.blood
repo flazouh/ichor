@@ -1,0 +1,98 @@
+/// The words a reader taught the app, and one line to find and change them.
+namespace ichor
+
+/// A word as it is written, and how it is said when that differs.
+@derive(Eq)
+pub struct Word { written: str, said: str = "" }
+
+/// What a [[word_list]] holds. Pass every event to `apply`.
+@derive(Eq)
+pub struct WordList {
+    list: Vec<Word> = []
+    find: str = ""
+    /// The entry being changed. One past the end is a new one.
+    at: Option<u64> = .None
+    draft: Word = Word { written: "" }
+    wrong: str = ""
+}
+
+@derive(Eq)
+pub enum WordEvent { Find { text: str }, Add, Edit { i: u64 }, Write { text: str }, Say { text: str }, Save, Cancel, Remove { i: u64 } }
+
+pub fn WordList.apply(mut w: WordList, ev: WordEvent) {
+    match ev {
+        .Find { text } => w.find = text.clone()
+        .Add => { w.find = ""; w.at = .Some(w.list.len()); w.draft = Word { written: "" }; w.wrong = "" }
+        .Edit { i } => { w.at = .Some(i); w.draft = Word { written: w.list[i].written.clone(), said: w.list[i].said.clone() }; w.wrong = "" }
+        .Write { text } => { w.draft.written = text.clone(); w.wrong = "" }
+        .Say { text } => w.draft.said = text.clone()
+        .Cancel => { w.at = .None; w.wrong = "" }
+        .Remove { i } => {
+            let next: Vec<Word> = []
+            for k in 0..w.list.len() { if k != i { next.push(Word { written: w.list[k].written.clone(), said: w.list[k].said.clone() }) } }
+            w.list = move next
+            w.at = .None
+        }
+        .Save => {
+            let at = w.at ?? return
+            let word = w.draft.written.trim().clone()
+            if word == "" { w.wrong = "Type the word"; return }
+            for k in 0..w.list.len() { if k != at && lower(w.list[k].written) == lower(word) { w.wrong = "Already in the list"; return } }
+            let made = Word { written: word, said: w.draft.said.trim().clone() }
+            if at < w.list.len() { w.list[at] = move made } else { w.list.push(move made) }
+            w.at = .None
+        }
+    }
+}
+
+/// The words the app knows, found by how they are written or said. A press on one changes it in
+/// place: Enter saves and Escape leaves it as it was.
+pub fn word_list<Msg: std.Clone>(mut v: Page<Msg>, key: str, w: WordList, send: |move WordEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    let n = w.list.len()
+    let shown: Vec<u64> = []
+    for i in 0..n { if matches("${w.list[i].written} ${w.list[i].said}", w.find) { shown.push(i) } }
+    raw_col(mut v, key, ui.Box { gap: SM }) { mut v =>
+        raw_row(mut v, "top", ui.Box { gap: SM, align: .Center }) { mut v =>
+            raw_col(mut v, "find", ui.Box {}) { mut v => input_search(mut v, "field", "words", .Search, "Search words", w.find, { move t => send(.Find { text: move t }) }) }
+            if w.find != "" { draw_text(mut v, "n", "${shown.len()} of ${n}", .Caption, .Normal, look.muted(), look) }
+            button(mut v, "add", "Add", .Some(.Add), ButtonSpec {}, send(.Add))
+        }
+        raw_col(mut v, "list", ui.Box {}) { mut v =>
+            if w.at == .Some(n) { word_draft(mut v, w, look, send) }
+            if n == 0 && w.at is .None { nothing(mut v, "Names and terms it gets wrong go here", look) } else if shown.len() == 0 && n > 0 { nothing(mut v, "No word matches", look) }
+            for i in shown {
+                if w.at == .Some(i) { word_draft(mut v, w, look, send); continue }
+                let word: view Word = w.list[i]
+                raw_stack_ix(mut v, i, ui.Box { h: .Fixed(LINE_H) }) { mut v =>
+                    let warm = raw_hover_within(mut v, raw_scope_id(v))
+                    press_line(mut v, "row", word.written, LINE_H, false, 24.0, send(.Edit { i })) { mut v, _warm =>
+                        cut_line(mut v, "t", word.written, .Body, .Normal, look.ink(), width * 0.5, look)
+                        if word.said != "" { cut_line(mut v, "s", "said ${word.said}", .Caption, .Normal, look.muted(), width * 0.5 - XXXL * 2.0, look) }
+                    }
+                    let seen = raw_style(mut v, ui.Style { opacity: if warm { 1.0 } else { 0.0 }, transition: .Curve(FAST.enter) })
+                    raw_row(mut v, "end", ui.Box { h: .Fill, align: .Center, justify: .End, style: seen, pad: ui.Insets { right: XS, ..ui.Insets.zero() } }) { mut v => cross(mut v, "remove", "Remove ${word.written}", send(.Remove { i })) }
+                }
+                feel(mut v)
+            }
+        }
+    }
+}
+
+priv fn word_draft<Msg: std.Clone>(mut v: Page<Msg>, w: WordList, look: Look, send: |move WordEvent| -> Msg) {
+    raw_col(mut v, "draft", ui.Box { gap: XS, pad: ui.Insets.xy(0.0, XS) }) { mut v =>
+        raw_key(mut v, .Escape, ui.Mods {}, send(.Cancel))
+        raw_row(mut v, "row", ui.Box { gap: SM }) { mut v =>
+            raw_col(mut v, "written", ui.Box {}) { mut v => entry(mut v, "box", "Written", "Written", w.draft.written, EntrySpec { bad: w.wrong != "" }, look, { move t => send(.Write { text: move t }) }) }
+            raw_col(mut v, "said", ui.Box {}) { mut v => entry(mut v, "box", "Said", "Said, if it differs", w.draft.said, EntrySpec {}, look, { move t => send(.Say { text: move t }) }) }
+            button(mut v, "cancel", "Cancel", .None, ButtonSpec { kind: .Ghost }, send(.Cancel))
+            button_keys(mut v, "save", "Save", .None, "enter", ButtonSpec { kind: .Primary }, send(.Save))
+        }
+        if w.wrong != "" { trouble_line(mut v, "wrong", .Error, w.wrong, look) }
+    }
+}
+
+/// Where a [[word_list]] takes the written form, for `Cmds.focus`, and the row of entry `i`.
+pub fn word_field(id: Id) -> Id { id.child("list").child("draft").child("row").child("written").child("box").child("field") }
+pub fn word_row_id(id: Id, i: u64) -> Id { id.child("list").index(i).child("row").child("hit") }

@@ -271,6 +271,9 @@ test "the sidebar sizes with a drag, shuts past its least width and opens again"
     h.move_to(edge.x + 62.0, 300.0)
     h.settle()
     assert std.f32.abs(h.app.state.d.rail.width() - 300.0) < 3.0
+    h.move_to(edge.x + 32.0, 300.0)
+    h.settle()
+    assert std.f32.abs(h.app.state.d.rail.width() - 270.0) < 3.0
     h.move_to(edge.x - 200.0, 300.0)
     h.settle()
     assert h.app.state.d.rail.shut
@@ -399,6 +402,7 @@ fn off_scale(theme: ichor.Theme, at: u64) -> str {
         let own = swatches()
         own.push(h.app.state.d.tint.color)
         own.push(h.app.state.d.ink.color)
+        for t in theme_list() { for c in t.paints() { own.push(c) } }
         let off = h.strays(own)
         if off.len() > 0 { found.push("${PARTS[i]} ${theme}: ${off}\n") }
         h.app.state.asking = false
@@ -930,6 +934,23 @@ test "the padding of a message opens it too, and Escape leaves it as it was" {
     assert h.app.state.d.talk.editing is .None && h.app.state.d.said.len() == 4 && h.app.state.d.said[2].body == "Can you fix it?"
 }
 
+test "a message that is written again holds its buttons, and its words stay where they were" {
+    let h = stage(.Chat)
+    let was = h.spot(ichor.message_field(said_id(0)))
+    h.press_at(was.x + 14.0, was.y + was.h * 0.5)
+    h.release_at(was.x + 14.0, was.y + was.h * 0.5)
+    h.settle()
+    let now = h.spot(ichor.message_field(said_id(0)))
+    assert std.f32.abs(now.x - was.x) < 0.5 && std.f32.abs(now.y - was.y) < 0.5
+    let box = h.spot(said_id(0).child("said").child("bubble"))
+    let send = h.spot(ichor.message_edit(said_id(0), "send"))
+    // As far from the end of the box as from its foot, and clear of the words.
+    assert std.f32.abs(box.x + box.w - send.x - send.w - 8.0) < 0.5 && std.f32.abs(box.y + box.h - send.y - send.h - 8.0) < 0.5
+    assert send.y >= now.y + now.h - 0.5
+    h.click(ichor.message_edit(said_id(0), "cancel"))
+    assert h.app.state.d.talk.editing is .None && h.app.state.d.said.len() == 4
+}
+
 test "a message is copied, and a rewind drops what came after it" {
     let h = stage(.Chat)
     // The row comes in under the pointer.
@@ -1256,4 +1277,41 @@ test "a thread stands by the number of its line, on the side it is about" {
     assert p.finds(ichor.LineSpot { from: 6, to: 6 }) == .Some(6)
     assert p.finds(ichor.LineSpot { side: .Removed, from: 6, to: 6 }) == .Some(5)
     assert p.finds(ichor.LineSpot { from: 900, to: 900 }) is .None
+}
+
+test "a banner's button stands as far from the top as from the foot" {
+    let h = stage(.Banner)
+    let banner = state_id(.Banner, 5).child("w").child("c")
+    let all = h.spot(banner.child("f"))
+    let button = h.spot(banner.child("f").child("actions").child("log"))
+    assert std.f32.abs((button.y - all.y) - (all.y + all.h - button.y - button.h)) < 1.0
+}
+
+fn tree_at(h: ichor.Rig<State, Msg>, name: str) -> u64 {
+    for i in 0..h.app.state.d.tree.nodes.len() { if h.app.state.d.tree.nodes[i].name == name { return i } }
+    999
+}
+
+test "a press in the tree shows the file, and the keys walk it, fold it and go up" {
+    let h = stage(.Files)
+    let (doc, src): (u64, u64) = (tree_at(h, "session.rs"), tree_at(h, "src"))
+    h.click(ichor.tree_row(pull_id(), doc))
+    assert h.app.state.d.pulls[h.app.state.d.tree.chosen ?? 99].path == "src/server/session.rs"
+    h.press("up")
+    assert h.app.state.d.tree.at == doc - 1 && h.app.state.d.tree.nodes[doc - 1].name == "server"
+    // Left shuts the folder, then goes up to the one it is in.
+    h.press("left")
+    h.settle()
+    assert !h.app.state.d.tree.nodes[doc - 1].open && !h.has(ichor.tree_row(pull_id(), doc))
+    h.press("left")
+    assert h.app.state.d.tree.at == src
+    // Walking over a file does not choose it. Return does.
+    let was = h.app.state.d.tree.chosen
+    h.press("down")
+    h.press("down")
+    h.press("down")
+    h.press("down")
+    assert h.app.state.d.tree.nodes[h.app.state.d.tree.at].file is .Some(_) && h.app.state.d.tree.chosen == was
+    h.press("enter")
+    assert h.app.state.d.tree.chosen != was
 }

@@ -1,0 +1,110 @@
+/// The mark of a project: a tile of its colour with its letters, or an icon it picked.
+namespace ichor
+
+/// A project by name. Leave the hue out and the name picks one, the same everywhere.
+@derive(Eq)
+pub struct Project { name: str, hue: Option<Hue> = .None, icon: Option<Icon> = .None }
+
+/// How large the tile is: in a line of words, in a row, in a list or at the head of a page.
+@derive(Copy, Eq, Show)
+pub enum TileSize { Sm, Md, Lg, Xl }
+
+fn TileSize.pt(s: TileSize) -> f32 { match s { .Sm => 14.0, .Md => 16.0, .Lg => 20.0, .Xl => 32.0 } }
+
+pub fn Project.shade(p: Project) -> Hue { p.hue ?? person_hue(Person { name: p.name.clone() }) }
+
+/// The name as one or two letters: "Blood lang" is BL.
+priv fn project_letters(name: str, most: u64) -> str { initials(name, most) }
+
+priv fn draw_project<Msg>(mut v: Page<Msg>, key: str, p: Project, size: TileSize, look: Look) {
+    let s = size.pt()
+    let st = raw_style(mut v, ui.Style { bg: .Some(p.shade().fill()), radius: match size { .Sm | .Md | .Lg => R_XS, .Xl => R_MD } })
+    raw_row(mut v, key, ui.Box { style: st, align: .Center, justify: .Center, ..ui.Box.fixed(s, s) }) { mut v =>
+        raw_decorative(mut v)
+        if p.icon is .Some(i) { draw_icon(mut v, "i", i, match size { .Sm => 10.0, .Md => ICON_SM, .Lg => 14.0, .Xl => ICON_XL }, ON_HUE) }
+        else { draw_text(mut v, "t", project_letters(p.name, if size is .Sm | .Md { 1 } else { 2 }), if size is .Xl { .Subtitle } else { .Micro }, .Semibold, ON_HUE, look) }
+    }
+}
+
+/// The tile of a project. Its name is read out, so it can stand alone.
+pub fn project_badge<Msg>(mut v: Page<Msg>, key: str, p: Project, size: TileSize = .Lg) {
+    let look = v.look
+    raw_stack(mut v, key, ui.Box.fixed(size.pt(), size.pt())) { mut v =>
+        raw_describe(mut v, 0, p.name)
+        draw_project(mut v, "tile", p, size, look)
+    }
+}
+
+/// A project in a line of words: its tile and its name.
+pub fn project_chip<Msg>(mut v: Page<Msg>, key: str, p: Project) {
+    let look = v.look
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.selected()), radius: R_XS })
+    raw_row(mut v, key, ui.Box { w: .Hug, h: .Fixed(CHIP_H), gap: XS, align: .Center, style: st, pad: ui.Insets { left: XXS, top: 0.0, right: SM, bottom: 0.0 } }) { mut v =>
+        draw_project(mut v, "tile", p, .Sm, look)
+        draw_text(mut v, "t", p.name, .Caption, .Normal, look.ink(), look)
+    }
+}
+
+/// The icons a project can pick from.
+pub const PROJECT_ICONS: [Icon; 16] = [.Code, .Terminal, .Globe, .Database, .Cloud, .Server, .Phone, .Laptop, .Book, .Chart, .Bolt, .Flag, .Star, .Heart, .Magic, .Layers]
+
+@derive(Copy, Eq)
+pub enum ProjectEdit {
+    Shade { hue: Hue }
+    /// `.None` goes back to the letters of its name.
+    Icon { icon: Option<Icon> }
+}
+
+pub fn Project.apply(mut p: Project, ev: ProjectEdit) { match ev { .Shade { hue } => p.hue = .Some(hue), .Icon { icon } => p.icon = icon } }
+
+/// Picks the colour and the icon of a project, beside the tile they make.
+pub fn project_picker<Msg>(mut v: Page<Msg>, key: str, p: Project, send: |ProjectEdit| -> Msg) {
+    let look = v.look
+    raw_row(mut v, key, ui.Box { gap: XL }) { mut v =>
+        project_badge(mut v, "now", p, .Xl)
+        raw_col(mut v, "pick", ui.Box { w: .Hug, gap: MD }) { mut v =>
+            raw_row(mut v, "hues", ui.Box { w: .Hug, gap: XS }) { mut v =>
+                for i in 0..HUES.len() {
+                    let on = p.shade() == HUES[i]
+                    raw_stack_ix(mut v, i, ui.Box.fixed(24.0, 24.0)) { mut v =>
+                        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+                        let bg = raw_style(mut v, ui.Style { bg: .Some(if on { look.tint(.Well) } else if warm { look.hover() } else { ui.Color.clear() }), radius: R_SM, transition: .Curve(FAST.enter) })
+                        raw_rect(mut v, "bg", ui.Box { style: bg, ..ui.Box.fixed(24.0, 24.0) })
+                        raw_decorative(mut v)
+                        hit(mut v, step_name("${HUES[i]}"), R_SM, send(.Shade { hue: HUES[i] }))
+                        raw_describe(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => draw_dot(mut v, "dot", 14.0, HUES[i].fill()) }
+                    }
+                }
+            }
+            for r in 0..2u64 {
+                raw_row_at(mut v, "icons", r, ui.Box { w: .Hug, gap: XS }) { mut v =>
+                    for c in 0..9u64 {
+                        // The first place is for the letters.
+                        let at = r * 9 + c
+                        if at > PROJECT_ICONS.len() { break }
+                        let icon: Option<Icon> = if at == 0 { .None } else { .Some(PROJECT_ICONS[at - 1]) }
+                        let on = p.icon == icon
+                        raw_stack_ix(mut v, c, ui.Box.fixed(24.0, 24.0)) { mut v =>
+                            let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+                            let bg = raw_style(mut v, ui.Style { bg: .Some(if on { look.tint(.Well) } else if warm { look.hover() } else { ui.Color.clear() }), radius: R_SM, transition: .Curve(FAST.enter) })
+                            raw_rect(mut v, "bg", ui.Box { style: bg, ..ui.Box.fixed(24.0, 24.0) })
+                            raw_decorative(mut v)
+                            hit(mut v, if icon is .Some(i) { step_name("${i}") } else { "Letters" }, R_SM, send(.Icon { icon }))
+                            raw_describe(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                            raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                                raw_decorative(mut v)
+                                let ink = if on || warm { look.ink() } else { look.muted() }
+                                if icon is .Some(i) { draw_icon(mut v, "i", i, ICON_MD, ink) } else { draw_text(mut v, "t", initials(p.name, 2), .Micro, .Semibold, ink, look) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Colour `i` and icon `i` of a [[project_picker]]; icon 0 is the letters.
+pub fn project_hue_id(id: Id, i: u64) -> Id { id.child("pick").child("hues").index(i).child("hit") }
+pub fn project_icon_id(id: Id, i: u64) -> Id { id.child("pick").child("icons").index(i / 9).index(i % 9).child("hit") }

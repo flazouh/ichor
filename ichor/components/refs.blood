@@ -4,10 +4,10 @@ namespace ichor
 
 /// What a chip stands for. It picks the icon.
 @derive(Copy, Eq, Show)
-pub enum Ref { File, Picture, Folder, Text, Change, Task, Session, Link }
+pub enum Ref { File, Picture, Folder, Text, Change, Task, Session, Link, Pull, Commit }
 
 fn Ref.icon(r: Ref) -> Icon {
-    match r { .File => .Document, .Picture => .Image, .Folder => .Folder, .Text => .Edit, .Change => .Branch, .Task => .Bookmark, .Session => .Message, .Link => .Globe }
+    match r { .File => .Document, .Picture => .Image, .Folder => .Folder, .Text => .Edit, .Change => .Branch, .Task => .Bookmark, .Session => .Message, .Link => .Globe, .Pull => .Pull, .Commit => .Commit }
 }
 
 /// Whether what a chip names could be read yet.
@@ -30,13 +30,10 @@ pub struct Chip {
 
 priv const CHIP_H: f32 = 20.0
 
-/// The hue of a file is its extension's, so one kind of file looks the same everywhere.
+/// A file wears the mark of its language.
+fn Chip.icon(c: Chip) -> Icon { if c.kind is .File { file_icon(c.label).0 } else { c.kind.icon() } }
 fn Chip.shade(c: Chip) -> Hue {
-    if c.hue is .Some(h) { return h }
-    if !(c.kind is .File) { return .Gray }
-    let end = c.label.len()
-    for i in 0..end { if c.label.byte(end - 1 - i) == 46u8 { return Hue.of(c.label[end - i..end]) } }
-    .Gray
+    if c.hue is .Some(h) { h } else if c.kind is .File { file_icon(c.label).1 } else { .Gray }
 }
 
 fn Chip.width<Msg>(c: Chip, mut v: Page<Msg>, look: Look) -> f32 {
@@ -66,7 +63,7 @@ priv fn cut_to<Msg>(mut v: Page<Msg>, s: str, font: ui.Font, width: f32) -> str 
 priv fn chip_face<Msg>(mut v: Page<Msg>, c: Chip, look: Look) {
     raw_row(mut v, "face", ui.Box { w: .Hug, h: .Fill, gap: XS, align: .Center, pad: ui.Insets { left: XS, top: 0.0, right: XS + XXS, bottom: 0.0 } }) { mut v =>
         raw_decorative(mut v)
-        if c.tone is .Some(t) { tone_mark(mut v, "mark", t, ICON_SM, look) } else { draw_icon(mut v, "mark", c.kind.icon(), ICON_SM, c.shade().mark(look)) }
+        if c.tone is .Some(t) { tone_mark(mut v, "mark", t, ICON_SM, look) } else { draw_icon(mut v, "mark", c.icon(), ICON_SM, c.shade().mark(look)) }
         draw_text(mut v, "label", c.label, .Caption, .Normal, look.ink(), look)
         match c.known {
             .Loading => {
@@ -172,7 +169,7 @@ pub fn attachment<Msg>(mut v: Page<Msg>, key: str, name: str, detail: str, at: S
                     .Uploading { share } => draw_ring(mut v, "ring", .Some(share), ICON_LG, look.accent_ink(), look)
                     .Reading => tone_mark(mut v, "mark", .Working, ICON_MD, look)
                     .Refused => tone_mark(mut v, "mark", .Error, ICON_MD, look)
-                    _ => draw_icon(mut v, "mark", .Document, ICON_MD, look.ink())
+                    _ => draw_file(mut v, "mark", name, ICON_MD, look)
                 }
             }
             raw_col(mut v, "words", ui.Box {}) { mut v =>

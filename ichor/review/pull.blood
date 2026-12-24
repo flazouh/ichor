@@ -1,0 +1,109 @@
+/// What a pull request is and how it stands. Every part that names one says it with these.
+namespace ichor
+
+@derive(Copy, Eq, Show)
+pub enum PullState { Open, Draft, Merged, Closed }
+
+/// How the checks of a pull request went.
+@derive(Copy, Eq, Show)
+pub enum Checks { None, Running, Passed, Failed { n: u64 } }
+
+/// What those asked to review it said.
+@derive(Copy, Eq, Show)
+pub enum Verdict { None, Waiting, Approved, Asked }
+
+/// A request to merge a branch.
+@derive(Eq)
+pub struct Pull {
+    number: u64
+    title: str
+    at: PullState = .Open
+    checks: Checks = .None
+    verdict: Verdict = .None
+    added: u64 = 0
+    removed: u64 = 0
+}
+
+pub fn PullState.icon(s: PullState) -> Icon { match s { .Open => .Pull, .Draft => .PullDraft, .Merged => .Merge, .Closed => .PullClosed } }
+pub fn PullState.hue(s: PullState) -> Hue { match s { .Open => .Green, .Draft => .Gray, .Merged => .Purple, .Closed => .Red } }
+
+/// Whether nothing stands between it and its branch.
+pub fn Pull.ready(p: Pull) -> bool { p.at is .Open && p.checks is .Passed | .None && !(p.verdict is .Waiting | .Asked) }
+
+/// The one word on its checks.
+fn Checks.said(c: Checks) -> str { match c { .None => "", .Running => "Checks running", .Passed => "Passed", .Failed { n } => "${n} failing" } }
+fn Verdict.said(d: Verdict) -> str { match d { .None => "", .Waiting => "Review waiting", .Approved => "Approved", .Asked => "Changes asked" } }
+
+/// The most pressing thing about it, as an icon, its colour and a word: checks that fail, then a
+/// review that waits, then that it can be merged.
+fn Pull.signal(p: Pull) -> (Icon, Hue, str) {
+    match p.at {
+        .Merged => (.Merge, .Purple, "Merged")
+        .Closed => (.PullClosed, .Red, "Closed")
+        .Draft => (.PullDraft, .Gray, "Draft")
+        .Open => {
+            if p.checks is .Failed { .. } { (.Pull, .Red, "Checks failing") }
+            else if p.verdict is .Asked { (.Pull, .Amber, "Changes asked") }
+            else if p.verdict is .Waiting { (.Show, .Amber, "Review waiting") }
+            else if p.checks is .Running { (.Pull, .Amber, "Checks running") }
+            else { (.Merge, .Green, "Ready to merge") }
+        }
+    }
+}
+
+@derive(Copy, Eq)
+pub enum PullEvent {
+    /// Go to it.
+    Open
+    Merge
+    Copy
+    /// Show it where it lives, in a browser.
+    Browse
+}
+
+/// How the checks went, as a mark and a word.
+priv fn checks_word<Msg>(mut v: Page<Msg>, key: str, c: Checks, look: Look) {
+    if c is .None { return }
+    raw_row(mut v, key, ui.Box { w: .Hug, h: .Fill, gap: XS, align: .Center }) { mut v =>
+        match c {
+            .Running => draw_mark(mut v, "m", .Acting, ICON_SM, look)
+            .Failed { .. } => draw_icon(mut v, "m", .Failed, ICON_SM, Hue.Red.mark(look))
+            _ => draw_icon(mut v, "m", .Success, ICON_SM, Hue.Green.mark(look))
+        }
+        draw_text(mut v, "t", c.said(), .Caption, .Normal, look.muted(), look)
+    }
+}
+
+/// A pull request on one line: what it is, how its checks and its review stand, and Merge when
+/// nothing is in the way. Copy and Open come in under the pointer.
+pub fn pull_row<Msg>(mut v: Page<Msg>, key: str, p: Pull, copied: bool, send: |PullEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    raw_stack(mut v, key, ui.Box { h: .Fixed(36.0) }) { mut v =>
+        let near = raw_hover_within(mut v, raw_scope_id(v)) || copied
+        let merge = p.ready()
+        let acts: f32 = (if near { 52.0 } else { 0.0 }) + if merge { 72.0 } else { 0.0 }
+        press_line(mut v, "row", "#${p.number} ${p.title}", 36.0, false, acts, send(.Open)) { mut v, _warm =>
+            draw_icon(mut v, "icon", p.at.icon(), ICON_MD, p.at.hue().mark(look))
+            draw_text(mut v, "n", "#${p.number}", .Body, .Normal, look.muted(), look)
+            let side = words_w(mut v, p.checks.said(), .Caption, .Normal, look) + words_w(mut v, p.verdict.said(), .Caption, .Normal, look) + 140.0 + acts
+            cut_line(mut v, "t", p.title, .Body, .Normal, look.ink(), width - side, look)
+            raw_space(mut v)
+            if p.at is .Open {
+                checks_word(mut v, "checks", p.checks, look)
+                if !(p.verdict is .None) { draw_text(mut v, "verdict", p.verdict.said(), .Caption, .Normal, look.muted(), look) }
+            } else { draw_text(mut v, "state", p.signal().2, .Caption, .Normal, look.muted(), look) }
+        }
+        raw_row(mut v, "acts", ui.Box { h: .Fill, gap: XXS, align: .Center, justify: .End, pad: ui.Insets { right: XS, ..ui.Insets.zero() } }) { mut v =>
+            if near {
+                tap(mut v, "copy", if copied { "Copied" } else { "Copy link" }, if copied { .Check } else { .Copy }, look.muted(), send(.Copy))
+                tap(mut v, "web", "Open in the browser", .Open, look.muted(), send(.Browse))
+            }
+            if merge { button(mut v, "merge", "Merge", .None, ButtonSpec { kind: .Primary }, send(.Merge)) }
+        }
+    }
+    feel(mut v)
+}
+
+/// The Merge button of a [[pull_row]].
+pub fn pull_merge(row: Id) -> Id { row.child("acts").child("merge").child("hit") }

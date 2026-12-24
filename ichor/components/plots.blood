@@ -1,0 +1,474 @@
+/// Charts of more than one thing: lines over time, shares of a whole, amounts by name, prices,
+/// strengths and flows. Four things have a colour of their own, in one order, so that each keeps
+/// its colour from chart to chart. Whatever comes after them is gray: put it together as "Other".
+/// Every chart says its numbers under the pointer and to a screen reader.
+namespace ichor
+
+/// The colours of a chart. Side by side they stay apart for someone who cannot tell red from green,
+/// in the light and in the dark.
+pub const SERIES: [Hue; 4] = [.Blue, .Green, .Purple, .Orange]
+priv fn series_hue(i: u64) -> Hue { if i < SERIES.len() { SERIES[i] } else { .Gray } }
+
+/// One line of a [[line_chart]], with a value for each stop. `.None` leaves a gap.
+@derive(Eq)
+pub struct Series { name: str, values: Vec<Option<u64>> }
+
+/// The names of what is drawn, with the number each stands at.
+priv fn legend<Msg>(mut v: Page<Msg>, names: [str], numbers: [str], look: Look) {
+    raw_row(mut v, "legend", ui.Box { gap: XL }) { mut v =>
+        for i in 0..names.len() {
+            raw_row_ix(mut v, i, ui.Box { w: .Hug, gap: SM, align: .Center }) { mut v =>
+                draw_dot(mut v, "dot", MD, series_hue(i).mark(look))
+                draw_text(mut v, "t", names[i], .Caption, .Normal, look.muted(), look)
+                if numbers.len() > i { draw_text(mut v, "n", numbers[i], .Caption, .Semibold, look.ink(), look) }
+            }
+        }
+    }
+}
+
+/// One or more things over time, as lines. `filled` washes the room under them, for amounts that
+/// start at zero. The pointer picks a stop, and the names over the chart say where each line is.
+pub fn line_chart<Msg>(mut v: Page<Msg>, key: str, stops: [str], list: [Series], filled: bool = false) {
+    let look = v.look
+    let n = stops.len()
+    let most: u64 = 0
+    for s in list { for x in s.values { if x is .Some(c) { most = std.num.max<u64>(most, c) } } }
+    let (top, step) = chart_scale(most)
+    let small = look.font(.Micro, .Normal)
+    let side = std.f32.ceil(raw_measure_text(mut v, short_count(top), small)) + MD
+    let width = std.num.max<f32>(v.room - side, 1.0)
+    let slot = width / std.num.max<u64>(n, 1).to_f32()
+    let words: f32 = 0.0
+    for s in stops { words = std.num.max<f32>(words, raw_measure_text(mut v, s, small)) }
+    let every = chart_stride(slot, words)
+    raw_col(mut v, key, ui.Box { gap: SM }) { mut v =>
+        let plot = raw_scope_id(v).child("plot").child("stops")
+        let lit: Option<u64> = .None
+        for i in 0..n { if v.pose is .None { if raw_hover_within(mut v, plot.index(i)) { lit = .Some(i) } } else if v.pose == .Some(.Hover) && i == n / 2 { lit = .Some(i) } }
+        let at = lit ?? (if n > 0 { n - 1 } else { 0 })
+        let names: Vec<str> = []
+        let numbers: Vec<str> = []
+        for s in list { names.push(s.name.clone()); numbers.push(match value_at(s, at) { .Some(c) => short_count(c), .None => "Not counted" }) }
+        if list.len() > 1 { legend(mut v, names, numbers, look) }
+        raw_stack(mut v, "plot", ui.Box { h: .Fixed(CHART_HEAD + CHART_H + CHART_FOOT) }) { mut v =>
+            let reach = std.num.max<f32>(raw_spring(mut v, "reach", top.to_f32(), MODERATE), 1.0)
+            chart_lines(mut v, side, top, step, reach, look)
+            let ys: Vec<f32> = []
+            for k in 0..list.len() { for i in 0..n { ys.push(CHART_HEAD + CHART_H * (1.0 - raw_spring(mut v, "y${k}-${i}", (value_at(list[k], i) ?? 0).to_f32(), MODERATE) / reach)) } }
+            let faint = raw_style(mut v, ui.Style { font: small, color: .Some(look.muted()) })
+            if lit is .Some(i) {
+                let rule_at = side + slot * (i.to_f32() + 0.5)
+                let rule = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Press)) })
+                raw_row(mut v, "rule", ui.Box { h: .Fixed(CHART_HEAD + CHART_H), pad: ui.Insets { left: rule_at, top: CHART_HEAD, ..ui.Insets.zero() } }) { mut v => raw_decorative(mut v); raw_rect(mut v, "r", ui.Box { w: .Fixed(HAIR), h: .Fill, style: rule }) }
+            }
+            if filled {
+                let wash = raw_style(mut v, ui.Style { opacity: 0.12 })
+                raw_stack(mut v, "wash", ui.Box { pad: ui.Insets { left: side, ..ui.Insets.zero() } }) { mut v =>
+                    raw_decorative(mut v)
+                    // One canvas holds 128 triangles, so a long line takes several.
+                    for part in 0..=(list.len() * n / 60) { raw_canvas_styled(mut v, "c${part}", ui.Size { w: width, h: CHART_HEAD + CHART_H }, wash) { mut c =>
+                        for k in 0..list.len() { for i in 1..n { if (k * n + i) / 60 == part && both(list[k], i) { fill_under(mut c, slot * (i.to_f32() - 0.5), ys[k * n + i - 1], slot * (i.to_f32() + 0.5), ys[k * n + i], CHART_HEAD + CHART_H, series_hue(k).mark(look)) } } }
+                    } }
+                }
+            }
+            raw_stack(mut v, "lines", ui.Box { pad: ui.Insets { left: side, ..ui.Insets.zero() } }) { mut v =>
+                raw_decorative(mut v)
+                for part in 0..=(list.len() * n / 200) { raw_canvas_static(mut v, "c${part}", ui.Size { w: width, h: CHART_HEAD + CHART_H }) { mut c =>
+                    for k in 0..list.len() {
+                        let pen = ui.canvas.StrokeStyle { width: XXS, ink: series_hue(k).mark(look), caps: ui.CAP_ROUND }
+                        for i in 1..n { if (k * n + i) / 200 == part && both(list[k], i) { c.line(ui.canvas.Pt.new(slot * (i.to_f32() - 0.5), ys[k * n + i - 1]), ui.canvas.Pt.new(slot * (i.to_f32() + 0.5), ys[k * n + i]), pen) } }
+                        // A stop with a gap on both sides has no line, so it is a dot.
+                        for i in 0..n { if (k * n + i) / 200 == part && value_at(list[k], i) is .Some(_) && !both(list[k], i) && !both(list[k], i + 1) { spot(mut c, slot * (i.to_f32() + 0.5), ys[k * n + i], XS, pen.ink) } }
+                    }
+                } }
+                raw_canvas_static(mut v, "ends", ui.Size { w: width, h: CHART_HEAD + CHART_H }) { mut c =>
+                    for k in 0..list.len() {
+                        if value_at(list[k], at) is .None { continue }
+                        spot(mut c, slot * (at.to_f32() + 0.5), ys[k * n + at], LG, look.surface())
+                        spot(mut c, slot * (at.to_f32() + 0.5), ys[k * n + at], MD, series_hue(k).mark(look))
+                    }
+                }
+            }
+            for i in 0..n { if i % every == 0 { chart_words(mut v, "foot", i, stops[i], side + slot * (i.to_f32() + 0.5), side + width, CHART_HEAD + CHART_H + XS, faint, small) } }
+            raw_row(mut v, "stops", ui.Box { h: .Fill, pad: ui.Insets { left: side, ..ui.Insets.zero() } }) { mut v =>
+                for i in 0..n {
+                    raw_col_ix(mut v, i, ui.Box { w: .Fixed(slot), h: .Fill }) { mut v => raw_describe(mut v, 0, stop_words(stops[i], list, i)) }
+                    feel(mut v)
+                }
+            }
+            let tip: Option<Tip> = .None
+            if lit is .Some(i) {
+                let high = CHART_HEAD + CHART_H
+                for k in 0..list.len() { if value_at(list[k], i) is .Some(_) { high = std.num.min<f32>(high, ys[k * n + i]) } }
+                let said = if list.len() == 1 { stop_words(stops[i], list, i) } else { stops[i].clone() }
+                let half = tip_width(mut v, said, "", look.float()) * 0.5
+                let mid = std.num.max<f32>(std.num.min<f32>(side + slot * (i.to_f32() + 0.5), side + width - half), half)
+                tip = .Some(Tip { at: ui.Rect.new(mid, high - SM, 0.0, XS), text: move said, ix: i })
+            }
+            shared_tip(mut v, tip, true, look)
+        }
+    }
+}
+
+priv fn value_at(s: Series, i: u64) -> Option<u64> { if i < s.values.len() { s.values[i] } else { .None } }
+/// Whether the line of `s` runs from stop `i - 1` to stop `i`.
+priv fn both(s: Series, i: u64) -> bool { i > 0 && value_at(s, i - 1) is .Some(_) && value_at(s, i) is .Some(_) }
+
+/// "Tuesday: Reads 120, Writes 48".
+priv fn stop_words(stop: str, list: [Series], i: u64) -> str {
+    let out = "${stop}: "
+    for k in 0..list.len() {
+        if k > 0 { out.push(", ") }
+        let n = match value_at(list[k], i) { .Some(c) => short_count(c), .None => "not counted" }
+        out.push(if list.len() == 1 { move n } else { "${list[k].name} ${n}" })
+    }
+    out
+}
+
+priv fn spot(mut c: ui.canvas.Ctx, x: f32, y: f32, size: f32, ink: ui.Color) { c.line(ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(x + 0.02, y), ui.canvas.StrokeStyle { width: size, ink, caps: ui.CAP_ROUND }) }
+
+/// The room between a slope and the line `foot` under it.
+priv fn fill_under(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, foot: f32, ink: ui.Color) {
+    c.tri_solid(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x1, foot), ink, 0u32)
+    c.tri_solid(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, foot), ui.canvas.Pt.new(x0, foot), ink, 0u32)
+}
+
+/// The last few values of one thing, small enough for a row or a card. `name` says what it is.
+pub fn spark<Msg>(mut v: Page<Msg>, key: str, name: str, values: [u64], hue: Hue = .Blue) {
+    let look = v.look
+    let n = values.len()
+    let most: u64 = 1
+    for x in values { most = std.num.max<u64>(most, x) }
+    let step = (Span.Xxs.pt() - MD) / std.num.max<u64>(n, 2).to_f32()
+    raw_canvas_static(mut v, key, ui.Size { w: Span.Xxs.pt(), h: XXL }) { mut c =>
+        for i in 0..n {
+            let x = XS + step * (i.to_f32() + 0.5)
+            let y = XS + XL * (1.0 - values[i].to_f32() / most.to_f32())
+            if i > 0 { c.line(ui.canvas.Pt.new(x - step, XS + XL * (1.0 - values[i - 1].to_f32() / most.to_f32())), ui.canvas.Pt.new(x, y), ui.canvas.StrokeStyle { width: 1.5, ink: look.tint(.Bold), caps: ui.CAP_ROUND }) }
+            if i + 1 == n { spot(mut c, x, y, SM, hue.mark(look)) }
+        }
+    }
+    raw_describe(mut v, 0, if n > 0 { "${name}: ${short_count(values[n - 1])} now, ${short_count(most)} at most" } else { "${name}: nothing counted" })
+}
+
+/// One part of a whole, or one row of a [[bar_list]].
+@derive(Eq)
+pub struct Slice { name: str, count: u64 }
+
+/// How a whole is shared, for two to five parts. Its rows say every number, and resting on one
+/// lights its part of the ring. `what` names the whole.
+pub fn donut_chart<Msg>(mut v: Page<Msg>, key: str, what: str, list: [Slice]) {
+    let look = v.look
+    let total: u64 = 0
+    for s in list { total += s.count }
+    let size: f32 = 136.0
+    let width = std.num.min<f32>(v.room - size - XXL, Span.Md.pt())
+    raw_row(mut v, key, ui.Box { gap: XXL, align: .Center }) { mut v =>
+        let rows = raw_scope_id(v).child("rows")
+        let lit: Option<u64> = .None
+        for i in 0..list.len() { if raw_hover_within(mut v, rows.index(i)) && (v.pose is .None || i == 1) { lit = .Some(i) } }
+        raw_stack(mut v, "ring", ui.Box.fixed(size, size)) { mut v =>
+            let ends: Vec<f32> = []
+            let wide: Vec<f32> = []
+            let sum: u64 = 0
+            for i in 0..list.len() {
+                sum += list[i].count
+                ends.push(raw_spring(mut v, "end${i}", if total > 0 { sum.to_f32() / total.to_f32() } else { 0.0 }, SLOW))
+                wide.push(raw_spring(mut v, "wide${i}", if lit == .Some(i) { XL + XS } else { XL }, FAST))
+            }
+            raw_canvas_static(mut v, "c", ui.Size { w: size, h: size }) { mut c =>
+                let mid = ui.canvas.Pt.new(size * 0.5, size * 0.5)
+                let r = size * 0.5 - XL * 0.5 - XXS
+                if total == 0 { c.arc(mid, r, 0.0, ui.motion.TAU, ui.canvas.StrokeStyle { width: XL, ink: look.tint(.Field) }) }
+                let from: f32 = 0.0
+                // Two points of surface between the parts.
+                let gap = if list.len() > 1 { 1.0 / r } else { 0.0 }
+                for i in 0..list.len() {
+                    let (a, b) = (from * ui.motion.TAU + gap, ends[i] * ui.motion.TAU - gap)
+                    if b > a { let quarter = ui.motion.TAU * 0.25; c.arc(mid, r, a - quarter, b - quarter, ui.canvas.StrokeStyle { width: wide[i], ink: series_hue(i).mark(look) }) }
+                    from = ends[i]
+                }
+            }
+            raw_col(mut v, "mid", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                raw_decorative(mut v)
+                let shown = if lit is .Some(i) { list[i].count } else { total }
+                draw_text(mut v, "n", short_count(shown), .Title, .Semibold, look.ink(), look)
+                draw_text(mut v, "t", if lit is .Some(i) { percent(shown.to_f32() / std.num.max<u64>(total, 1).to_f32()) } else { what.clone() }, .Caption, .Normal, look.muted(), look)
+            }
+        }
+        raw_describe(mut v, 0, "${short_count(total)} ${what}")
+        raw_col(mut v, "rows", ui.Box { w: .Fixed(width) }) { mut v =>
+            for i in 0..list.len() {
+                raw_stack_ix(mut v, i, ui.Box { h: .Fixed(LINE_H) }) { mut v =>
+                    glide(mut v, "lit", lit == .Some(i), ui.Rect.new(0.0, 0.0, width, LINE_H), R_SM, look.hover(), FAST)
+                    raw_row(mut v, "face", ui.Box { h: .Fill, gap: MD, align: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+                        draw_dot(mut v, "dot", MD, series_hue(i).mark(look))
+                        cut_line(mut v, "t", list[i].name, .Body, .Normal, look.ink(), width - 140.0, look)
+                        raw_space(mut v)
+                        draw_text(mut v, "n", short_count(list[i].count), .Body, .Semibold, look.ink(), look)
+                        raw_row(mut v, "p", ui.Box { w: .Fixed(XXXL), justify: .End }) { mut v => draw_text(mut v, "t", percent(list[i].count.to_f32() / std.num.max<u64>(total, 1).to_f32()), .Caption, .Normal, look.muted(), look) }
+                    }
+                }
+                feel(mut v)
+            }
+        }
+    }
+}
+
+pub fn slice_id(chart: Id, i: u64) -> Id { chart.child("rows").index(i) }
+
+/// Amounts by name, the longest bar for the highest. Put the list in the order that matters.
+pub fn bar_list<Msg>(mut v: Page<Msg>, key: str, list: [Slice], hue: Hue = .Blue) {
+    let look = v.look
+    let width = v.room
+    let (most, names, numbers): (u64, f32, f32) = (1, 0.0, 0.0)
+    for s in list {
+        most = std.num.max<u64>(most, s.count)
+        names = std.num.max<f32>(names, words_w(mut v, s.name, .Body, .Normal, look))
+        numbers = std.num.max<f32>(numbers, words_w(mut v, short_count(s.count), .Body, .Semibold, look))
+    }
+    names = std.num.min<f32>(names, width * 0.4)
+    let room = std.num.max<f32>(width - names - numbers - LG * 2.0, XXS)
+    raw_col(mut v, key, ui.Box {}) { mut v =>
+        for i in 0..list.len() {
+            raw_row_ix(mut v, i, ui.Box { h: .Fixed(LINE_H), gap: LG, align: .Center }) { mut v =>
+                raw_row(mut v, "name", ui.Box { w: .Fixed(names) }) { mut v => cut_line(mut v, "t", list[i].name, .Body, .Normal, look.ink(), names, look) }
+                let long = std.num.max<f32>(raw_spring(mut v, "long", list[i].count.to_f32() / most.to_f32(), MODERATE) * room, if list[i].count > 0 { XXS } else { 0.0 })
+                let round = std.num.min<f32>(R_XS, long * 0.5)
+                let face = raw_style(mut v, ui.Style { bg: .Some(hue.mark(look)), radii: .Some(ui.CornerRadii { tl: 0.0, tr: round, br: round, bl: 0.0 }) })
+                raw_rect(mut v, "bar", ui.Box { style: face, ..ui.Box.fixed(long, XL) })
+                draw_text(mut v, "n", short_count(list[i].count), .Body, .Semibold, look.ink(), look)
+            }
+        }
+    }
+}
+
+/// What a price did in one stretch of time.
+@derive(Copy, Eq)
+pub struct Candle { open: f32, high: f32, low: f32, close: f32 }
+
+/// The bottom of a scale for `lo` to `hi`, and its step: round numbers, three to five of them.
+priv fn price_scale(lo: f32, hi: f32) -> (f32, f32, u64) {
+    let span = std.num.max<f32>(hi - lo, 0.01)
+    let ten: f32 = 0.001
+    loop {
+        for k in [1.0f32, 2.0, 5.0] {
+            let step = k * ten
+            let from = std.f32.floor(lo / step) * step
+            let n = std.f32.ceil((hi - from) / step).to_u64()
+            if step * 5.0 >= span && n <= 5 { return (from, step, std.num.max<u64>(n, 1)) }
+        }
+        ten *= 10.0
+    }
+}
+
+/// Prices over time: the thick part runs from the first price to the last, the thin one from the
+/// lowest to the highest. Green rose and red fell, and the bubble says it in words.
+pub fn candle_chart<Msg>(mut v: Page<Msg>, key: str, stops: [str], list: [Candle], digits: u64 = 2) {
+    let look = v.look
+    let n = list.len()
+    if n == 0 { nothing(mut v, "No prices yet", look); return }
+    let (lo, hi) = (list[0].low, list[0].high)
+    for c in list { lo = std.num.min<f32>(lo, c.low); hi = std.num.max<f32>(hi, c.high) }
+    let (from, step, steps) = price_scale(lo, hi)
+    let small = look.font(.Micro, .Normal)
+    let price: Vec<str> = []
+    let side: f32 = 0.0
+    for i in 0..=steps { let s = fixed((from + step * i.to_f32()).to_f64(), if step >= 1.0 { 0 } else { digits }); side = std.num.max<f32>(side, std.f32.ceil(raw_measure_text(mut v, s, small)) + MD); price.push(move s) }
+    let width = std.num.max<f32>(v.room - side, 1.0)
+    let slot = width / n.to_f32()
+    let thick = std.num.max<f32>(std.num.min<f32>(LG, std.f32.floor(slot * 0.6)), 1.0)
+    let words: f32 = 0.0
+    for s in stops { words = std.num.max<f32>(words, raw_measure_text(mut v, s, small)) }
+    let every = chart_stride(slot, words)
+    let reach = step * steps.to_f32()
+    let up = Hue.Green.mark(look)
+    let down = Hue.Red.mark(look)
+    raw_stack(mut v, key, ui.Box { h: .Fixed(CHART_HEAD + CHART_H * 1.5 + CHART_FOOT) }) { mut v =>
+        let tall = CHART_H * 1.5
+        let faint = raw_style(mut v, ui.Style { font: small, color: .Some(look.muted()) })
+        for i in 0..=steps { chart_line(mut v, i, side, CHART_HEAD + tall * (1.0 - i.to_f32() / steps.to_f32()), price[i], faint, look) }
+        let all = raw_scope_id(v).child("stops")
+        let lit: Option<u64> = .None
+        for i in 0..n { if raw_hover_within(mut v, all.index(i)) && (v.pose is .None || i == n / 2) { lit = .Some(i) } }
+        raw_stack(mut v, "candles", ui.Box { pad: ui.Insets { left: side, ..ui.Insets.zero() } }) { mut v =>
+            raw_decorative(mut v)
+            for part in 0..=(n / 100) { raw_canvas_static(mut v, "c${part}", ui.Size { w: width, h: CHART_HEAD + tall }) { mut c =>
+                for i in part * 100..std.num.min<u64>(n, part * 100 + 100) {
+                    let k = list[i]
+                    let x = std.f32.floor(slot * (i.to_f32() + 0.5)) + 0.5
+                    let ink = if k.close >= k.open { up } else { down }
+                    let (a, b) = (std.num.max<f32>(k.open, k.close), std.num.min<f32>(k.open, k.close))
+                    let (top, foot) = (CHART_HEAD + tall * (1.0 - (a - from) / reach), CHART_HEAD + tall * (1.0 - (b - from) / reach))
+                    c.line(ui.canvas.Pt.new(x, CHART_HEAD + tall * (1.0 - (k.high - from) / reach)), ui.canvas.Pt.new(x, CHART_HEAD + tall * (1.0 - (k.low - from) / reach)), ui.canvas.StrokeStyle { width: HAIR, ink })
+                    c.line(ui.canvas.Pt.new(x, top), ui.canvas.Pt.new(x, std.num.max<f32>(foot, top + XXS)), ui.canvas.StrokeStyle { width: thick, ink })
+                }
+            } }
+        }
+        for i in 0..std.num.min<u64>(n, stops.len()) { if i % every == 0 { chart_words(mut v, "foot", i, stops[i], side + slot * (i.to_f32() + 0.5), side + width, CHART_HEAD + tall + XS, faint, small) } }
+        raw_row(mut v, "stops", ui.Box { h: .Fill, pad: ui.Insets { left: side, ..ui.Insets.zero() } }) { mut v =>
+            for i in 0..n { raw_col_ix(mut v, i, ui.Box { w: .Fixed(slot), h: .Fill }) { mut v => raw_describe(mut v, 0, candle_words(stops, list, i, digits)) }; feel(mut v) }
+        }
+        let tip: Option<Tip> = .None
+        if lit is .Some(i) {
+            let said = candle_words(stops, list, i, digits)
+            let half = tip_width(mut v, said, "", look.float()) * 0.5
+            let mid = std.num.max<f32>(std.num.min<f32>(side + slot * (i.to_f32() + 0.5), side + width - half), half)
+            tip = .Some(Tip { at: ui.Rect.new(mid, CHART_HEAD + tall * (1.0 - (list[i].high - from) / reach), 0.0, XS), text: move said, ix: i })
+        }
+        shared_tip(mut v, tip, true, look)
+    }
+}
+
+/// "Tue: rose from 12.40 to 13.10, between 12.10 and 13.30".
+priv fn candle_words(stops: [str], list: [Candle], i: u64, digits: u64) -> str {
+    let k = list[i]
+    let say = if k.close > k.open { "rose" } else if k.close < k.open { "fell" } else { "stayed" }
+    let when = if i < stops.len() { stops[i].clone() } else { "" }
+    "${when}: ${say} from ${fixed(k.open.to_f64(), digits)} to ${fixed(k.close.to_f64(), digits)}, between ${fixed(k.low.to_f64(), digits)} and ${fixed(k.high.to_f64(), digits)}"
+}
+
+/// One shape of a [[radar_chart]], from 0 to 1 on each side.
+@derive(Eq)
+pub struct RadarShape { name: str, values: Vec<f32> }
+
+/// How strong something is on each of three to eight sides, for one or two things to compare.
+pub fn radar_chart<Msg>(mut v: Page<Msg>, key: str, sides: [str], list: [RadarShape]) {
+    let look = v.look
+    let n = sides.len()
+    let r: f32 = 88.0
+    let (w, h) = (Span.Lg.pt(), r * 2.0 + XXXL * 2.0)
+    let mid = ui.canvas.Pt.new(w * 0.5, h * 0.5)
+    raw_col(mut v, key, ui.Box { w: .Fixed(w), gap: SM }) { mut v =>
+        let names: Vec<str> = []
+        for s in list { names.push(s.name.clone()) }
+        if list.len() > 1 { legend(mut v, names, [], look) }
+        raw_stack(mut v, "plot", ui.Box.fixed(w, h)) { mut v =>
+            let far: Vec<f32> = []
+            for k in 0..list.len() { for i in 0..n { far.push(raw_spring(mut v, "r${k}-${i}", ui.clamp01(if i < list[k].values.len() { list[k].values[i] } else { 0.0 }), MODERATE) * r) } }
+            raw_canvas_static(mut v, "net", ui.Size { w, h }) { mut c =>
+                for ring in 1..=3u64 { for i in 0..n { c.line(around(mid, r * ring.to_f32() / 3.0, i, n), around(mid, r * ring.to_f32() / 3.0, i + 1, n), ui.canvas.StrokeStyle { width: HAIR, ink: look.tint(if ring == 3 { .Well } else { .Field }) }) } }
+                for i in 0..n { c.line(mid, around(mid, r, i, n), ui.canvas.StrokeStyle { width: HAIR, ink: look.tint(.Field) }) }
+            }
+            let wash = raw_style(mut v, ui.Style { opacity: 0.16 })
+            raw_canvas_styled(mut v, "wash", ui.Size { w, h }, wash) { mut c =>
+                for k in 0..list.len() { for i in 0..n { c.tri_solid(mid, around(mid, far[k * n + i], i, n), around(mid, far[k * n + (i + 1) % n], i + 1, n), series_hue(k).mark(look), 0u32) } }
+            }
+            raw_canvas_static(mut v, "lines", ui.Size { w, h }) { mut c =>
+                for k in 0..list.len() {
+                    let ink = series_hue(k).mark(look)
+                    for i in 0..n { c.line(around(mid, far[k * n + i], i, n), around(mid, far[k * n + (i + 1) % n], i + 1, n), ui.canvas.StrokeStyle { width: XXS, ink, caps: ui.CAP_ROUND }) }
+                    for i in 0..n { let p = around(mid, far[k * n + i], i, n); spot(mut c, p.x, p.y, SM, ink) }
+                }
+            }
+            for i in 0..n {
+                let p = around(mid, r + XL, i, n)
+                let wide = words_w(mut v, sides[i], .Caption, .Normal, look)
+                // Words beside the net start or end at it, and those over and under it stand centred.
+                let x = if p.x > mid.x + XS { p.x - XS } else if p.x < mid.x - XS { p.x - wide + XS } else { p.x - wide * 0.5 }
+                raw_row_at(mut v, "side", i, ui.Box { pad: ui.Insets { left: std.num.max<f32>(x, 0.0), top: p.y - MD, ..ui.Insets.zero() } }) { mut v => draw_text(mut v, "t", sides[i], .Caption, .Normal, look.muted(), look) }
+                let said = "${sides[i]}: "
+                for k in 0..list.len() { if k > 0 { said.push(", ") }; said.push("${list[k].name} ${percent(if i < list[k].values.len() { list[k].values[i] } else { 0.0 })}") }
+                raw_describe(mut v, 0, said)
+            }
+        }
+    }
+}
+
+/// Side `i` of `n`, `r` from the middle, the first one straight up.
+priv fn around(mid: ui.canvas.Pt, r: f32, i: u64, n: u64) -> ui.canvas.Pt {
+    let turn = ui.motion.TAU * ((i % n).to_f32() / n.to_f32() - 0.25)
+    ui.canvas.Pt.new(mid.x + std.f32.cos(turn) * r, mid.y + std.f32.sin(turn) * r)
+}
+
+/// A place in a [[flow_chart]]. `step` is its column, from 0.
+@derive(Eq)
+pub struct FlowPlace { name: str, step: u64 }
+
+/// So much goes from one place to another, by their place in the list.
+@derive(Copy, Eq)
+pub struct FlowPart { from: u64, to: u64, count: u64 }
+
+priv const FLOW_H: f32 = 200.0
+
+/// Where an amount goes, from left to right. A band is as thick as what it carries, and has the
+/// colour of the place it began at. Resting on a place lights the bands that touch it.
+pub fn flow_chart<Msg>(mut v: Page<Msg>, key: str, places: [FlowPlace], parts: [FlowPart]) {
+    let look = v.look
+    let width = v.room
+    let n = places.len()
+    let steps: u64 = 0
+    for p in places { steps = std.num.max<u64>(steps, p.step) }
+    // What stands at a place is the most of what comes in and what goes out.
+    let sizes: Vec<u64> = []
+    for i in 0..n { let (into, out): (u64, u64) = (0, 0); for l in parts { if l.to == i { into += l.count }; if l.from == i { out += l.count } }; sizes.push(std.num.max<u64>(into, out)) }
+    let scale: f32 = 1_000_000.0
+    for s in 0..=steps {
+        let (sum, k): (u64, u64) = (0, 0)
+        for i in 0..n { if places[i].step == s { sum += sizes[i]; k += 1 } }
+        if sum > 0 { scale = std.num.min<f32>(scale, (FLOW_H - LG * (k - 1).to_f32()) / sum.to_f32()) }
+    }
+    let tops: Vec<f32> = []
+    for i in 0..n {
+        let y: f32 = 0.0
+        for k in 0..i { if places[k].step == places[i].step { y += sizes[k].to_f32() * scale + LG } }
+        tops.push(y)
+    }
+    // Colours follow the places that something starts from.
+    let hues: Vec<Hue> = []
+    let first: u64 = 0
+    for i in 0..n { hues.push(if places[i].step == 0 { first += 1; series_hue(first - 1) } else { .Gray }) }
+    let gap = if steps > 0 { (width - MD) / steps.to_f32() } else { 0.0 }
+    raw_stack(mut v, key, ui.Box { h: .Fixed(FLOW_H) }) { mut v =>
+        let scope = raw_scope_id(v)
+        let lit: Option<u64> = .None
+        for i in 0..n { if raw_hover_within(mut v, scope.child("place").index(i)) && (v.pose is .None || i == 0) { lit = .Some(i) } }
+        let (gone, come): (Vec<f32>, Vec<f32>) = ([], [])
+        for _ in 0..n { gone.push(0.0); come.push(0.0) }
+        for k in 0..parts.len() {
+            let l = parts[k]
+            let thick = l.count.to_f32() * scale
+            let (y0, y1) = (tops[l.from] + gone[l.from], tops[l.to] + come[l.to])
+            gone[l.from] += thick
+            come[l.to] += thick
+            let (x0, x1) = (gap * places[l.from].step.to_f32() + MD + XXS, gap * places[l.to].step.to_f32() - XXS)
+            let near = lit is .None || lit == .Some(l.from) || lit == .Some(l.to)
+            let wash = raw_style(mut v, ui.Style { opacity: raw_spring(mut v, "band${k}", if !near { 0.12 } else if lit is .Some(_) { 0.6 } else { 0.22 }, FAST) })
+            let ink = hues[l.from].mark(look)
+            raw_canvas_styled(mut v, "part-${k}", ui.Size { w: width, h: FLOW_H }, wash) { mut c =>
+                for t in 0..24u64 {
+                    let (a, b) = (t.to_f32() / 24.0, (t + 1).to_f32() / 24.0)
+                    let (ya, yb) = (y0 + (y1 - y0) * a * a * (3.0 - 2.0 * a), y0 + (y1 - y0) * b * b * (3.0 - 2.0 * b))
+                    let (xa, xb) = (x0 + (x1 - x0) * a, x0 + (x1 - x0) * b)
+                    c.tri_solid(ui.canvas.Pt.new(xa, ya), ui.canvas.Pt.new(xb, yb), ui.canvas.Pt.new(xb, yb + thick), ink, 0u32)
+                    c.tri_solid(ui.canvas.Pt.new(xa, ya), ui.canvas.Pt.new(xb, yb + thick), ui.canvas.Pt.new(xa, ya + thick), ink, 0u32)
+                }
+            }
+            raw_decorative(mut v)
+        }
+        for i in 0..n {
+            let p: view FlowPlace = places[i]
+            let tall = std.num.max<f32>(sizes[i].to_f32() * scale, XXS)
+            let end = p.step == steps
+            let words = words_w(mut v, p.name, .Caption, .Semibold, look) + words_w(mut v, short_count(sizes[i]), .Caption, .Normal, look) + XS
+            let x = gap * p.step.to_f32()
+            let left = if end { x - MD - words } else { x }
+            raw_row_at(mut v, "place", i, ui.Box { h: .Fixed(tops[i] + tall), pad: ui.Insets { left, top: tops[i], ..ui.Insets.zero() } }) { mut v =>
+                raw_row(mut v, "in", ui.Box { w: .Hug, h: .Fixed(tall), gap: MD, align: .Center }) { mut v =>
+                    if end { flow_name(mut v, p.name, sizes[i], look) }
+                    let face = raw_style(mut v, ui.Style { bg: .Some(hues[i].mark(look)), radius: XXS })
+                    raw_rect(mut v, "r", ui.Box { style: face, ..ui.Box.fixed(MD, tall) })
+                    if !end { flow_name(mut v, p.name, sizes[i], look) }
+                }
+                feel(mut v)
+            }
+        }
+    }
+}
+
+priv fn flow_name<Msg>(mut v: Page<Msg>, name: str, count: u64, look: Look) {
+    raw_row(mut v, "name", ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v =>
+        draw_text(mut v, "t", name, .Caption, .Semibold, look.ink(), look)
+        draw_text(mut v, "n", short_count(count), .Caption, .Normal, look.muted(), look)
+    }
+}

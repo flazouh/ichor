@@ -1,0 +1,79 @@
+/// Drives the pages of accounts, connectors, machines, themes and shortcuts.
+namespace gallery
+
+test "an account is added with a key" {
+    let h = stage(.AddAccount)
+    let add = demo(.AddAccount).child("add")
+    h.app.state.d.pref.adding = adding("API key")
+    h.redraw()
+    h.click(add.child("acts").child("paste").child("hit"))
+    assert h.app.state.d.pref.adding.secret.text != ""
+    h.click(add.child("acts").child("check").child("hit"))
+    assert h.app.state.d.pref.adding.at is .Done
+}
+
+test "a rule changes one tool, and the first row changes all that write" {
+    let h = stage(.ConnectorPage)
+    let page = demo(.ConnectorPage).child("page")
+    h.click(ichor.rule_id(page, 0, 2))
+    assert h.app.state.d.pref.grants.can[0].rule is .Off
+    h.click(ichor.rule_all_id(page, 0))
+    assert h.app.state.d.pref.grants.can[1].rule is .Allow && h.app.state.d.pref.grants.can[2].rule is .Allow
+    assert h.app.state.d.pref.grants.can[0].rule is .Off
+}
+
+test "an address of a server is looked at before it is used" {
+    assert ichor.ServerDraft { address: "http://work.example.org", tried: true }.wrong() != ""
+    assert ichor.ServerDraft { address: "https://work.example.org/mcp", tried: true }.wrong() == ""
+}
+
+test "a machine is picked from the list" {
+    let h = stage(.MachinePicker)
+    let pick = demo(.MachinePicker).child("pick")
+    h.app.state.d.pref.machines.apply(.Toggle)
+    h.redraw()
+    h.settle()
+    h.click(ichor.machine_pick(pick, 1))
+    assert h.app.state.d.pref.machine == 1 && !h.app.state.d.pref.machines.open
+}
+
+test "a shortcut that is taken asks, and moves when told to" {
+    let h = stage(.Keymap)
+    let map = demo(.Keymap).child("map")
+    h.click(ichor.keymap_row(map, 3))
+    h.press("mod+s")
+    assert h.app.state.d.pref.keys.clash == .Some(2)
+    h.click(map.child("clash").child("row").child("move").child("hit"))
+    assert h.app.state.d.pref.keys.list[3].combo == "mod+s" && h.app.state.d.pref.keys.list[2].combo == ""
+}
+
+test "a letter alone is refused, and escape keeps the shortcut before" {
+    let h = stage(.Keymap)
+    let map = demo(.Keymap).child("map")
+    h.click(ichor.keymap_row(map, 0))
+    h.press("k")
+    assert h.app.state.d.pref.keys.next.plain
+    h.press("esc")
+    assert h.app.state.d.pref.keys.at is .None && h.app.state.d.pref.keys.list[0].combo == "mod+o"
+}
+
+test "a command is found by pressing its shortcut" {
+    let h = stage(.Keymap)
+    h.click(demo(.Keymap).child("map").child("top").child("way").child("hit"))
+    h.press("mod+f")
+    let k: view ichor.Keymap = h.app.state.d.pref.keys
+    assert k.shows(k.list[4]) && !k.shows(k.list[5])
+}
+
+test "the last group of a recovery key is asked back" {
+    let h = stage(.PasskeyCard)
+    let done = demo(.PasskeyCard).child("card").child("acts").child("done").child("hit")
+    h.app.state.d.pref.lock = .Last { text: "6WF3J", wrong: false }
+    h.redraw()
+    h.click(done)
+    assert h.app.state.d.pref.lock is .Last { wrong: true, .. }
+    h.app.state.d.pref.lock = .Last { text: "6WF3K", wrong: false }
+    h.redraw()
+    h.click(done)
+    assert h.app.state.d.pref.lock is .Make
+}

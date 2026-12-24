@@ -1,0 +1,110 @@
+/// Settings as a whole: the pages at the side, a search over all of them, and one page in groups.
+namespace ichor
+
+/// One setting the search can find: its name, and the page it stands on.
+@derive(Eq)
+pub struct SettingSpot { label: str, page: u64 }
+
+/// Which page of a [[settings_view]] is open, and what is looked for.
+@derive(Eq)
+pub struct SettingsState {
+    page: u64 = 0
+    query: str = ""
+    /// The setting the search went to, which stands out until `turn` changes or its time is over.
+    shown: Option<u64> = .None
+    turn: u64 = 0
+}
+
+@derive(Eq)
+pub enum SettingsEvent {
+    Page { i: u64 }
+    Type { text: str }
+    /// Go to setting `i` of the list. Send `.Rest` with the new `turn` two seconds later.
+    Show { i: u64 }
+    Rest { turn: u64 }
+}
+
+pub fn SettingsState.apply(mut s: SettingsState, ev: SettingsEvent, spots: [SettingSpot]) {
+    match ev {
+        .Page { i } => { s.page = i; s.query = ""; s.shown = .None }
+        .Type { text: t } => s.query = t.clone()
+        .Show { i } => if i < spots.len() { s.page = spots[i].page; s.query = ""; s.shown = .Some(i); s.turn += 1 }
+        .Rest { turn } => if turn == s.turn { s.shown = .None }
+    }
+}
+
+/// The settings of an app: a search and the pages at the side, and the open page beside them. While
+/// something is typed the side lists the settings that match, each with its page, and picking one goes
+/// there. Fill `body` with a [[group_box]] for each group, and in it a [[setting_spot]] around each
+/// [[setting_row]].
+/// Give `body` a call to a function of yours: it cannot hold blocks of its own.
+pub fn settings_view<Msg>(mut v: Page<Msg>, key: str, pages: [SideItem], spots: [SettingSpot], s: SettingsState, send: |move SettingsEvent| -> Msg, body: |mut Page<Msg>| -> ()) {
+    let g = settings_side(mut v, key, pages, spots, s, send)
+    let had = v.room
+    v.room = v.room - SIDE - XXL * 2.0
+    let inner = raw_open_col(mut v, "page-${s.page}", ui.Box { gap: XL, pad: ui.Insets.all(XXL) })
+    draw_text(mut v, "title", if s.page < pages.len() { pages[s.page].label } else { "" }, .Title, .Semibold, v.look.ink(), v.look)
+    body(mut v)
+    raw_end(mut v, move inner)
+    v.room = had
+    raw_end(mut v, move g)
+}
+
+/// A page of a [[settings_view]] at its side, and found setting `r` while something is typed.
+pub fn settings_page(id: Id, i: u64) -> Id { side_id(id.child("side").child("in").child("pages"), i) }
+pub fn settings_found(id: Id, r: u64) -> Id { id.child("side").child("in").child("found").index(r).child("hit") }
+
+priv fn settings_side<Msg>(mut v: Page<Msg>, key: str, pages: [SideItem], spots: [SettingSpot], s: SettingsState, send: |move SettingsEvent| -> Msg) -> ui.Group {
+    let look = v.look
+    let g = raw_open_row(mut v, key, ui.Box {})
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.hover()), radius: R_XL })
+    raw_col(mut v, "side", ui.Box { w: .Fixed(SIDE), h: .Fill }) { mut v =>
+        raw_col(mut v, "in", ui.Box { h: .Fill, gap: MD, style: st, pad: ui.Insets.all(LG) }) { mut v =>
+            raw_standing(mut v, look.on_strip(), SIDE - LG * 2.0) { mut v =>
+                input_search(mut v, "search", "Search the settings", .Search, "Search", s.query, { move t => send(.Type { text: move t }) })
+                if s.query == "" { side_nav(mut v, "pages", pages, s.page, { i => send(.Page { i }) }) } else { found_settings(mut v, pages, spots, s.query, send) }
+            }
+        }
+    }
+    move g
+}
+
+priv fn found_settings<Msg>(mut v: Page<Msg>, pages: [SideItem], spots: [SettingSpot], query: str, send: |move SettingsEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    raw_col(mut v, "found", ui.Box {}) { mut v =>
+        let r: u64 = 0
+        for i in 0..spots.len() {
+            if !matches(spots[i].label, query) { continue }
+            raw_stack_ix(mut v, r, ui.Box { h: .Fixed(40.0) }) { mut v =>
+                let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+                surface(mut v, width, 40.0, R_MD, if warm { look.hover() } else { ui.Color.clear() }, look.selected())
+                hit(mut v, spots[i].label, R_MD, send(.Show { i }))
+                raw_col(mut v, "face", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+                    raw_decorative(mut v)
+                    cut_line(mut v, "t", spots[i].label, .Body, .Normal, look.ink(), width - MD * 2.0, look)
+                    if spots[i].page < pages.len() { cut_line(mut v, "p", pages[spots[i].page].label, .Caption, .Normal, look.muted(), width - MD * 2.0, look) }
+                }
+            }
+            r += 1
+        }
+        if r == 0 { nothing(mut v, "Nothing matches", look) }
+    }
+}
+
+/// A place in a page of settings that the search can go to. It lights up while `on`, so that the eye
+/// finds it.
+@inline
+pub fn setting_spot<Msg>(mut v: Page<Msg>, key: str, on: bool, body: |mut Page<Msg>| -> ()) {
+    let look = v.look
+    let lit = raw_style(mut v, ui.Style { bg: .Some(look.selected()), radius: R_MD, opacity: if on { 1.0 } else { 0.0 }, transition: .Curve(SLOW.enter) })
+    raw_stack(mut v, key, ui.Box { h: .Hug }) { mut v =>
+        raw_rect(mut v, "lit", ui.Box { h: .Fill, style: lit })
+        raw_col(mut v, "in", ui.Box { pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+            let had = v.room
+            v.room = had - MD * 2.0
+            body(mut v)
+            v.room = had
+        }
+    }
+}

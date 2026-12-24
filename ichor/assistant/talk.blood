@@ -47,7 +47,7 @@ pub fn answer<Msg>(mut v: Page<Msg>, key: str, body: str, at: Reply, sources: [S
     let list = sources.len()
     let room = folding(mut v, "${key}-sources", over && open && list > 0, list.to_f32() * ROW_H + XS)
     raw_col(mut v, key, ui.Box { gap: XS }) { mut v =>
-        draw_rich(mut v, "body", r, out, copied, look.ink(), look, 0, { _, ev => act(.Text { ev }) })
+        draw_rich(mut v, "body", r, out, copied, look.ink(), look, 0, [], { _, ev => act(.Text { ev }) })
         if over {
             let rise = raw_style(mut v, ui.Style { fade_enter: true, enter_dy: MD, transition: .Curve(MODERATE.enter) })
             raw_row(mut v, "foot", ui.Box { h: .Fixed(up), gap: MD, align: .Center, style: rise }) { mut v =>
@@ -181,7 +181,7 @@ pub fn session_message<Msg>(mut v: Page<Msg>, key: str, m: FromSession, s: Sessi
             }
             folded(mut v, "body", s.open, now) { mut v =>
                 raw_col(mut v, "in", ui.Box { gap: MD, pad: ui.Insets { bottom: MD, ..ui.Insets.zero() } }) { mut v =>
-                    draw_rich(mut v, "words", r, 1_000_000_000.0, s.copied, up.ink(), up, 0, { _, ev => send(.Text { ev }) })
+                    draw_rich(mut v, "words", r, 1_000_000_000.0, s.copied, up.ink(), up, 0, [], { _, ev => send(.Text { ev }) })
                     if m.wants is .Reply {
                         if s.replying { reply_box(mut v, "Reply to ${m.who}", s.note, width, up, send) } else {
                             raw_row(mut v, "foot", ui.Box { justify: .End }) { mut v => button(mut v, "reply", "Reply", .None, ButtonSpec {}, send(.Reply)) }

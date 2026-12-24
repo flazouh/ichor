@@ -1,0 +1,62 @@
+/// One control for work that takes a while.
+namespace ichor
+
+/// Where the work of a [[status_control]] stands.
+@derive(Eq)
+pub enum Doing {
+    Idle
+    /// `share` from 0 to 1, where it is known.
+    Working { share: Option<f32> }
+    Done
+    /// It went on, but not as it should.
+    Warned { said: str }
+    /// Say it in two words; `why` is the whole of it, for the bubble.
+    Failed { said: str, why: str }
+}
+
+@derive(Copy, Eq, Show)
+pub enum DoingEvent { Start, Cancel, Retry }
+
+/// A button that turns into how its work goes: "Upload", then a mark with "Uploading" and a cross,
+/// then a tick, or what went wrong in two words with a way to try again. It keeps its place and its
+/// height all the way, so nothing beside it moves up or down. `going` and `done` are the words for
+/// both, as "Uploading" and "Uploaded".
+pub fn status_control<Msg>(mut v: Page<Msg>, key: str, label: str, icon: Icon, going: str, done: str, at: Doing, send: |DoingEvent| -> Msg) {
+    let look = v.look
+    let m = look.metrics()
+    if at is .Idle { button(mut v, key, label, .Some(icon), ButtonSpec {}, send(.Start)); return }
+    let said = match at { .Working { share } => if share is .Some(x) { "${going} ${percent(x)}" } else { going.clone() }, .Warned { said: s } => s.clone(), .Failed { said: s, .. } => s.clone(), _ => done.clone() }
+    let tone: Tone = match at { .Working { .. } => .Working, .Warned { .. } => .Warning, .Failed { .. } => .Error, _ => .Done }
+    let act: Option<DoingEvent> = match at { .Working { .. } => .Some(.Cancel), .Done => .None, _ => .Some(.Retry) }
+    let why = match at { .Failed { why: w, .. } => w.clone(), _ => "" }
+    // Room for the widest share, so the control stands still while it counts.
+    let words = words_w(mut v, if at is .Working { share } && share is .Some(_) { "${going} 100%" } else { said }, .Body, .Semibold, look)
+    let face = m.pad_x * 2.0 - XS + m.icon + m.gap + words
+    let w = face + if act is .Some(_) { m.control } else { 0.0 }
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Fill)), radius: m.radius })
+    raw_stack(mut v, key, ui.Box { style: st, ..ui.Box.fixed(w, m.control) }) { mut v =>
+        let over = raw_hover_within(mut v, raw_scope_id(v).child("said"))
+        raw_row(mut v, "said", ui.Box { w: .Fixed(face), h: .Fill, gap: m.gap, align: .Center, pad: ui.Insets { left: m.pad_x - XS, ..ui.Insets.zero() } }) { mut v =>
+            tone_mark(mut v, "m", tone, m.icon, look)
+            draw_text(mut v, "t", said, .Body, .Semibold, look.ink(), look)
+        }
+        raw_describe(mut v, 0, if why == "" { said } else { "${said}. ${why}" })
+        if act is .Some(ev) {
+            raw_row(mut v, "end", ui.Box { h: .Fill, justify: .End }) { mut v =>
+                raw_stack(mut v, "act", ui.Box.fixed(m.control, m.control)) { mut v =>
+                    let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+                    surface(mut v, m.control, m.control, m.radius, if warm { look.tint(.Well) } else { ui.Color.clear() }, look.tint(.Press))
+                    hit(mut v, if ev is .Cancel { "Cancel" } else { "Try again" }, m.radius, send(ev))
+                    raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        raw_decorative(mut v)
+                        draw_icon(mut v, "i", if ev is .Cancel { .Close } else { .Refresh }, ICON_SM, if warm { look.ink() } else { look.muted() })
+                    }
+                }
+            }
+        }
+        shared_tip(mut v, if over && why != "" { .Some(Tip { at: ui.Rect.new(0.0, 0.0, face, m.control), text: why, ix: 0 }) } else { .None }, true, look)
+    }
+}
+
+/// The button at the end of a [[status_control]]: the cross while it works, the arrow once it failed.
+pub fn status_act(id: Id) -> Id { id.child("end").child("act").child("hit") }

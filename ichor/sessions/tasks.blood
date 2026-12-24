@@ -1,0 +1,375 @@
+/// Tasks: their marks, a card and a line each, the board they stand on and a page for one.
+namespace ichor
+
+@derive(Copy, Eq, Show)
+pub enum Stage { Backlog, Todo, Active, Review, Done, Canceled }
+
+pub const STAGES: [Stage; 6] = [.Backlog, .Todo, .Active, .Review, .Done, .Canceled]
+
+pub fn Stage.name(s: Stage) -> str { match s { .Backlog => "Backlog", .Todo => "To do", .Active => "In progress", .Review => "In review", .Done => "Done", .Canceled => "Canceled" } }
+
+/// The mark of a stage: a dashed ring, a ring, one that fills half and then three quarters, a tick or a bar.
+pub fn stage_mark<Msg>(mut v: Page<Msg>, key: str, s: Stage) {
+    let look = v.look
+    raw_stack(mut v, key, ui.Box { w: .Hug, h: .Hug }) { mut v => draw_stage(mut v, "m", s, ICON_MD, look) }
+    raw_describe(mut v, 0, s.name())
+}
+
+priv fn draw_stage<Msg>(mut v: Page<Msg>, key: str, s: Stage, size: f32, look: Look) {
+    match s {
+        .Backlog => draw_open_ring(mut v, key, size, look.muted(), true)
+        .Todo => draw_open_ring(mut v, key, size, look.muted(), false)
+        .Active => draw_part_ring(mut v, key, size, Hue.Amber.mark(look), 0.5)
+        .Review => draw_part_ring(mut v, key, size, Hue.Green.mark(look), 0.75)
+        .Done => draw_icon(mut v, key, .Success, size, Hue.Green.mark(look))
+        .Canceled => tone_mark(mut v, key, .Stopped, size, look)
+    }
+}
+
+/// A ring with a part of its inside filled, clockwise from the top.
+priv fn draw_part_ring<Msg>(mut v: Page<Msg>, key: str, size: f32, ink: ui.Color, share: f32) {
+    raw_canvas_static(mut v, key, ui.Size { w: size, h: size }) { mut c =>
+        let mid = ui.canvas.Pt.new(size * 0.5, size * 0.5)
+        c.arc(mid, size * 0.5 - 1.5, 0.0, ui.motion.TAU, ui.canvas.StrokeStyle { width: 1.5, ink, caps: ui.CAP_ROUND })
+        // A stroke as wide as its radius twice over fills the sector.
+        let r = size * 0.5 - 4.5
+        let from = -ui.motion.TAU * 0.25
+        c.arc(mid, r * 0.5 + 0.25, from, from + ui.motion.TAU * share, ui.canvas.StrokeStyle { width: r + 0.5, ink })
+    }
+    raw_decorative(mut v)
+}
+
+/// A word tasks are sorted by.
+@derive(Eq)
+pub struct Label { name: str, hue: Hue = .Gray }
+
+@derive(Eq)
+pub struct Task {
+    id: str
+    title: str
+    at: Stage = .Todo
+    who: Option<Person> = .None
+    labels: Vec<Label> = []
+    /// The task this one is a part of, those that hold it up and those it holds up.
+    parent: str = ""
+    blocked: Vec<str> = []
+    blocks: Vec<str> = []
+    /// How many parts it has and how many of them are done.
+    done: u64 = 0
+    parts: u64 = 0
+    pulls: Vec<Pull> = []
+    commits: Vec<str> = []
+}
+
+/// Which tasks of a board show, and how.
+pub struct Board {
+    /// Rows under their stage in place of columns.
+    list: bool = false
+    /// Only those that are held up, and only those with a pull request.
+    blocked: bool = false
+    pulls: bool = false
+    find: str = ""
+    label: str = ""
+    lit: Option<u64> = .None
+    /// The first column on show where not all of them fit.
+    from: u64 = 0
+    shut: Vec<u64> = []
+}
+
+@derive(Eq)
+pub enum BoardEvent {
+    Open { i: u64 }
+    View { list: bool }
+    Blocked
+    Pulls
+    Find { text: str }
+    Label { name: str }
+    Clear
+    Shift { by_one: bool }
+    /// Fold or open a stage of the list.
+    Fold { stage: u64 }
+    New { stage: u64 }
+}
+
+pub fn Board.apply(mut b: Board, ev: BoardEvent) {
+    match ev {
+        .Open { i } => b.lit = .Some(i)
+        .View { list } => b.list = list
+        .Blocked => b.blocked = !b.blocked
+        .Pulls => b.pulls = !b.pulls
+        .Find { text: t } => b.find = t.clone()
+        .Label { name } => b.label = if b.label == name { "" } else { name.clone() }
+        .Clear => { b.blocked = false; b.pulls = false; b.find = ""; b.label = "" }
+        .Shift { by_one } => b.from = if by_one { b.from + 1 } else if b.from > 0 { b.from - 1 } else { 0 }
+        .Fold { stage } => flip(mut b.shut, stage)
+        .New { .. } => {}
+    }
+}
+
+/// Whether a task passes what the board asks for.
+pub fn Board.shows(b: Board, t: Task) -> bool {
+    if b.blocked && t.blocked.len() == 0 { return false }
+    if b.pulls && t.pulls.len() == 0 { return false }
+    if b.label != "" { let has_it = false; for l in t.labels { if l.name == b.label { has_it = true } }; if !has_it { return false } }
+    b.find == "" || lower(t.title).contains(lower(b.find)) || lower(t.id).contains(lower(b.find))
+}
+
+fn Board.filters(b: Board) -> bool { b.blocked || b.pulls || b.find != "" || b.label != "" }
+
+/// A task as a card: its key, who has it, its title and what hangs on it. What holds it up leads.
+pub fn task_card<Msg>(mut v: Page<Msg>, key: str, t: Task, lit: bool, move open: Msg) {
+    let look = v.look
+    let width = v.room
+    let up = look.raise(2)
+    let inner = width - LG * 2.0
+    raw_stack(mut v, key, ui.Box {}) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        let base = raw_style(mut v, up.elevated(R_MD))
+        raw_rect(mut v, "base", ui.Box { h: .Fill, style: base })
+        let tint = raw_style(mut v, ui.Style { bg: .Some(if lit { up.selected() } else if warm { up.hover() } else { ui.Color.clear() }), radius: R_MD, transition: .Curve(FAST.enter) })
+        raw_rect(mut v, "tint", ui.Box { h: .Fill, style: tint })
+        hit(mut v, "${t.id}, ${t.title}, ${t.at.name()}", R_MD, move open)
+        if lit { raw_describe(mut v, ui.SELECTABLE | ui.SELECTED, "") }
+        raw_col(mut v, "face", ui.Box { gap: SM, pad: ui.Insets.all(LG) }) { mut v =>
+            raw_decorative(mut v)
+            if t.blocked.len() > 0 {
+                raw_row(mut v, "held", ui.Box { gap: XS, align: .Center }) { mut v =>
+                    tone_mark(mut v, "m", .Warning, ICON_SM, up)
+                    draw_text(mut v, "t", "Blocked by ${if t.blocked.len() == 1 { t.blocked[0].clone() } else { "${t.blocked.len()} tasks" }}", .Caption, .Normal, up.ink(), up)
+                }
+            }
+            raw_row(mut v, "head", ui.Box { h: .Fixed(20.0), gap: SM, align: .Center }) { mut v =>
+                draw_stage(mut v, "at", t.at, 14.0, up)
+                draw_text(mut v, "id", t.id, .Caption, .Normal, up.muted(), up)
+                raw_space(mut v)
+                if t.who is .Some(p) { draw_avatar(mut v, "who", p, .Sm, false, up) }
+            }
+            draw_lines(mut v, "title", t.title, .Body, up.ink(), inner, up)
+            task_marks(mut v, t, up, inner)
+        }
+    }
+}
+
+priv fn task_marks<Msg>(mut v: Page<Msg>, t: Task, look: Look, inner: f32) {
+    raw_with(mut v, look) { mut v => raw_within(mut v, inner) { mut v =>
+        if t.labels.len() > 0 {
+            let list: Vec<Chip> = []
+            for l in t.labels { list.push(Chip { kind: .Task, label: l.name.clone(), hue: .Some(l.hue) }) }
+            chips(mut v, "labels", list)
+        }
+        let wide = inner > 200.0
+        if t.parts > 0 || t.blocks.len() > 0 || t.parent != "" {
+            raw_row(mut v, "ties", ui.Box { h: .Fixed(XL), gap: MD, align: .Center }) { mut v =>
+                if t.parent != "" { tie(mut v, "parent", .ArrowUp, t.parent, look) }
+                if t.parts > 0 { tie(mut v, "parts", .ListBullets, "${t.done} of ${t.parts}", look) }
+                if t.blocks.len() > 0 && wide { tie(mut v, "blocks", .ArrowRight, "Blocks ${t.blocks.len()}", look) }
+            }
+            if t.blocks.len() > 0 && !wide { raw_row(mut v, "ties-2", ui.Box { h: .Fixed(XL), align: .Center }) { mut v => tie(mut v, "blocks", .ArrowRight, "Blocks ${t.blocks.len()}", look) } }
+        }
+        if t.pulls.len() > 0 || t.commits.len() > 0 {
+            let list: Vec<Chip> = []
+            for p in t.pulls { list.push(Chip { kind: .Pull, label: "#${p.number}", hue: .Some(p.signal().1) }) }
+            for c in t.commits { list.push(Chip { kind: .Commit, label: c.clone(), hue: .Some(.Gray) }) }
+            chips(mut v, "work", list)
+        }
+    } }
+}
+
+priv fn tie<Msg>(mut v: Page<Msg>, key: str, icon: Icon, words: str, look: Look) {
+    raw_row(mut v, key, ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v => draw_icon(mut v, "i", icon, ICON_SM, look.muted()); draw_text(mut v, "t", words, .Caption, .Normal, look.muted(), look) }
+}
+
+/// A task on one line, for a list.
+pub fn task_row<Msg>(mut v: Page<Msg>, key: str, t: Task, lit: bool, move open: Msg) {
+    let look = v.look
+    let width = v.room
+    press_line(mut v, key, "${t.id}, ${t.title}", 32.0, lit, 0.0, move open) { mut v, _warm =>
+        draw_stage(mut v, "at", t.at, 14.0, look)
+        draw_text(mut v, "id", t.id, .Caption, .Normal, look.muted(), look)
+        let end: f32 = 0.0
+        for l in t.labels { end += (Chip { kind: .Task, label: l.name.clone() }).width(mut v, look) + SM }
+        if t.blocked.len() > 0 { end += XL }
+        cut_line(mut v, "t", t.title, .Body, .Normal, look.ink(), width - end - words_w(mut v, t.id, .Caption, .Normal, look) - 88.0, look)
+        if t.blocked.len() > 0 { tone_mark(mut v, "held", .Warning, ICON_SM, look) }
+        raw_space(mut v)
+        for i in 0..t.labels.len() { raw_row_at(mut v, "l", i, ui.Box { w: .Hug }) { mut v => chip(mut v, "c", Chip { kind: .Task, label: t.labels[i].name.clone(), hue: .Some(t.labels[i].hue) }) } }
+        if t.who is .Some(p) { draw_avatar(mut v, "who", p, .Sm, false, look) }
+    }
+}
+
+/// The narrowest a column of the board gets.
+priv const COLUMN: f32 = 208.0
+
+/// Tasks in a column for each stage that has any, or as a list. A field, two filters and a switch
+/// stand over them. Where the columns do not all fit, arrows bring in the others.
+pub fn task_board<Msg>(mut v: Page<Msg>, key: str, tasks: [Task], b: Board, send: |move BoardEvent| -> Msg) {
+    let on: Vec<u64> = []
+    for i in 0..tasks.len() { if b.shows(tasks[i]) { on.push(i) } }
+    raw_col(mut v, key, ui.Box { gap: LG }) { mut v =>
+        board_head(mut v, b, send)
+        if on.len() == 0 {
+            empty_state(mut v, "none", .Board, if b.filters() { "No matches" } else { "No tasks yet" }, if b.filters() { "No task passes these filters." } else { "What you plan shows here." }) { mut v =>
+                if b.filters() { button(mut v, "clear", "Clear filters", .None, ButtonSpec {}, send(.Clear)) } else { button(mut v, "new", "New task", .Some(.Add), ButtonSpec {}, send(.New { stage: 1 })) }
+            }
+        } else if b.list { board_list(mut v, tasks, on, b, send) } else { board_columns(mut v, tasks, on, b, send) }
+    }
+}
+
+priv fn board_head<Msg>(mut v: Page<Msg>, b: Board, send: |move BoardEvent| -> Msg) {
+    let width = v.room
+    raw_row(mut v, "head", ui.Box { gap: MD, align: .Center }) { mut v =>
+        raw_col(mut v, "find", ui.Box { w: .Fixed(std.num.min<f32>(width * 0.35, 220.0)) }) { mut v =>
+            raw_within(mut v, std.num.min<f32>(width * 0.35, 220.0)) { mut v => input_search(mut v, "f", "Find a task", .Search, "Find a task", b.find, { move t => send(.Find { text: move t }) }) }
+        }
+        filter_button(mut v, "blocked", "Blocked", b.blocked, send(.Blocked))
+        filter_button(mut v, "pulls", "Has a pull request", b.pulls, send(.Pulls))
+        raw_space(mut v)
+        icon_tabs(mut v, "view", [IconTab { label: "Board", icon: .Board }, IconTab { label: "List", icon: .ListBullets }], if b.list { 1 } else { 0 }, { i => send(.View { list: i == 1 }) })
+    }
+}
+
+/// A button that stays down while what it asks for holds.
+priv fn filter_button<Msg>(mut v: Page<Msg>, key: str, label: str, on: bool, move msg: Msg) {
+    let look = v.look
+    let m = look.metrics()
+    let w = words_w(mut v, label, .Body, .Normal, look) + m.pad_x * 2.0
+    raw_stack(mut v, key, ui.Box.fixed(w, m.control)) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        surface(mut v, w, m.control, m.radius, if on { look.tint(.Well) } else if warm { look.hover() } else { ui.Color.clear() }, look.tint(.Press))
+        hit(mut v, label, m.radius, move msg)
+        raw_describe(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); draw_text(mut v, "t", label, .Body, .Normal, if on || warm { look.ink() } else { look.muted() }, look) }
+    }
+}
+
+priv fn in_stage(tasks: [Task], on: [u64], s: Stage) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in on { if tasks[i].at == s { out.push(i) } }
+    out
+}
+
+priv fn board_columns<Msg>(mut v: Page<Msg>, tasks: [Task], on: [u64], b: Board, send: |move BoardEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    let stages: Vec<u64> = []
+    for s in 0..STAGES.len() { if in_stage(tasks, on, STAGES[s]).len() > 0 { stages.push(s) } }
+    let fit = std.num.min<u64>(std.num.max<u64>(((width + LG) / (COLUMN + LG)).to_u64(), 1), stages.len())
+    let from = std.num.min<u64>(b.from, stages.len() - fit)
+    let w = (width - LG * (fit - 1).to_f32()) / fit.to_f32()
+    if fit < stages.len() {
+        raw_row(mut v, "more", ui.Box { gap: XXS, align: .Center, justify: .End }) { mut v =>
+            draw_text(mut v, "n", "${from + 1} to ${from + fit} of ${stages.len()} stages", .Caption, .Normal, look.muted(), look)
+            tap(mut v, "back", "Stages before", .ChevronLeft, if from > 0 { look.ink() } else { look.faded() }, send(.Shift { by_one: false }))
+            tap(mut v, "on", "More stages", .ChevronRight, if from + fit < stages.len() { look.ink() } else { look.faded() }, if from + fit < stages.len() { send(.Shift { by_one: true }) } else { send(.View { list: false }) })
+        }
+    }
+    raw_row(mut v, "columns", ui.Box { gap: LG }) { mut v =>
+        for k in from..from + fit {
+            let s = stages[k]
+            let own = in_stage(tasks, on, STAGES[s])
+            raw_col_at(mut v, "stage", s, ui.Box { w: .Fixed(w), gap: MD }) { mut v =>
+                raw_row(mut v, "head", ui.Box { h: .Fixed(24.0), gap: SM, align: .Center }) { mut v =>
+                    draw_stage(mut v, "m", STAGES[s], 14.0, look)
+                    draw_text(mut v, "t", STAGES[s].name(), .Body, .Semibold, look.ink(), look)
+                    draw_text(mut v, "n", "${own.len()}", .Caption, .Normal, look.muted(), look)
+                    raw_space(mut v)
+                    tap(mut v, "new", "New task in ${STAGES[s].name()}", .Add, look.muted(), send(.New { stage: s }))
+                }
+                raw_within(mut v, w) { mut v => for i in own { task_card(mut v, "task-${i}", tasks[i], b.lit == .Some(i), send(.Open { i })) } }
+            }
+        }
+    }
+}
+
+priv fn board_list<Msg>(mut v: Page<Msg>, tasks: [Task], on: [u64], b: Board, send: |move BoardEvent| -> Msg) {
+    let look = v.look
+    raw_col(mut v, "list", ui.Box { gap: SM }) { mut v =>
+        for s in 0..STAGES.len() {
+            let own = in_stage(tasks, on, STAGES[s])
+            if own.len() == 0 { continue }
+            let open = !has(b.shut, s)
+            let room = folding(mut v, "stage-${s}-room", open, own.len().to_f32() * 32.0)
+            raw_col_at(mut v, "stage", s, ui.Box {}) { mut v =>
+                press_line(mut v, "head", "${STAGES[s].name()}, ${own.len()}", LINE_H, false, 0.0, send(.Fold { stage: s })) { mut v, warm =>
+                    chevron(mut v, open, warm, ICON_SM, look.muted())
+                    draw_text(mut v, "t", STAGES[s].name(), .Body, .Semibold, look.ink(), look)
+                    draw_text(mut v, "n", "${own.len()}", .Caption, .Normal, look.muted(), look)
+                }
+                folded(mut v, "rows", open, room) { mut v => for i in own { task_row(mut v, "task-${i}", tasks[i], b.lit == .Some(i), send(.Open { i })) } }
+            }
+        }
+    }
+}
+
+/// The button of task `i` on a board, and on its list.
+pub fn board_card(board: Id, stage: u64, i: u64) -> Id { board.child("columns").child("stage").index(stage).child("task-${i}").child("hit") }
+pub fn board_row(board: Id, stage: u64, i: u64) -> Id { board.child("list").child("stage").index(stage).child("rows").child("in").child("task-${i}").child("hit") }
+
+@derive(Eq)
+pub enum TaskEvent {
+    Back
+    /// Change the stage, or who has it.
+    Stage
+    Person
+    /// Go to another task by its key.
+    Go { id: str }
+}
+
+/// A task in full: its title and what it asks for, the tasks it is tied to, and beside them its
+/// stage, who has it and its work. `about` takes the words of [[formatted]].
+pub fn task_page<Msg>(mut v: Page<Msg>, key: str, t: Task, about: str, parts: [Task], send: |move TaskEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    let side: f32 = if width > 560.0 { 184.0 } else { 0.0 }
+    let main = width - if side > 0.0 { side + XXL } else { 0.0 }
+    raw_col(mut v, key, ui.Box { gap: LG }) { mut v =>
+        raw_row(mut v, "top", ui.Box { gap: SM, align: .Center }) { mut v =>
+            button(mut v, "back", "Back", .Some(.ChevronLeft), ButtonSpec { kind: .Ghost }, send(.Back))
+            draw_text(mut v, "id", t.id, .Caption, .Normal, look.muted(), look)
+        }
+        raw_row(mut v, "body", ui.Box { gap: XXL }) { mut v =>
+            raw_col(mut v, "main", ui.Box { w: .Fixed(main), gap: LG }) { mut v => raw_within(mut v, main) { mut v => task_words(mut v, t, about, parts, look, main, send) } }
+            if side > 0.0 { raw_col(mut v, "side", ui.Box { w: .Fixed(side), gap: MD }) { mut v => raw_within(mut v, side) { mut v => task_side(mut v, t, look, send) } } }
+        }
+    }
+}
+
+priv fn task_words<Msg>(mut v: Page<Msg>, t: Task, about: str, parts: [Task], look: Look, width: f32, send: |move TaskEvent| -> Msg) {
+    let big = raw_style(mut v, ui.Style { font: look.font(.Title, .Semibold), color: .Some(look.ink()) })
+    raw_text_box(mut v, "title", t.title, .Fill, .Hug, big)
+    if about != "" { draw_prose(mut v, "about", about, .Body, look.ink(), look) }
+    ties(mut v, "held", "Blocked by", t.blocked, .Warning, look, send)
+    ties(mut v, "holds", "Blocks", t.blocks, .ArrowRight, look, send)
+    if parts.len() > 0 {
+        raw_col(mut v, "parts", ui.Box {}) { mut v =>
+            let done: u64 = 0
+            for p in parts { if p.at is .Done { done += 1 } }
+            small_head(mut v, "head", "Sub-tasks", "${done} of ${parts.len()}", look)
+            for i in 0..parts.len() { raw_col_ix(mut v, i, ui.Box {}) { mut v => task_row(mut v, "t", parts[i], false, send(.Go { id: parts[i].id.clone() })) } }
+        }
+    }
+    let _ = width
+}
+
+priv fn ties<Msg>(mut v: Page<Msg>, key: str, title: str, list: [str], icon: Icon, look: Look, send: |move TaskEvent| -> Msg) {
+    if list.len() == 0 { return }
+    raw_col(mut v, key, ui.Box { gap: XXS }) { mut v =>
+        small_head(mut v, "head", title, "", look)
+        raw_row(mut v, "keys", ui.Box { gap: SM }) { mut v =>
+            for i in 0..list.len() { raw_row_ix(mut v, i, ui.Box { w: .Hug }) { mut v => chip_link(mut v, "c", Chip { kind: .Task, label: list[i].clone(), hue: .Some(if icon is .Warning { .Amber } else { .Gray }) }, send(.Go { id: list[i].clone() })) } }
+        }
+    }
+}
+
+priv fn task_side<Msg>(mut v: Page<Msg>, t: Task, look: Look, send: |move TaskEvent| -> Msg) {
+    raw_col(mut v, "pick", ui.Box {}) { mut v =>
+        press_line(mut v, "stage", "Stage, ${t.at.name()}", LINE_H, false, 0.0, send(.Stage)) { mut v, _warm =>
+            draw_stage(mut v, "m", t.at, 14.0, look)
+            draw_text(mut v, "t", t.at.name(), .Body, .Normal, look.ink(), look)
+        }
+        press_line(mut v, "who", "Assignee", LINE_H, false, 0.0, send(.Person)) { mut v, _warm =>
+            if t.who is .Some(p) { draw_avatar(mut v, "a", p, .Sm, false, look); draw_text(mut v, "t", p.name, .Body, .Normal, look.ink(), look) } else { draw_icon(mut v, "a", .Users, 14.0, look.muted()); draw_text(mut v, "t", "Nobody", .Body, .Normal, look.muted(), look) }
+        }
+    }
+    raw_col(mut v, "rest", ui.Box { gap: MD, pad: ui.Insets.xy(MD, 0.0) }) { mut v => task_marks(mut v, t, look, 184.0 - MD * 2.0) }
+}

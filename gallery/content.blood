@@ -381,6 +381,37 @@ fn patches() -> Vec<ichor.Patch> {
     move all
 }
 
+/// A whole change, for the tree of its files.
+priv const PULL_DIFF: str = "diff --git a/src/components/button/Button.tsx b/src/components/button/Button.tsx\n--- a/src/components/button/Button.tsx\n+++ b/src/components/button/Button.tsx\n@@ -1,5 +1,11 @@\n import { cx } from \"./cx\"\n+import { Spinner } from \"../spinner/Spinner\"\n \n export function Button({ busy, children }) {\n-  return <button className={cx(\"btn\")}>{children}</button>\n+  return (\n+    <button className={cx(\"btn\", busy && \"busy\")} disabled={busy}>\n+      {busy && <Spinner />}\n+      {children}\n+    </button>\n+  )\n }\ndiff --git a/src/components/button/Button.stories.tsx b/src/components/button/Button.stories.tsx\nnew file mode 100644\n--- /dev/null\n+++ b/src/components/button/Button.stories.tsx\n@@ -0,0 +1,4 @@\n+import { Button } from \"./Button\"\n+\n+export const Rest = () => <Button>Save</Button>\n+export const Busy = () => <Button busy>Save</Button>\ndiff --git a/src/components/spinner/Spinner.tsx b/src/components/spinner/Spinner.tsx\nnew file mode 100644\n--- /dev/null\n+++ b/src/components/spinner/Spinner.tsx\n@@ -0,0 +1 @@\n+export const Spinner = () => <i className=\"spin\" />\ndiff --git a/src/server/session.rs b/src/server/session.rs\n--- a/src/server/session.rs\n+++ b/src/server/session.rs\n@@ -1,5 +1,6 @@\n-const TTL: u64 = 60;\n+const TTL: u64 = 3600;\n \n+/// Whether a session that began at `at` is still good.\n pub fn alive(at: u64, now: u64) -> bool {\n     now < at + TTL\n }\ndiff --git a/src/server/token.rs b/src/server/token.rs\ndeleted file mode 100644\n--- a/src/server/token.rs\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-pub fn token() -> String {\n-    String::new()\n-}\ndiff --git a/src/theme.css b/src/theme.css\n--- a/src/theme.css\n+++ b/src/theme.css\n@@ -1 +1,2 @@\n .btn { padding: 6px 12px; }\n+.btn.busy { cursor: progress; }\ndiff --git a/docs/guide/session.md b/docs/guide/session.md\n--- a/docs/guide/session.md\n+++ b/docs/guide/session.md\n@@ -1,3 +1,3 @@\n # Sessions\n \n-A session lasts one minute.\n+A session lasts one hour.\ndiff --git a/next.config.ts b/next.config.ts\n--- a/next.config.ts\n+++ b/next.config.ts\n@@ -1 +1 @@\n-export default { reactStrictMode: false }\n+export default { reactStrictMode: true }\ndiff --git a/package.json b/package.json\n--- a/package.json\n+++ b/package.json\n@@ -1,4 +1,4 @@\n {\n   \"name\": \"shop\",\n-  \"version\": \"1.4.0\"\n+  \"version\": \"1.5.0\"\n }\ndiff --git a/Dockerfile b/Dockerfile\n--- a/Dockerfile\n+++ b/Dockerfile\n@@ -1,2 +1,2 @@\n-FROM node:22\n+FROM node:24-slim\n CMD [\"npm\", \"start\"]\n"
+
+fn pull_patches() -> Vec<ichor.Patch> { ichor.read_patch(PULL_DIFF) }
+
+fn pull_looks() -> Vec<ichor.DiffView> {
+    let out: Vec<ichor.DiffView> = []
+    for _ in pull_patches() { out.push(ichor.DiffView {}) }
+    move out
+}
+
+/// Where the tree of the example is.
+fn pull_id() -> ichor.Id { ichor.side_body(body_id(.Files).child("pull").child("side")).child("tree") }
+
+fn pull_tree() -> ichor.Tree {
+    let files: Vec<ichor.Changed> = []
+    for p in pull_patches() { files.push(p.changed()) }
+    let t = ichor.Tree.of(files)
+    t.reveal(0)
+    move t
+}
+
+/// The files of a project, and what happened to some of them since the last commit.
+fn project_tree() -> ichor.Tree {
+    let files: Vec<ichor.Changed> = []
+    for p in ["app/layout.tsx", "app/page.tsx", "app/api/session/route.ts", "lib/db.ts", "lib/schema.prisma", "public/logo.svg", "scripts/seed.py", "scripts/release.sh", ".env", ".gitignore", "eslint.config.js", "LICENSE", "next.config.ts", "package.json", "README.md", "tailwind.config.ts", "vitest.config.ts"] {
+        files.push(ichor.Changed { path: p.clone(), how: match p { "app/page.tsx" => "Edited", "app/api/session/route.ts" => "Added", "README.md" => "Edited", _ => "" } })
+    }
+    ichor.Tree.of(files)
+}
+
 /// A change small enough to show whole, and the file it is in.
 priv const SMALL: str = "--- a/auth/limits.blood\n+++ b/auth/limits.blood\n@@ -3,6 +3,7 @@\n /// How often someone may try.\n pub struct Limits {\n     tries: u64\n-    wait: u64 = 30\n+    wait: u64 = 60\n+    kind: str = \"a word\"\n }\n \n"
 priv const LIMITS: str = "namespace auth\n\n/// How often someone may try.\npub struct Limits {\n    tries: u64\n    wait: u64 = 60\n    kind: str = \"a word\"\n}\n\nfn Limits.left(l: Limits, n: u64) -> u64 {\n    if n > l.tries { 0 } else { l.tries - n }\n}\n\nfn Limits.over(l: Limits, n: u64) -> bool {\n    l.left(n) == 0\n}\n"

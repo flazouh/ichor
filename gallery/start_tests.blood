@@ -1,0 +1,91 @@
+/// Drives the pages of whole views as someone would.
+namespace gallery
+
+test "the setup window copies the app, opens it, and stops when told" {
+    let h = stage(.SetupWindow)
+    let w = demo(.SetupWindow).child("setup")
+    h.click(ichor.setup_go(w))
+    assert h.app.state.d.start.install.at is .Going { .. }
+    h.click(w.child("end").child("acts").child("off").child("hit"))
+    assert h.app.state.d.start.install.at is .Ready
+    h.click(ichor.setup_go(w))
+    h.settle()
+    h.settle()
+    assert h.app.state.d.start.install.at is .Done
+}
+
+test "the first run waits for an account before it goes on" {
+    let h = stage(.FirstRun)
+    let f = demo(.FirstRun).child("first")
+    h.click(ichor.first_next(f, h.app.state.d.start.first))
+    assert h.app.state.d.start.first.at is .SignIn && !h.app.state.d.start.first.ready()
+    h.click(ichor.first_account(f, 0))
+    assert h.app.state.d.start.first.accounts[0].at is .Waiting
+    for _ in 0..3 { h.settle() }
+    assert h.app.state.d.start.first.ready()
+    h.click(ichor.first_next(f, h.app.state.d.start.first))
+    assert h.app.state.d.start.first.at is .Crashes
+}
+
+test "a recent project opens with one press" {
+    let h = stage(.RecentProjects)
+    h.click(ichor.recent_id(demo(.RecentProjects).child("home"), 1))
+    assert h.app.state.d.start.opened == "Web"
+}
+
+test "folders are found, gone into and opened from the keyboard" {
+    let h = stage(.OpenProject)
+    let o = demo(.OpenProject).child("open")
+    h.click(ichor.open_find(o))
+    h.press("down")
+    h.press("enter")
+    assert h.app.state.d.start.opened == "ichor"
+    h.press("tab")
+    assert h.app.state.d.start.opening.path.len() == 3
+    h.press("esc")
+    assert h.app.state.d.start.opening.path.len() == 2
+    h.type_text("GATE")
+    h.press("enter")
+    assert h.app.state.d.start.opened == "gateway"
+    // Return goes into a folder that is no project.
+    h.press("esc")
+    h.type_text("src")
+    h.press("enter")
+    assert h.app.state.d.start.opening.path.len() == 2 && h.app.state.d.start.opening.path[1] == "src"
+    h.click(ichor.place_id(o, 2))
+    assert h.app.state.d.start.opening.path[2] == "notes"
+}
+
+test "what is written in a session is sent, then answered" {
+    let h = stage(.SessionView)
+    let w = ichor.session_foot(demo(.SessionView).child("window").child("view")).child("write")
+    h.click(w.child("text").child("area"))
+    h.type_text("Run the tests")
+    h.press("enter")
+    let n = h.app.state.d.start.said.len()
+    assert h.app.state.d.start.said[2].body == "Run the tests" && n >= 3
+    for _ in 0..6 { h.settle() }
+    assert h.app.state.d.start.said.len() == 4 && !h.app.state.d.start.busy
+}
+
+test "the full app changes its app and its session, and folds its sidebar" {
+    let h = stage(.FullApp)
+    let a = body_id(.FullApp).child("app")
+    h.click(ichor.rail_app(a.child("rail"), 1))
+    assert h.app.state.d.start.app == 1
+    h.click(ichor.session_row_id(ichor.rail_body(a.child("side")).child("rows"), 2))
+    assert h.app.state.d.start.rows.chosen == .Some(2)
+}
+
+test "the next turn thinks longer and may edit files" {
+    let h = stage(.RunSettings)
+    let r = demo(.RunSettings).child("run")
+    h.click(r.child("button").child("hit"))
+    assert h.app.state.d.start.run.open
+    h.settle()
+    h.press("esc")
+    assert !h.app.state.d.start.run.open
+    h.app.state.d.start.run.apply(.Effort { to: .High })
+    h.app.state.d.start.run.apply(.Leave { to: .Edit })
+    assert h.app.state.d.start.run.effort is .High && h.app.state.d.start.run.leave is .Edit
+}

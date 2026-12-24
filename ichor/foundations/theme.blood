@@ -14,14 +14,27 @@ pub const THEMES: [Theme; 3] = [.System, .Light, .Dark]
 /// What is drawn while the system is set to `system`.
 fn Theme.mode(t: Theme, system: Mode) -> Mode { match t { .System => system, .Light => .Light, .Dark => .Dark } }
 
-/// What the engine does not say about the system: its own theme, and whether any of the app's windows
-/// can be seen. An app provides it beside its window, for [[run]].
-pub extern service SystemTheme {
+/// What Ichor asks of the system itself, as the engine does not say. An app provides it beside its
+/// window, for [[run]].
+pub extern service System {
     fn is_dark() -> u64 = "ichor_system_is_dark"
+    /// Whether any of the app's windows can be seen.
     fn is_seen() -> u64 = "ichor_app_is_seen"
+    /// How far two fingers pinched since the last question. 0.1 is a tenth larger.
+    fn pinched() -> f32 = "ichor_system_pinched"
+    /// Does to the window in front what two clicks on a title bar do here.
+    fn widen() = "ichor_system_widen"
+    /// Has a screen reader speak this, over what it reads now if `urgent` is 1.
+    fn say(text: [u8], urgent: u64) = "ichor_system_say"
+    /// Puts the app's own menus in the bar of the system, in place of those it put there before.
+    fn menus(text: [u8]) = "ichor_system_menus"
+    /// Opens a menu under the pointer and waits until it closes. See [[System.chosen]].
+    fn open_menu(text: [u8]) = "ichor_system_open_menu"
+    /// The row that was picked in a menu since the last question, or 0.
+    fn chosen() -> u64 = "ichor_system_chosen"
 }
 
-priv fn system_mode() -> Mode needs { SystemTheme } { if SystemTheme.is_dark() == 1 { .Dark } else { .Light } }
+priv fn system_mode() -> Mode needs { System } { if System.is_dark() == 1 { .Dark } else { .Light } }
 
 /// How long after the system changes an open window may take to follow.
 priv const THEME_CHECK_MS: u64 = 1000

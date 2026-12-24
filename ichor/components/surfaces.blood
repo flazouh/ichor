@@ -43,7 +43,7 @@ pub fn keys<Msg>(mut v: Page<Msg>, key: str, combo: str) {
 priv fn cap_of(name: str) -> str {
     match name {
         "mod" => "⌘", "shift" => "⇧", "alt" => "⌥", "ctrl" => "⌃", "enter" => "↵", "esc" => "Esc", "tab" => "Tab"
-        "up" => "↑", "down" => "↓", "left" => "←", "right" => "→", "del" => "⌫"
+        "up" => "↑", "down" => "↓", "left" => "←", "right" => "→", "del" => "⌫", "pageup" => "Page up", "pagedown" => "Page down", "home" => "Home", "end" => "End"
         _ => if name.len() == 1 && name.byte(0) >= 97u8 && name.byte(0) <= 122u8 {
             let b = std.bytes.Bytes.new()
             b.push_byte(name.byte(0) - 32u8)

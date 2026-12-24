@@ -6,14 +6,14 @@ namespace gallery
 fn shoot(dir: str, part: Option<u64>) -> str needs { ui.WindowHost } {
     // Taller than the window, so a whole page fits in one picture.
     // The states of these are whole files or texts, one under the other.
-    let tall: f32 = if part is .Some(p) && p > 99 && PARTS[p % 100] is .Diff | .Review | .Formatted { 5200.0 } else { 1500.0 }
+    let tall: f32 = if part is .Some(p) && p > 999 && PARTS[p % 1000] is .Files | .Editor | .Conflicts | .SettingsView | .Diff | .Review | .Formatted | .FirstRun | .SessionView | .FullApp | .SetupWindow { 5200.0 } else { 1500.0 }
     let g = ichor.Studio.new<State, Msg>(State { theme: .Dark }, W, tall, dir)
     if g.failed > 0 { return "no window" }
-    // One page alone, light from 100 and dark from 200.
-    if part is .Some(p) && p > 99 {
-        g.app.state.theme = if p > 199 { .Dark } else { .Light }
-        turn(mut g, PARTS[p % 100])
-        g.shot("${if p > 199 { "dark" } else { "light" }}-${p % 100}")
+    // One page alone, light from 1000 and dark from 2000.
+    if part is .Some(p) && p > 999 {
+        g.app.state.theme = if p > 1999 { .Dark } else { .Light }
+        turn(mut g, PARTS[p % 1000])
+        g.shot("${if p > 1999 { "dark" } else { "light" }}-${p % 1000}")
         g.close()
         return g.missed.clone()
     }
@@ -166,6 +166,13 @@ fn popups(mut g: ichor.Studio<State, Msg>, pre: str) needs { ui.WindowHost } {
         g.shot("${pre}answer-${i}")
     }
     g.app.state.d.reply = .Done
+    // The row under the pointer beside the chosen one.
+    turn(mut g, .Files)
+    let row = g.app.state.d.tree.row_of(g.app.state.d.tree.chosen ?? 0) ?? 1
+    g.point(ichor.tree_row(pull_id(), row - 1))
+    g.settle()
+    g.settle()
+    g.shot("${pre}tree-hover")
     // Lines picked, side by side, and a fold on its way open.
     turn(mut g, .Diff)
     let file = body_id(.Diff).child("files").child("file-0")
@@ -309,6 +316,18 @@ fn popups(mut g: ichor.Studio<State, Msg>, pre: str) needs { ui.WindowHost } {
     g.press("esc")
     g.settle()
 
+    turn(mut g, .Scroller)
+    let said = demo(.Scroller).child("all").child("s")
+    g.scroll(said, -160.0)
+    g.settle()
+    g.shot("${pre}scroller-up")
+
+    turn(mut g, .Inspector)
+    g.click(demo(.Inspector).child("all").child("on").child("hit"))
+    g.settle()
+    g.shot("${pre}inspecting")
+    g.app.state.d.small.inspect = false
+
     turn(mut g, .Sidebar)
     g.app.state.d.settings = true
     g.redraw()
@@ -324,7 +343,7 @@ fn popups(mut g: ichor.Studio<State, Msg>, pre: str) needs { ui.WindowHost } {
 }
 
 /// The parts are numbers, so that several can run at once.
-fn part_of(s: str) -> Option<u64> { for i in 2..300u64 { if s == "${i}" { return .Some(i) } }; .None }
+fn part_of(s: str) -> Option<u64> { for i in 2..3000u64 { if s == "${i}" { return .Some(i) } }; .None }
 
 /// `--shots DIR` renders pictures, and `--shots DIR N` only part N, from 2 to 11, or one page; with no arguments the gallery opens in a window.
 pub fn main() -> u8 {
@@ -338,5 +357,5 @@ pub fn main() -> u8 {
             return provide { std.os.Libc } { try { std.os.print("Failed:${missed}\n")?; 1u8 } catch { std.os.Errno { .. } => 2u8 } }
         }
     }
-    provide { ui.WindowHost, ichor.SystemTheme } { ichor.run<State, Msg>("Ichor", State {}) }
+    provide { ui.WindowHost, ichor.System } { ichor.run<State, Msg>("Ichor", State {}) }
 }

@@ -400,14 +400,6 @@ pub fn Grid.apply(mut g: Grid, ev: GridEvent, spec: GridSpec, cols: [Column], ro
     .None
 }
 
-priv fn flip(mut list: Vec<u64>, x: u64) {
-    let next: Vec<u64> = []
-    let was = false
-    for i in list { if i == x { was = true } else { next.push(i) } }
-    if !was { next.push(x) }
-    list = move next
-}
-
 priv fn Grid.on_page(g: Grid, spec: GridSpec, cols: [Column], rows: [Row]) -> Vec<u64> {
     let all = g.rows(cols, rows)
     let page = std.num.min<u64>(g.page, pages(all.len(), spec) - 1)

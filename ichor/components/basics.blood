@@ -1,0 +1,88 @@
+/// Small parts most apps need: a button with a second choice, what stands where nothing is yet.
+namespace ichor
+
+/// A button that does one of several things: its label is the one chosen, and the arrow at its end
+/// opens the others. Picking another only changes the label, so nothing happens by accident.
+pub fn split_button<Msg>(mut v: Page<Msg>, key: str, items: [MenuItem], chosen: u64, p: Popup, kind: ButtonKind, send: |move RowEvent| -> Msg, move act: Msg) {
+    let look = v.look
+    let m = look.metrics()
+    let paint = paint_of(kind, look)
+    let label = if chosen < items.len() { items[chosen].label.clone() } else { "" }
+    let font = look.font(.Body, .Semibold)
+    let face = m.pad_x * 2.0 + words_w(mut v, label, .Body, .Semibold, look)
+    let arrow: f32 = 24.0
+    raw_stack(mut v, key, ui.Box.fixed(face + arrow, m.control)) { mut v =>
+        let main = raw_scope_id(v).child("main").child("hit")
+        let more = raw_scope_id(v).child("more").child("hit")
+        let on_main = raw_is_hovered(mut v, main)
+        let on_more = raw_is_hovered(mut v, more) || p.open
+        let ink = raw_style(mut v, ui.Style { font, color: .Some(paint.ink) })
+        let left = raw_style(mut v, ui.Style { bg: .Some(if on_main { paint.hover } else { paint.rest }), radii: .Some(ui.CornerRadii { tl: m.radius, tr: 0.0, br: 0.0, bl: m.radius }), transition: .Curve(FAST.enter) })
+        let right = raw_style(mut v, ui.Style { bg: .Some(if on_more { paint.hover } else { paint.rest }), radii: .Some(ui.CornerRadii { tl: 0.0, tr: m.radius, br: m.radius, bl: 0.0 }), transition: .Curve(FAST.enter) })
+        raw_row(mut v, "back", ui.Box { h: .Fill, gap: HAIR }) { mut v =>
+            raw_decorative(mut v)
+            raw_rect(mut v, "l", ui.Box { style: left, ..ui.Box.fixed(face - HAIR, m.control) })
+            raw_rect(mut v, "r", ui.Box { style: right, ..ui.Box.fixed(arrow, m.control) })
+        }
+        raw_stack(mut v, "main", ui.Box.fixed(face, m.control)) { mut v =>
+            hit(mut v, label, m.radius, move act)
+            raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); raw_text_box(mut v, "t", label, .Hug, .Hug, ink) }
+        }
+        raw_row(mut v, "place", ui.Box { h: .Fill, pad: ui.Insets { left: face, ..ui.Insets.zero() } }) { mut v =>
+            raw_with_id(mut v, "more", ui.Box.fixed(arrow, m.control), "Other choices", m.radius, p.open, send(.Popup { ev: .Toggle }), paint.ink)
+        }
+        let grow = opening(mut v, "grow", p.open)
+        if p.open {
+            let up = look.float()
+            let rows = found(items, "")
+            panel(mut v, .Bottom, m.control, Span.Sm.pt(), grow, up) { mut v =>
+                raw_key(mut v, .Escape, ui.Mods {}, send(.Popup { ev: .Close }))
+                menu_rows(mut v, "menu", items, rows, p, ListLook { width: Span.Sm.pt(), eager: false }, "", up, { i => i == chosen }, send)
+            }
+        }
+    }
+}
+
+priv fn raw_with_id<Msg>(mut v: Page<Msg>, key: str, b: ui.Box, name: str, radius: f32, open: bool, move msg: Msg, ink: ui.Color) {
+    raw_stack(mut v, key, b) { mut v =>
+        hit(mut v, name, radius, move msg)
+        raw_describe(mut v, if open { ui.EXPANDED } else { 0 }, "")
+        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); draw_icon(mut v, "i", .ChevronDown, ICON_SM, ink) }
+    }
+}
+
+/// The two buttons of a [[split_button]], and row `i` of its open list.
+pub fn split_main(id: Id) -> Id { id.child("main").child("hit") }
+pub fn split_more(id: Id) -> Id { id.child("place").child("more").child("hit") }
+pub fn split_row(id: Id, i: u64) -> Id { id.child("drop").child("float").child("panel").child("menu").child("rows").index(i).child("hit") }
+
+/// How long each waiting line is, so a few of them look like text.
+priv const WAITS: [f32; 5] = [0.62, 0.86, 0.48, 0.74, 0.56]
+
+/// Lines where text will be, while it is read. They breathe together.
+pub fn skeleton<Msg>(mut v: Page<Msg>, key: str, lines: u64) {
+    let look = v.look
+    let width = v.room
+    let pen = waiting_pen(mut v, look)
+    raw_col(mut v, key, ui.Box {}) { mut v =>
+        raw_describe(mut v, 0, "Loading")
+        raw_canvas_static(mut v, "lines", ui.Size { w: width, h: lines.to_f32() * XL }) { mut k =>
+            for i in 0..lines {
+                let y = i.to_f32() * XL + MD
+                k.line(ui.canvas.Pt.new(MD * 0.5, y), ui.canvas.Pt.new(width * WAITS[i % 5] - MD * 0.5, y), pen)
+            }
+        }
+    }
+}
+
+/// What stands where there is nothing yet: what will be there, and `acts` to begin.
+@inline
+pub fn empty_state<Msg>(mut v: Page<Msg>, key: str, icon: Icon, title: str, detail: str, acts: |mut Page<Msg>| -> ()) {
+    let look = v.look
+    raw_col(mut v, key, ui.Box { gap: SM, align: .Center, pad: ui.Insets.all(XL) }) { mut v =>
+        draw_icon(mut v, "icon", icon, XXL, look.muted())
+        draw_text(mut v, "title", title, .Body, .Semibold, look.ink(), look)
+        if detail != "" { draw_text(mut v, "detail", detail, .Body, .Normal, look.muted(), look) }
+        raw_row(mut v, "acts", ui.Box { w: .Hug, gap: MD, pad: ui.Insets { top: XS, ..ui.Insets.zero() } }) { mut v => acts(mut v) }
+    }
+}

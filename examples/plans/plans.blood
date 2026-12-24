@@ -29,7 +29,7 @@ impl ichor.App<Msg> for State {
     fn writings(mut _s: State, _each: |mut ichor.Writing| -> ()) {}
 }
 
-pub fn main() -> u8 { provide { ui.WindowHost, ichor.SystemTheme } { ichor.run<State, Msg>("Plans", State {}) } }
+pub fn main() -> u8 { provide { ui.WindowHost, ichor.System } { ichor.run<State, Msg>("Plans", State {}) } }
 
 test "a plan is picked and saved, and nothing on the page is off the scales" {
     let r = ichor.Rig.new<State, Msg>(State {}, 480.0, 320.0)

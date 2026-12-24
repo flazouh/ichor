@@ -1,0 +1,204 @@
+/// What the app says about itself: its licence, its version, a problem to report, and leaving it.
+namespace ichor
+
+/// The licence of this app.
+@derive(Eq)
+pub enum Licence {
+    Free
+    /// `tail` is the last of the key. `seats` are the machines that use it, of `of`.
+    Paid { tail: str, seats: u64, of: u64, until: str }
+    /// Updates stopped then. This version goes on working.
+    Ended { tail: str, on: str }
+}
+
+@derive(Eq)
+pub enum KeyCheck {
+    Idle
+    Checking
+    Unknown
+    /// It is on as many machines as it may be.
+    Full { of: u64 }
+    /// The server does not answer. `last` says when it did.
+    Away { last: str }
+}
+
+@derive(Eq)
+pub enum LicenceEvent { Type { text: str }, Activate, Deactivate, Check, Buy, Refund }
+
+/// The licence, and the one place to give a key.
+pub fn licence_panel<Msg>(mut v: Page<Msg>, key: str, l: Licence, check: KeyCheck, typed: str, send: |move LicenceEvent| -> Msg) {
+    let look = v.look
+    raw_col(mut v, key, ui.Box { gap: MD }) { mut v =>
+        match l {
+            .Free => {
+                let busy = check is .Checking
+                raw_col(mut v, "words", ui.Box { gap: XXS }) { mut v =>
+                    draw_text(mut v, "t", "Free", .Subtitle, .Semibold, look.ink(), look)
+                    draw_prose(mut v, "d", "Dictation is free. A licence adds meetings and is paid once.", .Body, look.muted(), look)
+                }
+                raw_col(mut v, "give", ui.Box { gap: SM }) { mut v =>
+                    raw_row(mut v, "row", ui.Box { gap: SM }) { mut v =>
+                        raw_col(mut v, "key", ui.Box {}) { mut v => entry(mut v, "box", "Licence key", "Licence key", typed, EntrySpec { bad: check is .Unknown | .Full { .. } }, look, { move t => send(.Type { text: move t }) }) }
+                        button(mut v, "go", if busy { "Checking" } else { "Activate" }, .None, ButtonSpec { kind: .Primary, loading: busy, disabled: typed.trim() == "" }, send(.Activate))
+                    }
+                    match check {
+                        .Unknown => trouble_line(mut v, "wrong", .Error, "This key is not known. Copy it whole from the mail.", look)
+                        .Full { of } => trouble_line(mut v, "wrong", .Error, "This key is on ${of} machines. Take it off one of them first.", look)
+                        .Away { .. } => trouble_line(mut v, "wrong", .Warning, "The server does not answer. Try again in a while.", look)
+                        _ => {}
+                    }
+                }
+                raw_row(mut v, "acts", ui.Box { w: .Hug }) { mut v => button(mut v, "buy", "Buy a licence", .Some(.Open), ButtonSpec { kind: .Ghost }, send(.Buy)) }
+            }
+            .Paid { tail, seats, of, until } => {
+                raw_row(mut v, "head", ui.Box { gap: SM, align: .Center }) { mut v => tone_mark(mut v, "m", .Done, ICON_MD, look); draw_text(mut v, "t", "Licensed", .Subtitle, .Semibold, look.ink(), look) }
+                facts(mut v, "facts", [Fact { label: "Key", value: "Ends in ${tail}" }, Fact { label: "Machines", value: "${seats} of ${of}" }, Fact { label: "Updates", value: "Until ${until}" }])
+                if check is .Away { last } {
+                    raw_row(mut v, "away", ui.Box { gap: SM, align: .Center }) { mut v =>
+                        trouble_line(mut v, "m", .Warning, "Last checked ${last}. It goes on working.", look)
+                        button(mut v, "check", "Check now", .None, ButtonSpec { kind: .Ghost }, send(.Check))
+                    }
+                }
+                raw_row(mut v, "acts", ui.Box { w: .Hug, gap: SM }) { mut v => button(mut v, "off", "Take it off this machine", .None, ButtonSpec {}, send(.Deactivate)); button(mut v, "refund", "Refund", .Some(.Open), ButtonSpec { kind: .Ghost }, send(.Refund)) }
+            }
+            .Ended { tail, on } => {
+                raw_row(mut v, "head", ui.Box { gap: SM, align: .Center }) { mut v => tone_mark(mut v, "m", .Stopped, ICON_MD, look); draw_text(mut v, "t", "Updates have ended", .Subtitle, .Semibold, look.ink(), look) }
+                draw_prose(mut v, "d", "This version goes on working for good.", .Body, look.muted(), look)
+                facts(mut v, "facts", [Fact { label: "Key", value: "Ends in ${tail}" }, Fact { label: "Updates", value: "Ended ${on}" }])
+                raw_row(mut v, "acts", ui.Box { w: .Hug, gap: SM }) { mut v => button(mut v, "buy", "Renew", .None, ButtonSpec { kind: .Primary }, send(.Buy)); button(mut v, "off", "Take it off this machine", .None, ButtonSpec {}, send(.Deactivate)) }
+            }
+        }
+    }
+}
+
+/// What stands in place of a part that comes with the licence. It never asks by itself.
+pub fn locked_feature<Msg>(mut v: Page<Msg>, key: str, icon: Icon, name: str, does: str, move msg: Msg) {
+    let look = v.look
+    raw_col(mut v, key, ui.Box { gap: SM, align: .Center, pad: ui.Insets.all(XXL) }) { mut v =>
+        draw_icon(mut v, "i", icon, ICON_XL, look.muted())
+        draw_text(mut v, "t", name, .Subtitle, .Semibold, look.ink(), look)
+        draw_text(mut v, "d", does, .Body, .Normal, look.muted(), look)
+        raw_row(mut v, "with", ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v => draw_icon(mut v, "l", .Lock, ICON_SM, look.muted()); draw_text(mut v, "t", "Comes with a licence", .Caption, .Normal, look.muted(), look) }
+        raw_spacer(mut v, "gap", .Fill, .Fixed(XS))
+        button(mut v, "how", "How to unlock", .None, ButtonSpec {}, move msg)
+    }
+}
+
+/// How the version in use stands against the newest.
+@derive(Eq)
+pub enum Newer {
+    Current { checked: str }
+    Checking
+    Found { version: str, what: str }
+    Fetching { share: f32 }
+    Ready { version: str }
+    Failed { why: str }
+    /// Updates came to an end with the licence.
+    Ended
+}
+
+@derive(Copy, Eq)
+pub enum AboutEvent { Check, Fetch, Cancel, Restart, Renew, Notes, Report }
+
+/// The app by name and version, and at most one thing to do about it.
+pub fn about_panel<Msg>(mut v: Page<Msg>, key: str, name: str, version: str, icon: Icon, at: Newer, send: |AboutEvent| -> Msg) {
+    let look = v.look
+    let (said, tone): (str, Option<Tone>) = match at {
+        .Current { checked } => ("Up to date, checked ${checked}", .Some(.Done)), .Checking => ("Looking for a newer version", .Some(.Working))
+        .Found { version, what } => ("${version} is here: ${lower_first(what)}", .None), .Fetching { share } => ("Downloading, ${percent(share)}", .None)
+        .Ready { version } => ("${version} is ready", .Some(.Done)), .Failed { why } => (why.clone(), .Some(.Error)), .Ended => ("Updates have ended. This version goes on working.", .Some(.Warning))
+    }
+    raw_col(mut v, key, ui.Box { gap: MD, align: .Center, pad: ui.Insets.all(XL) }) { mut v =>
+        draw_project(mut v, "mark", Project { name: name.clone(), hue: .Some(.Blue), icon: .Some(icon) }, .Lg, look)
+        raw_col(mut v, "words", ui.Box { w: .Hug, gap: XXS, align: .Center }) { mut v =>
+            draw_text(mut v, "t", name, .Title, .Semibold, look.ink(), look)
+            draw_text(mut v, "v", "Version ${version}", .Caption, .Normal, look.muted(), look)
+        }
+        raw_row(mut v, "state", ui.Box { w: .Hug, h: .Fixed(20.0), gap: SM, align: .Center }) { mut v =>
+            if tone is .Some(t) { tone_mark(mut v, "m", t, 14.0, look) }
+            draw_text(mut v, "t", said, .Body, .Normal, look.ink(), look)
+        }
+        if at is .Fetching { share } { draw_bar(mut v, "bar", .Some(share), Span.Sm.pt(), XS, look) }
+        raw_row(mut v, "act", ui.Box { w: .Hug, h: .Fixed(LINE_H) }) { mut v =>
+            match at {
+                .Current { .. } => button(mut v, "b", "Check now", .None, ButtonSpec {}, send(.Check))
+                .Found { .. } => button(mut v, "b", "Download", .None, ButtonSpec { kind: .Primary }, send(.Fetch))
+                .Fetching { .. } => button(mut v, "b", "Cancel", .None, ButtonSpec {}, send(.Cancel))
+                .Ready { .. } => button(mut v, "b", "Restart to update", .None, ButtonSpec { kind: .Primary }, send(.Restart))
+                .Failed { .. } => button(mut v, "b", "Try again", .Some(.Refresh), ButtonSpec {}, send(.Check))
+                .Ended => button(mut v, "b", "Renew", .None, ButtonSpec {}, send(.Renew))
+                .Checking => {}
+            }
+        }
+        raw_row(mut v, "links", ui.Box { w: .Hug, gap: XS }) { mut v =>
+            button(mut v, "notes", "What is new", .None, ButtonSpec { kind: .Ghost }, send(.Notes))
+            button(mut v, "report", "Report a problem", .None, ButtonSpec { kind: .Ghost }, send(.Report))
+        }
+    }
+}
+
+pub fn about_act(id: Id) -> Id { id.child("act").child("b").child("hit") }
+
+@derive(Eq)
+pub enum Posting { Writing, Sending, Sent, Failed { why: str } }
+
+/// A problem the reader reports. A recording holds a voice, so it goes along only when they say so.
+@derive(Eq)
+pub struct Report { words: Writing = Writing {}, tape: bool = false, log: bool = true, at: Posting = .Writing }
+
+@derive(Eq)
+pub enum ReportEvent { Write { ev: Stroke }, Tape, Log, Send, Close }
+
+pub fn Report.apply(mut r: Report, ev: ReportEvent) {
+    match ev { .Write { ev } => r.words.apply(ev), .Tape => r.tape = !r.tape, .Log => r.log = !r.log, .Send => r.at = .Sending, .Close => r = Report {} }
+}
+
+/// What went wrong, in the reader's words, and what goes with it.
+pub fn problem_report<Msg>(mut v: Page<Msg>, key: str, app: str, r: Report, send: |move ReportEvent| -> Msg) {
+    let look = v.look
+    if r.at is .Sent {
+        raw_col(mut v, key, ui.Box { gap: SM, align: .Center, pad: ui.Insets.all(XL) }) { mut v =>
+            tone_mark(mut v, "m", .Done, ICON_XL, look)
+            draw_text(mut v, "t", "Thank you", .Subtitle, .Semibold, look.ink(), look)
+            draw_text(mut v, "d", "The people who make ${app} read every report.", .Body, .Normal, look.muted(), look)
+            raw_spacer(mut v, "gap", .Fill, .Fixed(XS))
+            button(mut v, "close", "Close", .None, ButtonSpec {}, send(.Close))
+        }
+        return
+    }
+    let busy = r.at is .Sending
+    raw_col(mut v, key, ui.Box { gap: MD }) { mut v =>
+        text_area(mut v, "words", "What happened", "What did you do, and what came of it?", r.words, AreaSpec { min_lines: 4, max_lines: 10 }, { move ev => send(.Write { ev: move ev }) })
+        raw_col(mut v, "with", ui.Box { gap: XS }) { mut v =>
+            checkbox(mut v, "tape", "Send my last recording along", if r.tape { .On } else { .Off }, send(.Tape))
+            checkbox(mut v, "log", "Send the log along", if r.log { .On } else { .Off }, send(.Log))
+        }
+        raw_row(mut v, "acts", ui.Box { gap: SM, align: .Center }) { mut v =>
+            if r.at is .Failed { why } { trouble_line(mut v, "wrong", .Error, why, look) } else { raw_space(mut v) }
+            button(mut v, "send", if r.at is .Failed { .. } { "Try again" } else if busy { "Sending" } else { "Send" }, .None, ButtonSpec { kind: .Primary, loading: busy, disabled: r.words.text.trim() == "" }, send(.Send))
+        }
+    }
+}
+
+/// Asked when the reader leaves while a meeting records. Escape goes on recording.
+pub fn quit_confirm<Msg: std.Clone>(mut v: Page<Msg>, key: str, open: bool, time: str, move stay: Msg, move leave: Msg) {
+    dialog(mut v, key, open, "A meeting is recording", "The ${time} so far are saved, and written down the next time you start.", stay.clone()) { mut v =>
+        button(mut v, "leave", "Stop and quit", .None, ButtonSpec {}, leave.clone())
+        button(mut v, "stay", "Keep recording", .None, ButtonSpec { kind: .Primary }, stay.clone())
+    }
+}
+
+/// The quiet line of an app that belongs to a family: "Part of Ace". A press opens the page of it.
+pub fn part_of<Msg>(mut v: Page<Msg>, key: str, name: str, move open: Msg) {
+    let look = v.look
+    let w = words_w(mut v, "Part of", .Caption, .Normal, look) + XS + words_w(mut v, name, .Caption, .Semibold, look)
+    raw_stack(mut v, key, ui.Box.fixed(w, CHIP_H)) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        hit(mut v, "Part of ${name}", R_XS, move open)
+        raw_row(mut v, "face", ui.Box { h: .Fill, gap: XS, align: .Center }) { mut v =>
+            raw_decorative(mut v)
+            draw_text(mut v, "a", "Part of", .Caption, .Normal, look.muted(), look)
+            draw_text(mut v, "b", name, .Caption, .Semibold, if warm { look.ink() } else { look.muted() }, look)
+        }
+    }
+}

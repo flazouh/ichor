@@ -18,7 +18,7 @@ ATTEMPTS = {
     "a_type_size": 'ichor.text(mut v, "t", "Hello", 15.0)',
     "a_text_colour": 'ichor.text(mut v, "t", "Hello", .Body, .Normal, ui.Color.from_rgb(0xff00ff, 1.0))',
     "an_icon_by_name": 'ichor.icon_button(mut v, "i", "Bolt", "bolt.fill", ichor.ButtonSpec {}, .Tap)',
-    "an_icon_that_is_not_there": 'ichor.icon_button(mut v, "i", "Bolt", .Bolt, ichor.ButtonSpec {}, .Tap)',
+    "an_icon_that_is_not_there": 'ichor.icon_button(mut v, "i", "Rocket", .Rocket, ichor.ButtonSpec {}, .Tap)',
     "a_button_colour": 'ichor.button(mut v, "b", "Go", .None, ichor.ButtonSpec { bg: 0xff00ff }, .Tap)',
     "a_button_radius": 'ichor.button(mut v, "b", "Go", .None, ichor.ButtonSpec { radius: 9.0 }, .Tap)',
     "the_engine_under_the_page": 'v.v.rect("r", ui.Box {})',
@@ -58,7 +58,7 @@ impl ichor.App<Msg> for State {
     fn writings(mut _s: State, _each: |mut ichor.Writing| -> ()) {}
 }
 
-pub fn main() -> u8 { provide { ui.WindowHost, ichor.SystemTheme } { ichor.run<State, Msg>("App", State {}) } }
+pub fn main() -> u8 { provide { ui.WindowHost, ichor.System } { ichor.run<State, Msg>("App", State {}) } }
 
 """
 

@@ -8,6 +8,8 @@ pub struct MenuItem {
     icon: Option<Icon> = .None
     /// The colour of the icon. A row that is off or that warns keeps its own ink.
     hue: Option<Hue> = .None
+    /// Colours it stands for, side by side in place of the icon.
+    strip: Vec<Hsv> = []
     /// A shortcut to show, as "mod+shift+p". Bind it yourself with [[on_shortcut]].
     combo: str = ""
     /// A muted word at the end of the row.
@@ -123,12 +125,14 @@ priv struct ListLook {
     keep: bool = false
     /// The lit row shows the cap of the key that picks it.
     enter: bool = false
+    /// The most rows it shows before it scrolls.
+    most: u64 = ROWS
 }
 
 /// How tall a list of `rows` stands, from the first on show.
-priv fn rows_height(items: [MenuItem], rows: [u64], top: u64, look: Look) -> f32 {
+priv fn rows_height(items: [MenuItem], rows: [u64], top: u64, most: u64, look: Look) -> f32 {
     let height: f32 = 0.0
-    for r in top..top + std.num.min<u64>(rows.len(), ROWS) {
+    for r in top..top + std.num.min<u64>(rows.len(), most) {
         if heads(items, rows, r, top) { height += HEAD }
         height += look.metrics().control + SEAM
     }
@@ -154,7 +158,9 @@ priv fn step_row(items: [MenuItem], rows: [u64], from: Option<u64>, down: bool) 
     .None
 }
 
-priv enum RowEvent { Pick { i: u64 }, Popup { ev: PopupEvent } }
+/// A row of a list was picked, or the list itself changed.
+@derive(Eq)
+pub enum RowEvent { Pick { i: u64 }, Popup { ev: PopupEvent } }
 
 /// The rows of an open list with the keys that move through them. `rows` are the items on offer.
 priv fn menu_rows<Msg>(
@@ -164,9 +170,9 @@ priv fn menu_rows<Msg>(
     let m = look.metrics()
     let pitch = m.control + SEAM
     let n = rows.len()
-    let room = std.num.min<u64>(n, ROWS)
+    let room = std.num.min<u64>(n, spec.most)
     let top = std.num.min<u64>(p.top, n - room)
-    let height = rows_height(items, rows, top, look)
+    let height = rows_height(items, rows, top, spec.most, look)
     raw_stack(mut v, key, ui.Box { w: .Fixed(spec.width), h: .Fixed(height) }) { mut v =>
         let list = raw_scope_id(v).child("rows")
         let over: Option<u64> = .None
@@ -208,7 +214,7 @@ priv fn menu_rows<Msg>(
                             raw_on_input(mut v) { move e =>
                                 match e.kind {
                                     .Move => if p.active == .Some(r) && p.parked is .None { .Pass } else { .Send(send(.Popup { ev: .Lit { row: r, over: .None } })) }
-                                    .Wheel { dy, .. } => match rolled(top, n, dy) { .Some(next) => .Send(send(.Popup { ev: .Roll { top: next } })), .None => .Pass }
+                                    .Wheel { dy, .. } => match rolled(top, n, spec.most, dy) { .Some(next) => .Send(send(.Popup { ev: .Roll { top: next } })), .None => .Pass }
                                     _ => .Pass
                                 }
                             }
@@ -219,6 +225,7 @@ priv fn menu_rows<Msg>(
                     let inner = within(items, it.label)
                     raw_row(mut v, "face", ui.Box { h: .Fill, gap: m.gap, align: .Center, pad: ui.Insets.xy(m.row_pad + XXS, 0.0) }) { mut v =>
                         raw_decorative(mut v)
+                        if it.strip.len() > 0 { draw_strip(mut v, "strip", it.strip) }
                         if it.icon is .Some(mark) { draw_icon(mut v, "icon", mark, m.icon, if it.disabled || it.danger { ink } else { look.hued(it.hue, ink) }) }
                         matched(mut v, it.label, strong, ink, look)
                         raw_space(mut v)
@@ -255,15 +262,15 @@ priv fn menu_rows<Msg>(
     }
     raw_on_input(mut v) { move e =>
         match e.kind {
-            .Wheel { dy, .. } => match rolled(top, n, dy) { .Some(next) => .Send(send(.Popup { ev: .Roll { top: next } })), .None => .Pass }
+            .Wheel { dy, .. } => match rolled(top, n, spec.most, dy) { .Some(next) => .Send(send(.Popup { ev: .Roll { top: next } })), .None => .Pass }
             _ => .Pass
         }
     }
 }
 
 /// The first row on show after a turn of the wheel, if that changes it.
-priv fn rolled(top: u64, n: u64, dy: f32) -> Option<u64> {
-    let last = n - std.num.min<u64>(n, ROWS)
+priv fn rolled(top: u64, n: u64, most: u64, dy: f32) -> Option<u64> {
+    let last = n - std.num.min<u64>(n, most)
     let next = if dy > 0.0 { std.num.min<u64>(top + 1, last) } else if top > 0 { top - 1 } else { 0 }
     if next == top { .None } else { .Some(next) }
 }
@@ -658,7 +665,7 @@ pub fn command_menu<Msg>(
     let named: Vec<MenuItem> = []
     for it in items { named.push(if lead && it.suggested { MenuItem { group: "Suggested", ..it.clone() } } else { it.clone() }) }
     let top = std.num.min<u64>(p.top, rows.len() - std.num.min<u64>(rows.len(), ROWS))
-    let tall = raw_spring(mut v, "${key}-tall", if rows.len() == 0 { m.control } else { rows_height(named, rows, top, look) }, MODERATE)
+    let tall = raw_spring(mut v, "${key}-tall", if rows.len() == 0 { m.control } else { rows_height(named, rows, top, ROWS, look) }, MODERATE)
     raw_col(mut v, key, ui.Box {}) { mut v =>
         raw_row(mut v, "line", ui.Box { gap: 0.0, align: .Center, pad: ui.Insets { left: LG, top: SM, right: SM, bottom: SM } }) { mut v =>
             draw_icon(mut v, "icon", .Search, m.icon, look.muted())

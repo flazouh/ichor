@@ -12,7 +12,7 @@ priv struct Manner { from: u64 = 0, to: u64 = 0, strong: bool = false, leaning: 
 priv struct Worded { words: str = "", spans: Vec<Manner> = [] }
 
 @derive(Copy, Eq, Show)
-priv enum Shape { Para, Heading, Item, Code, Rule, Grid }
+priv enum Shape { Para, Heading, Item, Code, Rule, Grid, Front }
 
 @derive(Copy, Eq, Show)
 priv enum Bullet { None, Dot, Figure { n: u64 }, Task { done: bool } }
@@ -24,6 +24,47 @@ priv struct Block { shape: Shape = .Para, level: u64 = 0, bullet: Bullet = .None
 
 @derive(Eq, Show)
 priv struct Marked { blocks: Vec<Block> = [], links: Vec<str> = [] }
+
+/// The facts at the head of a file, between two lines of `---`: each name with what it says, the
+/// entries of a list in one line. Returns the cells and the line after it, or nothing when the first
+/// lines are anything else. While more comes in, the end may still be missing.
+priv fn front_of(lines: [str], growing: bool) -> Option<(Vec<Worded>, u64)> {
+    if lines.len() < 2 || lines[0].trim() != "---" { return .None }
+    let cells: Vec<Worded> = []
+    for i in 1..lines.len() {
+        let l: view str = lines[i]
+        let t = l.trim()
+        if t == "---" || t == "..." { return if cells.len() > 0 { .Some((move cells, i + 1)) } else { .None } }
+        if t == "" || t.starts_with("#") { continue }
+        let n = cells.len()
+        if n > 0 && (t.starts_with("- ") || l.byte(0) == 32u8) {
+            let skip: u64 = if t.starts_with("- ") { 2 } else { 0 }
+            let part: str = t[skip..t.len()].clone()
+            let more = bare_value(part)
+            let was = cells[n - 1].words.clone()
+            cells[n - 1] = plain_words(if was == "" { move more } else { "${was}, ${more}" })
+            continue
+        }
+        let at: u64 = 0
+        while at < t.len() && (is_letter(t.byte(at)) || is_figure(t.byte(at)) || t.byte(at) == 45u8 || t.byte(at) == 46u8) { at += 1 }
+        if at == 0 || at == t.len() || t.byte(at) != 58u8 { return .None }
+        if at + 1 < t.len() && t.byte(at + 1) != 32u8 { return .None }
+        cells.push(plain_words(t[0..at].clone()))
+        cells.push(plain_words(bare_value(t[at + 1..t.len()].trim())))
+    }
+    if growing && cells.len() > 0 { .Some((move cells, lines.len())) } else { .None }
+}
+
+/// A value without the signs around it: quotes, the brackets of a list, or the sign of a long text.
+priv fn bare_value(s: str) -> str {
+    let n = s.len()
+    if n == 1 && (s == ">" || s == "|") { return "" }
+    if n < 2 { return s.clone() }
+    let (a, b) = (s.byte(0), s.byte(n - 1))
+    if (a == 34u8 || a == 39u8) && a == b || a == 91u8 && b == 93u8 { s[1..n - 1].trim().clone() } else { s.clone() }
+}
+
+priv fn plain_words(move s: str) -> Worded { let n = s.len(); Worded { words: move s, spans: if n == 0 { [] } else { [Manner { from: 0, to: n }] } } }
 
 /// Every letter that shows, for what comes in letter by letter.
 priv fn count_in(b: Block) -> u64 {
@@ -63,6 +104,7 @@ priv fn read_marked(text: str, growing: bool) -> Marked {
     // Where the words of each list we are in start, from the outermost.
     let nest: Vec<u64> = []
     let i: u64 = 0
+    if front_of(lines, growing) is .Some(f) { let (cells, next) = move f; out.blocks.push(Block { shape: .Front, cells: move cells, cols: 2 }); i = next }
     while i < lines.len() {
         let line = lines[i].clone()
         let quoted = false

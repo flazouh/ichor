@@ -96,6 +96,7 @@ priv fn rich<Msg>(mut v: Page<Msg>, body: str, growing: bool, width: f32, look: 
             .Code => p.h = code_height(mut v, b.text.words, false, inner, look)
             .Rule => p.h = HAIR
             .Grid => p.set_grid(mut v, b, inner, look)
+            .Front => p.set_front(mut v, b, inner, look)
             _ => {
                 p.set = typeset(mut v, b.text, role_of(b), b.shape is .Heading, inner, look)
                 p.h = p.set.lines.to_f32() * line_pt(role_of(b))
@@ -105,6 +106,24 @@ priv fn rich<Msg>(mut v: Page<Msg>, body: str, growing: bool, width: f32, look: 
         at.push(move p)
     }
     Rich { text: move text, at: move at, w: width, h }
+}
+
+/// The names in a column of their own, no wider than a third, and what they say beside them.
+priv fn Placed.set_front<Msg>(mut p: Placed, mut v: Page<Msg>, b: Block, width: f32, look: Look) {
+    let names: f32 = 0.0
+    let i: u64 = 0
+    while i < b.cells.len() { names = std.num.max<f32>(names, typeset(mut v, b.cells[i], .Caption, false, 100_000.0, look).w); i += 2 }
+    names = std.num.min<f32>(std.f32.ceil(names) + 1.0, (width - LG * 2.0) / 3.0)
+    p.ws = [names, std.num.max<f32>(width - LG * 3.0 - names, LIST_IN)]
+    p.h = MD * 2.0
+    for k in 0..b.cells.len() / 2 {
+        let a = typeset(mut v, b.cells[k * 2], .Caption, false, p.ws[0], look)
+        let c = typeset(mut v, b.cells[k * 2 + 1], .Caption, false, p.ws[1], look)
+        p.rows.push(std.num.max<u64>(a.lines, c.lines).to_f32() * line_pt(.Caption) + XS)
+        p.h += p.rows[k]
+        p.cells.push(move a)
+        p.cells.push(move c)
+    }
 }
 
 /// Every column gets what its widest cell asks for. Where that is too much, the ones that ask for
@@ -166,7 +185,7 @@ pub fn text_code(text: str, i: u64) -> str {
 pub fn formatted<Msg>(mut v: Page<Msg>, key: str, text: str, copied: Option<u64>, send: |TextEvent| -> Msg) {
     let look = v.look
     let r = rich(mut v, text, false, v.room, look)
-    draw_rich(mut v, key, r, 1_000_000_000.0, copied, look.ink(), look, 0, { _, ev => send(ev) })
+    draw_rich(mut v, key, r, 1_000_000_000.0, copied, look.ink(), look, 0, [], { _, ev => send(ev) })
 }
 
 /// A link in block `i` of a [[formatted]] text: on which line it stands, and which piece of the block
@@ -176,9 +195,13 @@ priv fn bit_id(words: Id, line: u64, piece: u64) -> Id { words.child("set").chil
 /// The button that copies block `i`.
 pub fn formatted_copy(text: Id, i: u64) -> Id { text.index(i).child("code").child("b").child("head").child("copy").child("hit") }
 
+/// What is selected in the code of a block.
+@derive(Copy)
+priv struct CodeWash { block: u64, at: ui.Rect }
+
 /// Draws the first `out` letters of `r`, the newest of them still faint. `who` comes back with each
-/// event, for one text among several.
-priv fn draw_rich<Msg>(mut v: Page<Msg>, key: str, r: Rich, out: f32, copied: Option<u64>, ink: ui.Color, look: Look, who: u64, send: |u64, TextEvent| -> Msg) {
+/// event, for one text among several. `washes` are what is selected in its code.
+priv fn draw_rich<Msg>(mut v: Page<Msg>, key: str, r: Rich, out: f32, copied: Option<u64>, ink: ui.Color, look: Look, who: u64, washes: [CodeWash], send: |u64, TextEvent| -> Msg) {
     raw_col(mut v, key, ui.Box { w: .Fixed(r.w) }) { mut v =>
         let base: u64 = 0
         for i in 0..r.at.len() {
@@ -193,6 +216,7 @@ priv fn draw_rich<Msg>(mut v: Page<Msg>, key: str, r: Rich, out: f32, copied: Op
                 raw_col(mut v, "words", ui.Box { pad: ui.Insets { left: p.x + if b.shape is .Item { LIST_IN } else { 0.0 }, top: p.gap, right: 0.0, bottom: 0.0 } }) { mut v =>
                     if b.shape is .Para | .Heading | .Item { draw_set(mut v, b.text, p.set, role_of(b), b.shape is .Heading, start, out, hue, r.text.links, look, who, send) }
                     else if b.shape is .Grid { draw_grid(mut v, b, p, seen, hue, r.text.links, look, who, send) }
+                    else if b.shape is .Front { draw_front(mut v, b, p, seen, r.text.links, look, who, send) }
                     else if b.shape is .Rule { rule(mut v, "rule", look) }
                 }
                 if b.shape is .Code {
@@ -204,7 +228,9 @@ priv fn draw_rich<Msg>(mut v: Page<Msg>, key: str, r: Rich, out: f32, copied: Op
                     raw_col(mut v, "code", ui.Box { pad: ui.Insets { left: p.x, top: p.gap, right: 0.0, bottom: 0.0 } }) { mut v =>
                         let had = v.room
                         v.room = r.w - p.x
-                        code_block(mut v, "b", lang, some, false, copied == .Some(i), send(who, .Copy { code: i }))
+                        let here: Vec<ui.Rect> = []
+                        for c in washes { if c.block == i { here.push(c.at) } }
+                        code_washed(mut v, "b", lang, some, false, copied == .Some(i), here, send(who, .Copy { code: i }))
                         v.room = had
                     }
                 }
@@ -215,6 +241,18 @@ priv fn draw_rich<Msg>(mut v: Page<Msg>, key: str, r: Rich, out: f32, copied: Op
                     let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Bold)), radius: HAIR, opacity: seen })
                     raw_col(mut v, "bar", ui.Box { h: .Fill, w: .Fixed(XXS), pad: ui.Insets { top: if on { 0.0 } else { p.gap }, ..ui.Insets.zero() } }) { mut v => raw_rect(mut v, "r", ui.Box { h: .Fill, style: st }) }
                 }
+            }
+        }
+    }
+}
+
+priv fn draw_front<Msg>(mut v: Page<Msg>, b: Block, p: Placed, seen: f32, links: [str], look: Look, who: u64, send: |u64, TextEvent| -> Msg) {
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Field)), radius: R_MD, opacity: seen })
+    raw_col(mut v, "front", ui.Box { h: .Fixed(p.h), style: st, pad: ui.Insets.xy(LG, MD) }) { mut v =>
+        for k in 0..p.rows.len() {
+            raw_row_ix(mut v, k, ui.Box { h: .Fixed(p.rows[k]), gap: LG }) { mut v =>
+                raw_col(mut v, "name", ui.Box { w: .Fixed(p.ws[0]) }) { mut v => draw_set(mut v, b.cells[k * 2], p.cells[k * 2], .Caption, false, 0, 1_000_000_000.0, look.muted(), links, look, who, send) }
+                raw_col(mut v, "said", ui.Box { w: .Fixed(p.ws[1]) }) { mut v => draw_set(mut v, b.cells[k * 2 + 1], p.cells[k * 2 + 1], .Caption, false, 0, 1_000_000_000.0, look.ink(), links, look, who, send) }
             }
         }
     }

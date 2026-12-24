@@ -1,0 +1,38 @@
+/// An open session as a whole: its head, what was said and done, and where to write.
+namespace ichor
+
+/// What the assistant is about to do while nothing else on the page moves, and for how long.
+pub fn working_row<Msg>(mut v: Page<Msg>, key: str, words: str, took: str) {
+    let look = v.look
+    raw_row(mut v, key, ui.Box { h: .Fixed(ROW_H), gap: MD, align: .Center }) { mut v =>
+        draw_mark(mut v, "m", .Thinking, ICON_MD, look)
+        draw_lit(mut v, "t", words, .Body, .Normal, look)
+        raw_space(mut v)
+        if took != "" { draw_text(mut v, "took", took, .Caption, .Normal, look.muted(), look) }
+    }
+}
+
+/// A session: its [[session_bar]], then `body` with what was said, in a
+/// [[message_scroller]], and `foot` with where to write, which stays. Lines are never wider than they
+/// read well.
+pub fn session_view<Msg>(mut v: Page<Msg>, key: str, s: Session, h: Span, send: |BarEvent| -> Msg, body: |mut Page<Msg>| -> (), foot: |mut Page<Msg>| -> ()) {
+    let room = std.num.min<f32>(v.room - XL * 2.0, READ_W)
+    raw_col(mut v, key, ui.Box { h: h.sizing() }) { mut v =>
+        session_bar(mut v, "bar", s, send)
+        message_scroller(mut v, "said", .Fill) { mut v =>
+            raw_col(mut v, "all", ui.Box { align: .Center, pad: ui.Insets.xy(0.0, LG) }) { mut v =>
+                raw_col(mut v, "body", ui.Box { w: .Fixed(room), gap: LG }) { mut v => raw_within(mut v, room) { mut v => body(mut v) } }
+            }
+        }
+        raw_col(mut v, "foot", ui.Box { align: .Center, pad: ui.Insets { bottom: LG, ..ui.Insets.zero() } }) { mut v =>
+            raw_col(mut v, "in", ui.Box { w: .Fixed(room), gap: SM }) { mut v => raw_within(mut v, room) { mut v => foot(mut v) } }
+        }
+    }
+}
+
+/// The widest a conversation gets, so that a line has about ninety letters.
+priv const READ_W: f32 = 640.0
+
+/// What a [[session_view]] holds, to point at a part of it.
+pub fn session_said(id: Id) -> Id { scroller_body(id.child("said")).child("all").child("body") }
+pub fn session_foot(id: Id) -> Id { id.child("foot").child("in") }

@@ -1,0 +1,330 @@
+/// Room that is shared: panes with an edge to drag, a dock of panels, the bars at the top and the
+/// foot of a window, and what opens over the rest.
+namespace ichor
+
+/// How two panes share their room. `share` is what the first one has, from 0 to 1.
+@derive(Copy, Eq)
+pub struct Panes { share: f32 = 0.5
+    /// One over the other, not side by side.
+    down: bool = false
+}
+
+/// No pane gets smaller than this part of the room.
+priv const PANE_LEAST: f32 = 0.15
+priv fn pane_share(x: f32) -> f32 { std.num.max<f32>(std.num.min<f32>(x, 1.0 - PANE_LEAST), PANE_LEAST) }
+
+/// Two panes with an edge between them to drag. The arrow keys move it too, and a press puts it back in the
+/// middle. `body` draws pane 0 and pane 1, `h` is how tall the two are together.
+pub fn panes<Msg>(mut v: Page<Msg>, key: str, p: Panes, h: Span, send: |f32| -> Msg, body: |mut Page<Msg>, u64| -> ()) {
+    let look = v.look
+    let width = v.room
+    let tall = h.pt()
+    let all = if p.down { tall } else { width } - MD
+    let first = std.f32.floor(all * pane_share(p.share))
+    let clip = raw_style(mut v, ui.Style { clip_children: true })
+    let g = if p.down { raw_open_col(mut v, key, ui.Box { h: .Fixed(tall) }) } else { raw_open_row(mut v, key, ui.Box { h: .Fixed(tall) }) }
+    for i in 0..2u64 {
+        let long = if i == 0 { first } else { all - first }
+        if i == 1 { drag_edge(mut v, "edge", p.down, first, all, look, send) }
+        let (w, t) = if p.down { (width, long) } else { (long, tall) }
+        raw_col_at(mut v, "pane", i, ui.Box { style: clip, ..ui.Box.fixed(w, t) }) { mut v => raw_within(mut v, w) { mut v => body(mut v, i) } }
+    }
+    raw_end(mut v, move g)
+}
+
+pub fn panes_edge(id: Id) -> Id { id.child("edge").child("hit") }
+
+/// The edge between two panes: `at` is where it stands out of `all`. It sends the new share.
+priv fn drag_edge<Msg>(mut v: Page<Msg>, key: str, down: bool, at: f32, all: f32, look: Look, send: |f32| -> Msg) {
+    let share = at / std.num.max<f32>(all, 1.0)
+    raw_stack(mut v, key, if down { ui.Box { h: .Fixed(MD) } } else { ui.Box { w: .Fixed(MD), h: .Fill } }) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        hit(mut v, "Resize", XXS, send(0.5))
+        raw_describe(mut v, 0, percent(share))
+        raw_on_size(mut v, at, down, false) { to, still => send(if still { 0.5 } else { pane_share(to / all) }) }
+        for (k, by) in [(if down { ui.KeyIn.Up } else { ui.KeyIn.Left }, -0.05f32), (if down { ui.KeyIn.Down } else { ui.KeyIn.Right }, 0.05f32)] { raw_on_key(mut v, k, ui.Mods {}, send(pane_share(share + by))) }
+        let line = raw_style(mut v, ui.Style { bg: .Some(if warm { look.tint(.Bold) } else { look.tint(.Fill) }), radius: HAIR, transition: .Curve(FAST.enter) })
+        raw_col(mut v, "line", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: if down { ui.Insets.xy(MD, 0.0) } else { ui.Insets.xy(0.0, MD) } }) { mut v =>
+            raw_decorative(mut v)
+            raw_rect(mut v, "r", if down { ui.Box { h: .Fixed(XXS), style: line } } else { ui.Box { w: .Fixed(XXS), h: .Fill, style: line } })
+        }
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum DockSide { Left, Middle, Right, Bottom }
+pub const DOCK_SIDES: [DockSide; 4] = [.Left, .Middle, .Right, .Bottom]
+
+/// One side of a [[dock]]: the panels it holds as tabs, and the one on show.
+@derive(Eq)
+pub struct DockPart { tabs: Vec<IconTab> = [], at: u64 = 0, size: f32 = 200.0, shut: bool = false }
+
+/// Panels round the work. A side with no panels takes no room.
+@derive(Eq)
+pub struct Dock { parts: Vec<DockPart> }
+
+@derive(Copy, Eq)
+pub enum DockEvent {
+    Pick { side: DockSide, i: u64 }
+    Close { side: DockSide, i: u64 }
+    Move { side: DockSide, i: u64, to: DockSide }
+    Size { side: DockSide, to: f32 }
+    Fold { side: DockSide }
+}
+
+priv fn DockSide.ix(s: DockSide) -> u64 { match s { .Left => 0, .Middle => 1, .Right => 2, .Bottom => 3 } }
+
+pub fn Dock.of(left: [IconTab], middle: [IconTab], right: [IconTab], bottom: [IconTab]) -> Dock {
+    Dock { parts: [DockPart { tabs: left.to_vec() }, DockPart { tabs: middle.to_vec() }, DockPart { tabs: right.to_vec() }, DockPart { tabs: bottom.to_vec(), size: 140.0 }] }
+}
+
+pub fn Dock.part(d: Dock, side: DockSide) -> view DockPart { d.parts[side.ix()] }
+
+fn Dock.take(mut d: Dock, side: DockSide, i: u64) -> Option<IconTab> {
+    let k = side.ix()
+    if i >= d.parts[k].tabs.len() { return .None }
+    let left: Vec<IconTab> = []
+    for t in 0..d.parts[k].tabs.len() { if t != i { left.push(d.parts[k].tabs[t].clone()) } }
+    let gone = d.parts[k].tabs[i].clone()
+    d.parts[k].tabs = move left
+    if d.parts[k].at >= i && d.parts[k].at > 0 { d.parts[k].at -= 1 }
+    .Some(move gone)
+}
+
+pub fn Dock.apply(mut d: Dock, ev: DockEvent) {
+    match ev {
+        .Pick { side, i } => { d.parts[side.ix()].at = i; d.parts[side.ix()].shut = false }
+        .Close { side, i } => { let _ = d.take(side, i) }
+        .Move { side, i, to } => if side != to { if d.take(side, i) is .Some(t) { let k = to.ix(); d.parts[k].tabs.push(t.clone()); d.parts[k].at = d.parts[k].tabs.len() - 1; d.parts[k].shut = false } }
+        .Size { side, to } => d.parts[side.ix()].size = std.num.max<f32>(std.num.min<f32>(to, 480.0), 100.0)
+        .Fold { side } => d.parts[side.ix()].shut = !d.parts[side.ix()].shut
+    }
+}
+
+fn Dock.long(d: Dock, side: DockSide) -> f32 {
+    let p: view DockPart = d.parts[side.ix()]
+    if p.tabs.len() == 0 { 0.0 } else if p.shut { DOCK_BAR } else { p.size }
+}
+
+/// How wide the tabs of a dock are, and a side that is folded.
+priv const DOCK_BAR: f32 = 36.0
+
+/// Panels round the work, each side with its tabs. An edge is dragged, the chevron folds a side, and a panel
+/// goes to another side with Command and an arrow. `body` draws the panel on show.
+pub fn dock<Msg>(mut v: Page<Msg>, key: str, d: Dock, h: Span, send: |DockEvent| -> Msg, body: |mut Page<Msg>, DockSide, u64| -> ()) {
+    let look = v.look
+    let width = v.room
+    let tall = h.pt()
+    let (left, right, foot) = (d.long(.Left), d.long(.Right), d.long(.Bottom))
+    let high = tall - if foot > 0.0 { foot + MD } else { 0.0 }
+    let mid = width - if left > 0.0 { left + MD } else { 0.0 } - if right > 0.0 { right + MD } else { 0.0 }
+    raw_col(mut v, key, ui.Box { h: .Fixed(tall) }) { mut v =>
+        raw_row(mut v, "top", ui.Box { h: .Fixed(high) }) { mut v =>
+            for side in [DockSide.Left, DockSide.Middle, DockSide.Right] {
+                let w = match side { .Left => left, .Right => right, _ => mid }
+                if side is .Right && right > 0.0 { dock_edge(mut v, d, .Right, look, send) }
+                if w > 0.0 { raw_col(mut v, "${side}", ui.Box.fixed(w, high)) { mut v => dock_part(mut v, d, side, w, high, look, send, body) } }
+                if side is .Left && left > 0.0 { dock_edge(mut v, d, .Left, look, send) }
+            }
+        }
+        if foot > 0.0 {
+            dock_edge(mut v, d, .Bottom, look, send)
+            raw_col(mut v, "Bottom", ui.Box.fixed(width, foot)) { mut v => dock_part(mut v, d, .Bottom, width, foot, look, send, body) }
+        }
+    }
+}
+
+priv fn dock_edge<Msg>(mut v: Page<Msg>, d: Dock, side: DockSide, look: Look, send: |DockEvent| -> Msg) {
+    let size = d.parts[side.ix()].size
+    let down = side is .Bottom
+    raw_stack(mut v, "${side}-edge", if down { ui.Box { h: .Fixed(MD) } } else { ui.Box { w: .Fixed(MD), h: .Fill } }) { mut v =>
+        if d.parts[side.ix()].shut { return }
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        hit(mut v, "Resize", XXS, send(.Size { side, to: size }))
+        raw_on_size(mut v, size, down, !(side is .Left)) { to, _still => send(.Size { side, to }) }
+        let line = raw_style(mut v, ui.Style { bg: .Some(if warm { look.tint(.Bold) } else { ui.Color.clear() }), radius: HAIR, transition: .Curve(FAST.enter) })
+        raw_col(mut v, "line", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: if down { ui.Insets.xy(MD, 0.0) } else { ui.Insets.xy(0.0, MD) } }) { mut v =>
+            raw_decorative(mut v)
+            raw_rect(mut v, "r", if down { ui.Box { h: .Fixed(XXS), style: line } } else { ui.Box { w: .Fixed(XXS), h: .Fill, style: line } })
+        }
+    }
+}
+
+priv fn dock_part<Msg>(mut v: Page<Msg>, d: Dock, side: DockSide, w: f32, h: f32, look: Look, send: |DockEvent| -> Msg, body: |mut Page<Msg>, DockSide, u64| -> ()) {
+    let p: view DockPart = d.parts[side.ix()]
+    let up = look.raise(2)
+    let st = raw_style(mut v, ui.Style { clip_children: true, ..up.elevated(R_LG) })
+    let folds = !(side is .Middle)
+    raw_col(mut v, "part", ui.Box { style: st, ..ui.Box.fixed(w, h) }) { mut v =>
+        let slim = p.shut && !(side is .Bottom)
+        raw_standing(mut v, up, w - LG * 2.0) { mut v =>
+            raw_row(mut v, "bar", ui.Box { h: .Fixed(DOCK_BAR), gap: XXS, align: .Center, pad: ui.Insets.xy(XS + XXS, 0.0) }) { mut v =>
+                if !slim { for i in 0..p.tabs.len() { dock_tab(mut v, p, side, i, up, send) }; raw_space(mut v) }
+                if folds { tap(mut v, "fold", if p.shut { "Open the panels" } else { "Fold the panels" }, match side { .Left => if p.shut { .ChevronRight } else { .ChevronLeft }, .Right => if p.shut { .ChevronLeft } else { .ChevronRight }, _ => if p.shut { .ChevronUp } else { .ChevronDown } }, up.muted(), send(.Fold { side })) }
+            }
+            if !p.shut && p.at < p.tabs.len() { raw_col_at(mut v, "panel", p.at, ui.Box { h: .Fill, pad: ui.Insets { left: LG, right: LG, top: XS, bottom: LG } }) { mut v => body(mut v, side, p.at) } }
+        }
+    }
+}
+
+priv fn dock_tab<Msg>(mut v: Page<Msg>, p: DockPart, side: DockSide, i: u64, look: Look, send: |DockEvent| -> Msg) {
+    let t: view IconTab = p.tabs[i]
+    let on = i == p.at
+    let w = words_w(mut v, t.label, .Caption, .Semibold, look) + 14.0 + SM + MD + 22.0
+    raw_stack_at(mut v, "tab", i, ui.Box.fixed(w, 24.0)) { mut v =>
+        let near = raw_hover_within(mut v, raw_scope_id(v))
+        surface(mut v, w, 24.0, R_SM, if on { look.selected() } else if near { look.hover() } else { ui.Color.clear() }, look.tint(.Press))
+        hit(mut v, t.label, R_SM, send(.Pick { side, i }))
+        raw_describe(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        raw_on_key(mut v, .Right, ui.Mods {}, send(.Pick { side, i: wrap_step(i, p.tabs.len(), true) }))
+        raw_on_key(mut v, .Left, ui.Mods {}, send(.Pick { side, i: wrap_step(i, p.tabs.len(), false) }))
+        for (k, to) in [(ui.KeyIn.Left, DockSide.Left), (ui.KeyIn.Right, DockSide.Right), (ui.KeyIn.Down, DockSide.Bottom), (ui.KeyIn.Up, DockSide.Middle)] { raw_on_key(mut v, k, ui.Mods { cmd: true }, send(.Move { side, i, to })) }
+        raw_row(mut v, "face", ui.Box { h: .Fill, gap: SM, align: .Center, pad: ui.Insets { left: MD, ..ui.Insets.zero() } }) { mut v =>
+            raw_decorative(mut v)
+            draw_icon(mut v, "i", t.icon, 14.0, if on { look.ink() } else { look.muted() })
+            draw_text(mut v, "t", t.label, .Caption, if on { .Semibold } else { .Normal }, if on { look.ink() } else { look.muted() }, look)
+        }
+        if near { raw_row(mut v, "end", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: XXS, ..ui.Insets.zero() } }) { mut v => draw_cross(mut v, "off", "Close ${t.label}", 16.0, send(.Close { side, i })) } }
+    }
+    feel(mut v)
+}
+
+pub fn dock_tab_id(id: Id, side: DockSide, i: u64) -> Id { dock_side(id, side).child("part").child("bar").child("tab").index(i).child("hit") }
+pub fn dock_fold_id(id: Id, side: DockSide) -> Id { dock_side(id, side).child("part").child("bar").child("fold").child("hit") }
+priv fn dock_side(id: Id, side: DockSide) -> Id { if side is .Bottom { id.child("Bottom") } else { id.child("top").child("${side}") } }
+
+/// One thing at the foot of a window. Those with `end` stand on the right.
+@derive(Eq)
+pub struct StatusItem { label: str, icon: Option<Icon> = .None, tone: Option<Tone> = .None, end: bool = false }
+
+/// The foot of a window: where the work is, and how it stands. Each part opens more about itself.
+pub fn status_bar<Msg>(mut v: Page<Msg>, key: str, items: [StatusItem], press: |u64| -> Msg) {
+    let look = v.look
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.hover()) })
+    raw_row(mut v, key, ui.Box { h: .Fixed(LINE_H), align: .Center, style: st, pad: ui.Insets.xy(XS, 0.0) }) { mut v =>
+        for end in [false, true] {
+            if end { raw_space(mut v) }
+            for i in 0..items.len() {
+                let it: view StatusItem = items[i]
+                if it.end != end { continue }
+                let w = words_w(mut v, it.label, .Caption, .Normal, look) + SM * 2.0 + if it.icon is .Some(_) || it.tone is .Some(_) { ICON_SM + XS } else { 0.0 }
+                raw_stack_ix(mut v, i, ui.Box.fixed(w, CHIP_H)) { mut v =>
+                    let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+                    surface(mut v, w, CHIP_H, R_XS, if warm { look.selected() } else { ui.Color.clear() }, look.tint(.Press))
+                    hit(mut v, it.label, R_XS, press(i))
+                    raw_row(mut v, "face", ui.Box { h: .Fill, gap: XS, align: .Center, pad: ui.Insets.xy(SM, 0.0) }) { mut v =>
+                        raw_decorative(mut v)
+                        if it.tone is .Some(t) { tone_mark(mut v, "m", t, ICON_SM, look) } else if it.icon is .Some(k) { draw_icon(mut v, "i", k, ICON_SM, look.muted()) }
+                        draw_text(mut v, "t", it.label, .Caption, .Normal, if warm { look.ink() } else { look.muted() }, look)
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn status_id(id: Id, i: u64) -> Id { id.index(i).child("hit") }
+
+/// The top of a window: what it shows, in the middle of what is left beside the window's own
+/// buttons, and a few tools at its end. The window is moved by it.
+@inline
+pub fn title_bar<Msg>(mut v: Page<Msg>, key: str, title: str, detail: str, tools: |mut Page<Msg>| -> ()) {
+    raw_row(mut v, key, ui.Box { h: .Fixed(40.0), gap: SM, align: .Center, pad: ui.Insets { left: WINDOW_BUTTONS, right: MD, ..ui.Insets.zero() } }) { mut v =>
+        title_words(mut v, title, detail)
+        raw_space(mut v)
+        raw_row(mut v, "tools", ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v => tools(mut v) }
+    }
+}
+
+/// Where the red, amber and green buttons of a window end.
+priv const WINDOW_BUTTONS: f32 = 84.0
+
+priv fn title_words<Msg>(mut v: Page<Msg>, title: str, detail: str) {
+    let look = v.look
+    let room = v.room * 0.5
+    raw_row(mut v, "words", ui.Box { w: .Hug, gap: MD, align: .Center }) { mut v =>
+        cut_line(mut v, "t", title, .Body, .Semibold, look.ink(), room, look)
+        if detail != "" { cut_line(mut v, "d", detail, .Caption, .Normal, look.muted(), room * 0.5, look) }
+    }
+}
+
+/// Pictures or cards that turn one at a time. Arrows show under the pointer and the dots say where
+/// it is. `body` draws page `i`. To turn by itself, send the next page from a timer of the app, and not while
+/// someone rests on it.
+pub fn carousel<Msg: std.Clone>(mut v: Page<Msg>, key: str, n: u64, at: u64, h: Span, pick: |u64| -> Msg, body: |mut Page<Msg>, u64| -> ()) {
+    let to: Vec<Msg> = []
+    for i in 0..n { to.push(pick(i)) }
+    if at >= n { return }
+    let clip = raw_style(mut v, ui.Style { clip_children: true, radius: R_LG })
+    raw_col(mut v, key, ui.Box { gap: MD, align: .Center }) { mut v =>
+        raw_stack(mut v, "view", ui.Box { h: .Fixed(h.pt()), style: clip }) { mut v =>
+            let near = raw_hover_within(mut v, raw_scope_id(v))
+            let come = raw_style(mut v, ui.Style { fade_enter: true, transition: .Curve(MODERATE.enter) })
+            raw_col_at(mut v, "page", at, ui.Box { h: .Fill, style: come }) { mut v => body(mut v, at) }
+            let seen = raw_style(mut v, ui.Style { opacity: if near { 1.0 } else { 0.0 }, transition: .Curve(FAST.enter) })
+            raw_row(mut v, "arrows", ui.Box { h: .Fill, align: .Center, style: seen, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+                if at > 0 { icon_button(mut v, "back", "The one before", .ChevronLeft, ButtonSpec {}, to[at - 1].clone()) }
+                raw_space(mut v)
+                if at + 1 < n { icon_button(mut v, "on", "The next one", .ChevronRight, ButtonSpec {}, to[at + 1].clone()) }
+            }
+        }
+        feel(mut v)
+        draw_dots(mut v, "dots", at, 1.0, to)
+    }
+}
+
+/// More about something, while the pointer rests on it. `body` draws the thing itself when it is
+/// given false, and the card when it is given true. Put nothing in it that is found nowhere else.
+pub fn hover_card<Msg>(mut v: Page<Msg>, key: str, open: bool, w: Span, body: |mut Page<Msg>, bool| -> ()) {
+    let look = v.look
+    raw_stack(mut v, key, ui.Box { w: .Hug, h: .Fixed(LINE_H) }) { mut v =>
+        let over = raw_hover_within(mut v, raw_scope_id(v))
+        raw_row(mut v, "face", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v => body(mut v, false) }
+        feel(mut v)
+        let up = look.float()
+        let rest = resting(mut v, "rest", over) || open
+        let grow = opening(mut v, "grow", rest)
+        if rest { panel(mut v, .Bottom, LINE_H, w.pt(), grow, up) { mut v => raw_col(mut v, "in", ui.Box { pad: ui.Insets.all(SM), gap: SM }) { mut v => raw_within(mut v, w.pt() - SM * 2.0) { mut v => body(mut v, true) } } } }
+    }
+}
+
+/// A button that opens a small panel for a few controls. For a list of actions use [[dropdown]], and
+/// for what stops the work a [[dialog]].
+@inline
+pub fn popover<Msg: std.Clone>(mut v: Page<Msg>, key: str, label: str, icon: Option<Icon>, open: bool, w: Span, move press: Msg, body: |mut Page<Msg>| -> ()) {
+    let look = v.look
+    raw_stack(mut v, key, ui.Box { w: .Hug, h: .Fixed(LINE_H) }) { mut v =>
+        menu_button(mut v, "button", label, icon, open, look, press.clone())
+        let grow = opening(mut v, "grow", open)
+        if open {
+            let up = look.float()
+            panel(mut v, .Bottom, LINE_H, w.pt(), grow, up) { mut v =>
+                raw_key(mut v, .Escape, ui.Mods {}, press.clone())
+                raw_col(mut v, "in", ui.Box { pad: ui.Insets.all(MD), gap: MD }) { mut v => raw_within(mut v, w.pt() - MD * 2.0) { mut v => body(mut v) } }
+            }
+        }
+    }
+}
+
+/// A list so long that only the rows on show are drawn. `top` is how far it is scrolled, in rows,
+/// `fits` how many show. Give what it sends to [[rows_top]].
+pub fn long_list<Msg>(mut v: Page<Msg>, key: str, n: u64, top: f32, fits: u64, roll: |f32| -> Msg, body: |mut Page<Msg>, u64| -> ()) {
+    let first = std.f32.floor(rows_top(top, 0.0, n, fits)).to_u64()
+    let at = rows_top(top, 0.0, n, fits)
+    let end = std.num.min<u64>(first + fits + 1, n)
+    let tall = std.num.min<u64>(fits, n).to_f32() * LINE_H
+    let clip = raw_style(mut v, ui.Style { clip_children: true })
+    raw_stack(mut v, key, ui.Box { h: .Fixed(tall), style: clip }) { mut v =>
+        raw_describe(mut v, 0, "Rows ${first + 1} to ${std.num.min<u64>(first + fits, n)} of ${n}")
+        raw_col(mut v, "rows", ui.Box { h: .Fixed(((end - first).to_f32() - (at - first.to_f32())) * LINE_H), justify: .End }) { mut v =>
+            for i in first..end { raw_row_ix(mut v, i, ui.Box { h: .Fixed(LINE_H), align: .Center }) { mut v => body(mut v, i) } }
+        }
+        if n > fits {
+            scroll_thumb(mut v, "thumb", first, fits, n, tall)
+            raw_on_input(mut v) { move e => match e.kind { .Wheel { dy, .. } => .Send(roll(dy / LINE_H)), _ => .Pass } }
+        }
+    }
+}
+
+/// Where a [[long_list]] stands after it is scrolled `by` rows, and never past its ends.
+pub fn rows_top(top: f32, by: f32, n: u64, fits: u64) -> f32 { std.num.max<f32>(std.num.min<f32>(top + by, n.to_f32() - fits.to_f32()), 0.0) }

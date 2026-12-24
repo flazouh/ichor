@@ -288,7 +288,7 @@ fn told_blocks(text: str, growing: bool) -> str {
     let m = read_marked(text, growing)
     let out = ""
     for b in m.blocks {
-        let kind = match b.shape { .Para => "p", .Heading => "h${b.level}", .Item => match b.bullet { .Figure { n } => "${n}.", .Task { done } => if done { "[x]" } else { "[ ]" }, _ => "-" }, .Code => "code ${b.lang}", .Rule => "rule", .Grid => "grid ${b.cols}" }
+        let kind = match b.shape { .Para => "p", .Heading => "h${b.level}", .Item => match b.bullet { .Figure { n } => "${n}.", .Task { done } => if done { "[x]" } else { "[ ]" }, _ => "-" }, .Code => "code ${b.lang}", .Rule => "rule", .Grid => "grid ${b.cols}", .Front => "front" }
         let deep = if b.level > 0 && !(b.shape is .Heading) { "+${b.level}" } else { "" }
         out.push("${if b.quoted { "> " } else { "" }}${kind}${deep}: ${told_words(b.text)}")
         for c in b.cells { out.push("|${told_words(c)}") }
@@ -364,4 +364,167 @@ test "a face has the letters and the colour of its name" {
 
 test "a link reads on every surface" {
     for mode in [Mode.Dark, Mode.Light] { for level in 1..=8u64 { let l = Look { mode, level }; assert contrast(l.link_ink(), l.surface()) >= 4.5 } }
+}
+
+test "a chart's scale is round, holds the highest and has four steps at most" {
+    for most in 0..3000u64 {
+        let (top, step) = chart_scale(most)
+        assert top >= most && top > 0 && top % step == 0 && top / step <= 4
+        assert most < 8 || top < most * 2 + 1
+    }
+    assert chart_scale(98) == (100, 25) || chart_scale(98) == (100, 50)
+}
+
+test "the zoom goes by five and stops at both ends" {
+    assert next_zoom(100, true) == 105 && next_zoom(100, false) == 95
+    assert next_zoom(103, true) == 105 && next_zoom(103, false) == 100
+    assert next_zoom(200, true) == 200 && next_zoom(75, false) == 75
+}
+
+test "the zoom arrives, and never overshoots on its way" {
+    let z = Zoom {}
+    zoom_set(mut z, 150)
+    let (now, was): (u64, f32) = (1_000_000_000, 1.0)
+    let n: u64 = 0
+    while zoom_glide(mut z, now) { assert z.now > was && z.now <= 1.5; was = z.now; now += 8_333_333; n += 1 }
+    assert z.now == 1.5 && n > 5 && n < 60
+}
+
+@derive(Eq)
+enum Tapped { Once }
+struct Kept { taps: u64 = 0, percent: u64 = 0 }
+impl App<Tapped> for Kept {
+    fn zoom(_s: Kept) -> u64 { 110 }
+    fn zoomed(mut s: Kept, percent: u64) { s.percent = percent }
+    fn draw(_s: Kept, mut v: Page<Tapped>) { column(mut v, "all", Flow { pad: .Xxxl }) { mut v => button(mut v, "b", "Tap", .None, ButtonSpec {}, .Once); text(mut v, "t", "Words") } }
+    fn on(mut s: Kept, _msg: Tapped, mut _cmds: Cmds<Tapped>) { s.taps += 1 }
+    fn writings(mut _s: Kept, _each: |mut Writing| -> ()) {}
+}
+
+test "the keys zoom from the size an app kept, and the pill comes and goes" {
+    let r = Rig.new<Kept, Tapped>(Kept {}, 900.0, 600.0)
+    assert !r.has(zoom_id("more"))
+    r.press("mod+=")
+    r.settle()
+    assert r.app.zoom.to == 115 && r.app.state.percent == 115 && r.has(zoom_id("more")) && r.has(zoom_id("back"))
+    for _ in 0..3 { r.click(zoom_id("less")) }
+    assert r.app.zoom.to == 100
+    r.press("mod+-")
+    r.click(zoom_id("more"))
+    r.press("mod+-")
+    r.press("mod+0")
+    assert r.app.zoom.to == 100
+    r.move_to(5.0, 5.0)
+    for _ in 0..6 { r.settle() }
+    assert !r.has(zoom_id("more"))
+}
+
+fn twice(mut r: Rig<Kept, Tapped>, x: f32, y: f32) { for _ in 0..2 { r.move_to(x, y); r.press_at(x, y); r.release_at(x, y) } }
+
+test "two clicks on an empty place ask for the whole screen, and on a button they are two presses" {
+    let r = Rig.new<Kept, Tapped>(Kept {}, 900.0, 600.0)
+    twice(mut r, 500.0, 400.0)
+    assert r.app.widen
+    r.app.widen = false
+    let at = r.spot(root().child("all").child("b").child("hit"))
+    assert at.w > 0.0
+    r.settle()
+    twice(mut r, at.x + 5.0, at.y + 5.0)
+    assert r.app.state.taps == 2 && !r.app.widen
+}
+
+test "a file, a path and a word each tell their language" {
+    let (a, b, c): (Option<Language>, Option<Language>, Option<Language>) = (language_of("auth/session.blood"), language_of("Main.TS"), language_of("rust"))
+    assert a == .Some(.Blood) && b == .Some(.TypeScript) && c == .Some(.Rust)
+    assert language_of("a.rs/notes") is .None && language_of("photo.png") is .None && language_of("") is .None && language_of("x.") is .None
+    assert Language.Blood.name() == "Blood" && Language.Cpp.name() == "C++"
+    // No word stands for two languages, and the marks are the last icons there are, in the same order.
+    for i in 0..LANGUAGES.len() {
+        assert LANGUAGES[i].icon() == ICONS[ICONS.len() - FRAMEWORKS.len() - LANGUAGES.len() + i]
+        for w in words_for(LANGUAGES[i]).split(" ") { if w != "" { assert language_of(w) == .Some(LANGUAGES[i]) } }
+    }
+}
+
+test "a framework is told by its files before their language" {
+    assert framework_of("web/next.config.ts") == .Some(.NextJs) && framework_of("src/App.vue") == .Some(.Vue) && framework_of("package.json") == .Some(.NodeJs)
+    assert framework_of("Dockerfile") == .Some(.Docker) && framework_of(".gitignore") == .Some(.Git) && framework_of("a/Button.stories.tsx") == .Some(.Storybook)
+    assert framework_of("session.ts") is .None && framework_of("notes.git") is .None && framework_of("") is .None && framework_of("next/page.tsx") is .None
+    assert file_icon("vite.config.js").0 == .Vite && file_icon("main.rs").0 == .Rust && file_icon("logo.svg").0 == .Image && file_icon("a.b/README").0 == .Document
+    for i in 0..FRAMEWORKS.len() {
+        assert FRAMEWORKS[i].icon() == ICONS[ICONS.len() - FRAMEWORKS.len() + i]
+        for w in framework_words(FRAMEWORKS[i]).split(" ") { if w != "" && !w.ends_with(".config") { assert framework_of(w) == .Some(FRAMEWORKS[i]) } }
+    }
+}
+
+test "every mark has its own colours in both themes, and no other icon has" {
+    assert MARK_INKS.len() == (LANGUAGES.len() + FRAMEWORKS.len()) * 4 && UNDER_STARTS.len() == (LANGUAGES.len() + FRAMEWORKS.len() + 1) * 2
+    for i in 0..ICONS.len() { assert ICONS[i].is_mark() == (i >= ICONS.len() - LANGUAGES.len() - FRAMEWORKS.len()) }
+}
+
+test "a row of a tree starts after the lines of its folders" {
+    let t = Tree.of([Changed { path: "a/b.rs" }, Changed { path: "c.rs" }])
+    assert t.nodes[0].left() == 0.0 && t.nodes[1].left() == XL + LG && t.nodes[2].left() == LG
+}
+
+test "a tree puts folders first, joins those that hold only one, and adds up what changed" {
+    let files: Vec<Changed> = []
+    for p in ["README.md", "src/z.rs", "src/deep/only/a.rs", "src/deep/only/B.rs", "app/x/y/one.ts", "Cargo.toml"] { files.push(Changed { path: p.clone(), added: 2, removed: 1 }) }
+    let t = Tree.of(files)
+    let said = ""
+    for n in t.nodes { said = "${said} ${n.level}${n.name}" }
+    assert said == " 0app/x/y 1one.ts 0src 1deep/only 2a.rs 2B.rs 1z.rs 0Cargo.toml 0README.md"
+    assert t.nodes[2].added == 6 && t.nodes[2].removed == 3 && t.nodes[0].path == "app/x/y"
+    // A shut folder hides all that is in it, and a file that is revealed opens what it is in.
+    let _ = t.apply(.Press { at: 2 })
+    assert t.shown().len() == 5
+    t.rows = .Some(3)
+    t.reveal(3)
+    assert t.shown().len() == 9 && t.at == 5 && t.top == 3.0 && t.chosen == .Some(3)
+    let _ = t.apply(.Roll { by: 100.0 })
+    assert t.top == 6.0
+    let _ = t.apply(.All { open: false })
+    assert t.shown().len() == 4 && t.top == 0.0 && t.nodes[t.at].level == 0
+    assert Tree.of([]).nodes.len() == 0
+}
+
+test "a tree holds twenty thousand files, and stays in its place" {
+    let files: Vec<Changed> = []
+    for i in 0..20_000u64 { files.push(Changed { path: "pack${i % 40}/part${i % 700}/file${(i * 7919) % 20_000}.ts" }) }
+    let t = Tree.of(files)
+    t.rows = .Some(30)
+    t.reveal(19_999)
+    // As many draws and turns of the wheel as two seconds hold.
+    for _ in 0..120u64 { let _ = t.apply(.Roll { by: 1.0 }) }
+    assert t.nodes.len() > 20_000 && t.top + 30.0 <= t.shown().len().to_f32()
+}
+
+test "facts at the head of a text are read, and a rule at the head stays a rule" {
+    assert told_blocks("---\ntitle: One: two\ntags: [a, b]\nwho:\n  - Dana\n  - 'Sam'\n---\n# Head", false) == "front: |title|One: two|tags|a, b|who|Dana, Sam\nh1: Head\n"
+    assert told_blocks("---\ntitle: One\nda", true) != "" && told_blocks("---\ntitle: One", true) == "front: |title|One\n"
+    assert told_blocks("---\nwords\n---", false) == "rule: \nh2: words\n" && told_blocks("---\ntitle: One", false) == "rule: \np: title: One\n"
+}
+
+/// The words of each kind in a line of code, but the plain ones.
+fn told_runs(path: str, s: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    for r in runs_of(s, tongue_of(path)) {
+        assert r.from == at && r.to > at
+        at = r.to
+        if !(r.token is .Plain) { out.push("${match r.token { .Keyword => "k", .Text => "t", .Figure => "n", .Kind => "K", .Call => "c", _ => "/" }}:${s[r.from..r.to]};") }
+    }
+    assert at == s.len()
+    move out
+}
+
+test "HTML, Markdown, Lua and Protobuf are told apart in a line" {
+    assert told_runs("a.html", "<a href=\"x\">don't</a> <!-- y -->") == "k:a;K:href;t:\"x\";k:a;/:<!-- y -->;"
+    assert told_runs("a.md", "## Two `x`") == "k:## Two `x`;" && told_runs("a.md", "- run `x` it") == "n:-;t:`x`;"
+    assert told_runs("a.lua", "local x = 1 -- one") == "k:local;n:1;/:-- one;" && told_runs("a.proto", "message A { // b") == "k:message;K:A;/:// b;"
+}
+
+test "menus are told to the system a row to a line, and its answer names the row" {
+    let list: Vec<MenuList> = [MenuList { name: "Go", items: [MenuItem { label: "A\tb", combo: "mod+a" }, MenuItem { label: "C", disabled: true, group: "End" }], on: [0] }]
+    assert told_menus(list) == "M\tGo\nR\tA b\tmod+a\tc\t\t\nR\tC\t\td\tEnd\t\n"
+    assert menu_answer(0) is .None && menu_answer(1) == .Some((0, 0)) && menu_answer(2004) == .Some((2, 3))
 }

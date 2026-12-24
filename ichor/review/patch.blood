@@ -30,6 +30,9 @@ pub struct Patch {
     lines: Vec<PatchLine> = []
 }
 
+/// Its line in a [[changed_files]] or a [[Tree]].
+pub fn Patch.changed(p: Patch) -> Changed { Changed { path: p.path.clone(), how: p.how.clone(), added: p.added, removed: p.removed } }
+
 /// Reads the output of `git diff`, one [[Patch]] for each file. What it does not know it passes over.
 pub fn read_patch(text: str) -> Vec<Patch> {
     let out: Vec<Patch> = []

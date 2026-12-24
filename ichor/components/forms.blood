@@ -497,7 +497,7 @@ pub fn input_message<Msg: std.Clone>(
         }
         raw_col(mut v, "text", ui.Box { pad: ui.Insets.xy(MD, SM) }) { mut v =>
             let area = AreaSpec { min_lines: 2, max_lines: 8, enter_sends: true, bare: true }
-            raw_within(mut v, width - XXXL) { mut v => docked_area(mut v, "area", "Message", example, w, area, dock, send) }
+            raw_within(mut v, width - XXXL) { mut v => let _ = docked_area(mut v, "area", "Message", example, w, area, dock, send) }
         }
         if asks is .None && dock.words.len() > 0 && w.focused {
             let list: Vec<Mention> = []

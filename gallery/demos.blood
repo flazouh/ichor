@@ -84,6 +84,8 @@ pub enum Demo {
     Read { ev: ichor.TextEvent }
     Unread
     Sides { i: u64 }
+    Tree { ev: ichor.TreeEvent }
+    Look { i: u64, ev: ichor.DiffEvent }
     Answer { ev: ichor.AnswerEvent }
     Told { turn: u64 }
     Session { ev: ichor.SessionEvent }
@@ -99,10 +101,26 @@ pub enum Demo {
     Speak
     Undecide
     Away
+    Runs { ev: RunDemo }
+    Desk { ev: DeskDemo }
+    Change { ev: ChangeDemo }
+    Pref { ev: PrefDemo }
+    Voice { ev: VoiceDemo }
+    Small { ev: SmallDemo }
+    Start { ev: StartDemo }
+    Ide { ev: IdeDemo }
     None
 }
 
 pub struct Demos {
+    ide: IdeDemos = IdeDemos {}
+    start: StartDemos = StartDemos {}
+    small: SmallDemos = SmallDemos {}
+    voice: VoiceDemos = VoiceDemos {}
+    pref: PrefDemos = PrefDemos {}
+    change: ChangeDemos = ChangeDemos {}
+    desk: DeskDemos = DeskDemos {}
+    runs: RunDemos = RunDemos {}
     checks: [bool; 3] = [true, false, false]
     secret: ichor.Writing = ichor.Writing {}
     unmasked: bool = false
@@ -158,6 +176,9 @@ pub struct Demos {
     mail: Vec<ichor.Said> = [ichor.Said { mine: true, body: "Refresh the session a little earlier then.", time: "10:04", at: .Lost }]
     mailbox: ichor.Talk = ichor.Talk {}
     patches: Vec<ichor.Patch> = patches()
+    tree: ichor.Tree = pull_tree()
+    pulls: Vec<ichor.Patch> = pull_patches()
+    looks: Vec<ichor.DiffView> = pull_looks()
     /// The code that was just copied, and where the last link goes.
     took: Option<u64> = .None
     went: str = ""
@@ -310,7 +331,7 @@ fn mentions() -> Vec<ichor.Mention> {
     [
         ichor.Mention { label: "Bo Lindqvist", detail: "Backend", hue: .Some(.Blue), group: "People" }
         ichor.Mention { label: "Dana Brooks", detail: "Product", hue: .Some(.Purple), group: "People" }
-        ichor.Mention { label: "session.blood", detail: "server", icon: .Code, hue: .Some(.Orange), group: "Files" }
+        ichor.Mention { label: "session.blood", detail: "server", icon: .Blood, group: "Files" }
         ichor.Mention { label: "review", detail: "Review the changes on this branch", icon: .Terminal, command: true }
         ichor.Mention { label: "test", detail: "Run the tests", icon: .Terminal, command: true }
         ichor.Mention { label: "compact", detail: "Shorten the conversation", icon: .Terminal, command: true }
@@ -344,9 +365,20 @@ fn swatches() -> Vec<ichor.Hsv> {
 pub fn Demos.any_open(d: Demos) -> bool {
     d.drop.open || d.context.open || d.combo.open || d.tags.open || d.auto.open || d.one.open || d.stay.open || d.ink.open
         || d.grid.filter.open || d.grid.columns.open || d.grid.views.open || d.grid.menu.open || d.crumbs.open || d.meter || d.models.open
+        || d.change.ways.open || d.pref.menu.open || d.pref.machines.open || d.pref.themes.open || d.voice.bar_open.open || d.voice.filters.menu.open || d.voice.export.open || d.small.pop || d.ide.strip.at is .Some(_) || d.start.run.open
 }
 
 fn Demos.shut(mut d: Demos) {
+    d.ide.strip = ichor.MenuStrip {}
+    d.change.ways.open = false
+    d.pref.menu.open = false
+    d.pref.machines.open = false
+    d.pref.themes.open = false
+    d.voice.bar_open.open = false
+    d.voice.filters.menu.open = false
+    d.voice.export.open = false
+    d.small.pop = false
+    d.start.run.open = false
     d.drop.open = false
     d.context.open = false
     d.combo.open = false
@@ -452,6 +484,14 @@ fn Demos.on(mut d: Demos, msg: Demo, mut cmds: ichor.Cmds<Msg>) {
                 if t != "" { d.queue.push(ichor.Queued { id: d.next_id, text: t }); d.next_id += 1 }
             } else { d.say.apply(ev) }
         }
+        .Runs { ev } => d.runs.apply(ev, mut cmds)
+        .Desk { ev } => d.desk.apply(ev, mut cmds)
+        .Change { ev } => d.change.apply(ev, mut cmds)
+        .Pref { ev } => d.pref.apply(ev, mut cmds)
+        .Voice { ev } => d.voice.apply(ev, mut cmds)
+        .Small { ev } => d.small.apply(ev, mut cmds)
+        .Start { ev } => d.start.apply(ev, mut cmds)
+        .Ide { ev } => d.ide.apply(ev, mut cmds)
         .Unfile { .. } => d.files = []
         .Fold => d.steps = !d.steps
         .Ask { ev } => d.ask.apply(ev, questions())
@@ -525,6 +565,15 @@ fn Demos.on(mut d: Demos, msg: Demo, mut cmds: ichor.Cmds<Msg>) {
             if at is .Some(k) { cmds.focus(ichor.thread_field(ichor.diff_thread(body_id(.Diff).child("files").child("file-${i}"), k))) }
             d.diffs[i].apply(ev, d.patches[i])
             if sends { cmds.after(std.time.millis(900), .Demo(.Posted { i })) }
+        }
+        .Tree { ev } => {
+            let moved = ev is .Step { .. } | .Fold { .. }
+            let _ = d.tree.apply(ev)
+            if moved { cmds.focus(ichor.tree_row(pull_id(), d.tree.at)) }
+        }
+        .Look { i, ev } => {
+            if ev is .Copy { cmds.clipboard(d.looks[i].words(d.pulls[i])); cmds.after(std.time.seconds(2), .Demo(.Look { i, ev: .Uncopy { turn: d.looks[i].turn + 1 } })) }
+            d.looks[i].apply(ev, d.pulls[i])
         }
         .Reviewed { ev } => {
             let at = ichor.review(mut d.reviews, ev, ichor.DiffView {}, d.patches[0], TEAM[0], "Now")

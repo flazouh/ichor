@@ -1,0 +1,209 @@
+/// The pages of what an assistant does in the background, and of what stops it.
+namespace gallery
+
+@derive(Eq)
+pub enum RunDemo {
+    Fold { i: u64 }
+    Next
+    Todos { ev: ichor.TodoEvent }
+    Jobs { ev: ichor.JobEvent }
+    Ended { i: u64 }
+    Permit { ev: ichor.PermitEvent }
+    Failure { ev: ichor.FailureEvent }
+    Project { ev: ichor.ProjectEdit }
+    Again
+}
+
+pub struct RunDemos {
+    folds: [bool; 3] = [true, false, false]
+    step: u64 = 2
+    todos: ichor.Todos = ichor.Todos.of(TODOS, 2)
+    jobs: Vec<ichor.Job> = running()
+    job: Option<u64> = .Some(0)
+    lit: u64 = 0
+    permit: bool = true
+    said: str = ""
+    failed: bool = true
+    project: ichor.Project = ichor.Project { name: "Blood lang" }
+}
+
+const TODOS: [str; 5] = ["Read how sessions end", "Store the end on the server", "Refresh one a minute early", "Test it with a slow clock", "Say so in the changelog"]
+
+const DEV_LOG: str = "ready in 412 ms\n\nLocal:   http://localhost:3000\n\ncompiled / in 84 ms\nGET / 200 in 31 ms\nGET /api/session 200 in 6 ms\ncompiled /settings in 52 ms\nGET /settings 200 in 24 ms"
+
+fn running() -> Vec<ichor.Job> {
+    [
+        ichor.Job { line: "npm run dev", took: "12m 04s", output: DEV_LOG.clone() }
+        ichor.Job { line: "tail -f logs/session.log", took: "3m 10s", output: "session 4182 began\nsession 4181 ended after 58 s" }
+        ichor.Job { line: "blood test --watch", took: "48s" }
+    ]
+}
+
+fn ended() -> Vec<ichor.Job> {
+    [
+        ichor.Job { line: "npm run build", at: .Done, took: "2 min", output: "built 48 pages\nwrote dist in 1.9 s" }
+        ichor.Job { line: "npm run lint", at: .Failed { code: 1 }, took: "9 s", output: "src/session.ts:14 no-unused-vars" }
+        ichor.Job { line: "npm run dev", at: .Stopped, took: "12 min" }
+    ]
+}
+
+fn projects() -> Vec<ichor.Project> {
+    [ichor.Project { name: "Ichor" }, ichor.Project { name: "Command" }, ichor.Project { name: "Web", icon: .Some(.Globe) }, ichor.Project { name: "Blood lang" }]
+}
+
+fn run_steps() -> Vec<ichor.RunStep> {
+    [
+        ichor.RunStep { did: .Thought, what: "how sessions end", note: "4s" }
+        ichor.RunStep { did: .Read, what: "server/session.rs" }
+        ichor.RunStep { did: .Searched, what: "TTL", note: "3 results" }
+        ichor.RunStep { did: .Read, what: "server/clock.rs" }
+        ichor.RunStep { did: .Edited, what: "server/session.rs", note: "+4 -1" }
+    ]
+}
+
+fn a_run(n: u64, now: str) -> ichor.Worked {
+    let all = run_steps()
+    let some: Vec<ichor.RunStep> = []
+    for i in 0..std.num.min<u64>(n, all.len()) { some.push(all[i].clone()) }
+    ichor.Worked { steps: move some, took: "9s", now: now.clone(), spent: if now == "" { "" } else { "${n} calls, 2.4k tokens" } }
+}
+
+const NOWS: [str; 5] = ["Thinking about how sessions end", "Reading session.rs", "Searching for TTL", "Reading clock.rs", "Editing session.rs"]
+
+fn a_permit() -> ichor.Permit { ichor.Permit { title: "Run this command?", tool: "Terminal", command: "rm -rf dist && npm run build", reason: "The old build holds files that no longer exist." } }
+
+fn dry(accounts: bool) -> Vec<ichor.Dry> {
+    [
+        ichor.Dry { mark: ichor.Project { name: "Claude", hue: .Some(.Orange), icon: .Some(.Magic) }, back: "Back at 14:00", account: if accounts { "work" } else { "" } }
+        ichor.Dry { mark: ichor.Project { name: "Codex", hue: .Some(.Teal), icon: .Some(.Code) }, back: "Back at 16:30", account: if accounts { "personal" } else { "" } }
+    ]
+}
+
+fn plan_of(k: str) -> ichor.Plan {
+    let hours = match k {
+        "Ahead of pace" => ichor.Allowance { label: "5 hours", used: .Some(0.78), even: 0.5, resets: "Resets 14:30" }
+        "Used up" => ichor.Allowance { label: "5 hours", used: .Some(1.0), even: 0.6, resets: "Back 14:30" }
+        "No reading" => ichor.Allowance { label: "5 hours" }
+        _ => ichor.Allowance { label: "5 hours", used: .Some(0.22), even: 0.45, resets: "Resets 14:30" }
+    }
+    ichor.Plan { mark: ichor.Project { name: "Claude", hue: .Some(.Orange), icon: .Some(.Magic) }, plan: "Max", price: "$$100 a month", list: [move hours, ichor.Allowance { label: "Week", used: if k == "No reading" { .None } else { .Some(0.18) }, even: 0.4, resets: "Resets Monday" }] }
+}
+
+fn plans() -> Vec<ichor.Plan> {
+    [
+        plan_of("Room left")
+        ichor.Plan { mark: ichor.Project { name: "Codex", hue: .Some(.Teal), icon: .Some(.Code) }, plan: "Plus", price: "$$20 a month", list: [
+            ichor.Allowance { label: "5 hours", used: .Some(0.81), even: 0.5, resets: "Resets 15:10" }
+            ichor.Allowance { label: "Week", used: .Some(1.0), even: 0.6, resets: "Back Jan 1" }
+        ] }
+    ]
+}
+
+fn total() -> ichor.Allowance { ichor.Allowance { label: "December", used: .Some(0.62), even: 0.77, resets: "$$74 of $$120" } }
+
+fn machines(off: bool) -> Vec<ichor.Machine> {
+    [
+        ichor.Machine { name: "MacBook", note: "This machine", has: [ichor.Project { name: "Ichor" }, ichor.Project { name: "Web", icon: .Some(.Globe) }] }
+        ichor.Machine { name: "Studio", kind: .Desktop, note: "macOS 27", has: [ichor.Project { name: "Command" }] }
+        ichor.Machine { name: "build-01", kind: .Server, note: "Linux", online: !off }
+    ]
+}
+
+/// What a permission to change a file shows.
+fn permit_diff(mut v: ichor.Page<Msg>) {
+    let p = patches()
+    ichor.file_diff(mut v, "diff", p[0], ichor.DiffView { most: 6 }, [], { move _e => .Nothing })
+}
+
+fn run_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
+    match p {
+        .Folded => {
+            let r = match k { "Working" | "Working, folded" => a_run(4, "Editing session.rs"), "Nothing to name" => ichor.Worked { took: "9s" }, _ => a_run(5, "") }
+            ichor.folded_run(mut v, "r", r, k == "Working" || k == "Over, open", .Nothing)
+        }
+        .Todos => {
+            let t = ichor.Todos.of(TODOS, if k == "All done" { 5 } else { 2 })
+            if k == "Folded" { t.open = false }
+            if k == "Read only" || k == "All done" { t.fixed = true }
+            if k == "Being edited" { t.apply(.Edit { id: 3 }) }
+            ichor.todo_card(mut v, "r", t, { move _e => .Nothing })
+        }
+        .Jobs => {
+            let list = if k == "Ended" { ended() } else { running() }
+            if k == "Stopping" { list[0].stopping = true }
+            ichor.jobs(mut v, "r", list, if k == "Open" || k == "Ended" { .Some(0) } else { .None }, { _ => .Nothing })
+        }
+        .Permission => {
+            let ask = a_permit()
+            if k == "A change" { ask = ichor.Permit { title: "Change this file?", tool: "Edit", reason: "Sessions end a minute early." } }
+            if k == "One of several" { ask.of = 3 }
+            ichor.permission(mut v, "r", ask, 0, k != "Folded", { _ => .Nothing }) { mut v => if k == "A change" { permit_diff(mut v) } }
+        }
+        .Failure => ichor.failure(mut v, "r", a_failure(k), k == "Open", { _ => .Nothing })
+        .Limit => ichor.out_of_credit(mut v, "r", "Every provider is out of credit", dry(k == "With accounts"), if k == "Only waiting" { "" } else { "Use API credit" }, if k == "Only waiting" { "" } else { "Pay as you go" }, "Continue at 14:00", { _ => .Nothing })
+        .Usage => if k == "The panel" { ichor.usage_panel(mut v, "r", "Usage", .Some(total()), plans()) } else { ichor.quota_ring(mut v, "r", plan_of(k)) }
+        _ => ichor.machine_lines(mut v, "r", machines(k == "One offline"))
+    }
+}
+
+fn a_failure(k: str) -> ichor.Failure {
+    match k {
+        "No cause" => ichor.Failure { title: "The session was lost", detail: "What you wrote is safe. Send it again to go on." }
+        "Trying again" => ichor.Failure { title: "The server is busy", again: "in 8 s, attempt 2 of 5" }
+        _ => ichor.Failure { title: "The answer stopped half way", detail: "The connection closed before the end.", cause: "POST /v1/messages 502\nupstream closed the connection\nrequest 01JGXT5Q after 41 s" }
+    }
+}
+
+fn run_live(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
+    let r: view RunDemos = d.runs
+    match p {
+        .Folded => ichor.column(mut v, "runs", ichor.Flow { gap: .Md }) { mut v =>
+            ichor.folded_run(mut v, "live", a_run(r.step, if r.step < 5 { NOWS[r.step] } else { "" }), r.folds[0], .Demo(.Runs { ev: .Fold { i: 0 } }))
+            ichor.button(mut v, "next", if r.step < 5 { "Next step" } else { "Start again" }, .None, ichor.ButtonSpec {}, .Demo(.Runs { ev: .Next }))
+        }
+        .Todos => ichor.todo_card(mut v, "todos", r.todos, { move ev => .Demo(.Runs { ev: .Todos { ev: move ev } }) })
+        .Jobs => ichor.jobs(mut v, "jobs", r.jobs, r.job, { ev => .Demo(.Runs { ev: .Jobs { ev } }) })
+        .Permission => {
+            if r.said == "" { ichor.permission(mut v, "may", a_permit(), r.lit, r.permit, { ev => .Demo(.Runs { ev: .Permit { ev } }) }) { mut _v => } } else {
+                ichor.row(mut v, "said", ichor.Flow { gap: .Md, cross: .Center }) { mut v =>
+                    ichor.text(mut v, "t", r.said)
+                    ichor.button(mut v, "again", "Ask again", .None, ichor.ButtonSpec {}, .Demo(.Runs { ev: .Again }))
+                }
+            }
+        }
+        .Failure => ichor.failure(mut v, "error", a_failure(if r.failed { "Open" } else { "Trying again" }), r.folds[1], { ev => .Demo(.Runs { ev: .Failure { ev } }) })
+        .Limit => ichor.out_of_credit(mut v, "limit", "Every provider is out of credit", dry(false), "Use API credit", "Pay as you go", "Continue at 14:00", { _ => .Nothing })
+        .Usage => {
+            ichor.row(mut v, "rings", ichor.Flow { w: .Hug, gap: .Lg }) { mut v => for q in plans() { ichor.quota_ring(mut v, q.mark.name, q) } }
+            ichor.usage_panel(mut v, "usage", "Usage", .Some(total()), plans())
+        }
+        _ => ichor.machine_lines(mut v, "machines", machines(true))
+    }
+}
+
+fn RunDemos.apply(mut r: RunDemos, ev: RunDemo, mut cmds: ichor.Cmds<Msg>) {
+    match ev {
+        .Fold { i } => r.folds[i] = !r.folds[i]
+        .Next => { r.step = if r.step < 5 { r.step + 1 } else { 1 }; r.folds[0] = r.step < 5 }
+        .Todos { ev: t } => {
+            let card = body_id(.Todos).child("todos")
+            let opens: Option<u64> = if t is .Edit { id } { .Some(id) } else { .None }
+            r.todos.apply(t)
+            if opens is .Some(id) { cmds.focus(ichor.todo_field(card, id)) }
+        }
+        .Jobs { ev: j } => match j {
+            .Open { i } => r.job = if r.job == .Some(i) { .None } else { .Some(i) }
+            .Stop { i } => { r.jobs[i].stopping = true; cmds.after(std.time.millis(900), .Demo(.Runs { ev: .Ended { i } })) }
+            .StopAll => for i in 0..r.jobs.len() { r.jobs[i].stopping = true; cmds.after(std.time.millis(900), .Demo(.Runs { ev: .Ended { i } })) }
+        }
+        .Ended { i } => { r.jobs[i].stopping = false; r.jobs[i].at = .Stopped }
+        .Permit { ev: a } => match a {
+            .Pick { i } => r.said = a_permit().answers[i].clone()
+            .Light { i } => r.lit = i
+            .Fold => r.permit = !r.permit
+        }
+        .Again => { r.said = ""; r.lit = 0 }
+        .Failure { ev: f } => match f { .Retry => r.failed = false, .Stop => r.failed = true, .Fold => r.folds[1] = !r.folds[1] }
+        .Project { ev: e } => r.project.apply(e)
+    }
+}

@@ -1,0 +1,318 @@
+/// The pages of the small parts, of panes and docks, and of the charts after the first.
+namespace gallery
+
+@derive(Eq)
+pub enum SmallDemo {
+    Went
+    Toggle { i: u64 }
+    Tag { i: u64 }
+    Count { up: bool }
+    Rate { n: u64 }
+    Step { i: u64 }
+    Turn { i: u64 }
+    Code { text: str }
+    Time { at: u64 }
+    Feed { ev: ichor.FeedbackEvent }
+    Share { to: f32 }
+    Dock { ev: ichor.DockEvent }
+    Slide { i: u64 }
+    Pop
+    Roll { by: f32 }
+    Data
+    Bio { ev: ichor.Stroke }
+    Win { ev: ichor.FrameEvent }
+    Uploaded
+    Inspect
+    Line
+}
+
+pub struct SmallDemos {
+    went: bool = false
+    on: Vec<u64> = [0]
+    tags: Vec<str> = ["Design", "Bug", "Review"]
+    count: u64 = 128
+    stars: u64 = 3
+    step: u64 = 1
+    page: u64 = 0
+    code: str = ""
+    time: u64 = 570
+    feed: ichor.Feedback = ichor.Feedback {}
+    panes: ichor.Panes = ichor.Panes { share: 0.4 }
+    dock: ichor.Dock = a_dock()
+    slide: u64 = 0
+    pop: bool = false
+    top: f32 = 0.0
+    late: bool = false
+    bio: ichor.Writing = picked(5, 9)
+    win: ichor.WindowFrame = ichor.WindowFrame.of(.Md, .Sm)
+    shut: bool = false
+    files: u64 = 0
+    inspect: bool = false
+    lines: u64 = 16
+}
+
+const TOUCHED: str = "Each part is drawn from the same few tokens. Change one, and every part that uses it follows."
+fn picked(a: u64, b: u64) -> ichor.Writing { ichor.Writing { focused: true, anchor: a, caret: b, ..ichor.Writing.of(TOUCHED.clone()) } }
+
+fn looked_at(off: bool) -> ichor.Inspected {
+    let out = ichor.Inspected { name: "“Merge”", facts: [ichor.Fact { label: "Size", value: "72 × 28" }, ichor.Fact { label: "Gap", value: "4, Xs" }, ichor.Fact { label: "Corner", value: "6, Sm" }, ichor.Fact { label: "Type", value: "12, Body" }, ichor.Fact { label: "In", value: "72 × 28, 6, Sm" }] }
+    if off { out.strays = ["gap 5", "corner 9"] }
+    move out
+}
+
+fn win_face(mut v: ichor.Page<Msg>) {
+    ichor.column(mut v, "in", ichor.Flow { h: .Fill, main: .Center, cross: .Center }) { mut v => ichor.text(mut v, "t", "What the app shows", .Caption, .Normal, .Muted) }
+}
+
+const HEARD: [str; 4] = ["The tests pass.", "I read the review and changed the two places it names.", "Now I look at how the page is laid out, as the last line was cut off in a narrow window.", "Done."]
+fn heard(n: u64, mut v: ichor.Page<Msg>) {
+    ichor.column(mut v, "all", ichor.Flow { gap: .Md }) { mut v => for i in 0..n { ichor.prose(mut v, "l${i}", "${i + 1}. ${HEARD[i % 4]}", .Body, .Main) } }
+}
+
+fn files_word(n: u64) -> str { if n == 0 { "" } else if n == 1 { "1 file uploaded" } else { "${n} files uploaded" } }
+
+const STEPS: [str; 4] = ["Account", "Project", "Team", "Done"]
+const REASONS: [str; 4] = ["Not true", "Too long", "Did not do it", "Slow"]
+const DAYS: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+fn group_acts() -> Vec<ichor.IconTab> { [ichor.IconTab { label: "Copy", icon: .Copy }, ichor.IconTab { label: "Share", icon: .Share }, ichor.IconTab { label: "Archive", icon: .Archive }] }
+
+fn a_dock() -> ichor.Dock {
+    ichor.Dock.of([ichor.IconTab { label: "Files", icon: .Folder }, ichor.IconTab { label: "Search", icon: .Search }], [ichor.IconTab { label: "main.blood", icon: .Code }], [ichor.IconTab { label: "Details", icon: .Info }], [ichor.IconTab { label: "Terminal", icon: .Terminal }, ichor.IconTab { label: "Problems", icon: .Warning }])
+}
+
+fn foot() -> Vec<ichor.StatusItem> {
+    [ichor.StatusItem { label: "main", icon: .Some(.Branch) }, ichor.StatusItem { label: "2 problems", tone: .Some(.Warning) }, ichor.StatusItem { label: "Line 12, column 8", end: true }, ichor.StatusItem { label: "Blood", icon: .Some(.Blood), end: true }]
+}
+
+fn reads(two: bool, late: bool) -> Vec<ichor.Series> {
+    let more: u64 = if late { 40 } else { 0 }
+    let out: Vec<ichor.Series> = [ichor.Series { name: "Reads", values: [.Some(120), .Some(180), .Some(160 + more), .Some(240), .Some(210 + more), .Some(90), .Some(110 + more)] }]
+    if two { out.push(ichor.Series { name: "Writes", values: [.Some(40), .Some(64), .Some(90), .Some(72 + more), .Some(130), .Some(38), .Some(20)] }) }
+    out
+}
+
+fn gaps() -> Vec<ichor.Series> { [ichor.Series { name: "Reads", values: [.Some(120), .Some(180), .None, .Some(240), .None, .Some(90), .Some(110)] }] }
+
+fn shares(k: str, late: bool) -> Vec<ichor.Slice> {
+    match k {
+        "Two parts" => [ichor.Slice { name: "Kept", count: 812 }, ichor.Slice { name: "Lost", count: 188 }]
+        "Nothing yet" => [ichor.Slice { name: "Kept", count: 0 }, ichor.Slice { name: "Lost", count: 0 }]
+        _ => [ichor.Slice { name: "Code", count: if late { 9200 } else { 6400 } }, ichor.Slice { name: "Talk", count: 3100 }, ichor.Slice { name: "Tools", count: 1900 }, ichor.Slice { name: "Files", count: 1200 }, ichor.Slice { name: "Other", count: 700 }]
+    }
+}
+
+fn langs(late: bool) -> Vec<ichor.Slice> { [ichor.Slice { name: "Blood", count: if late { 21_400 } else { 18_400 } }, ichor.Slice { name: "TypeScript", count: 9200 }, ichor.Slice { name: "Rust", count: 4100 }, ichor.Slice { name: "Shell", count: 320 }, ichor.Slice { name: "Other", count: 0 }] }
+
+fn candles() -> Vec<ichor.Candle> {
+    let out: Vec<ichor.Candle> = []
+    let now: f32 = 42.0
+    for by in [1.2f32, -0.6, 0.9, 1.8, -2.1, -0.8, 0.4, 1.1, 2.3, -1.4, 0.6, 1.0, -0.3, 0.8, -1.9, 0.7, 1.5, 0.9, -0.5, 1.2] {
+        let open = now
+        now += by
+        out.push(ichor.Candle { open, close: now, high: std.num.max<f32>(open, now) + 0.7, low: std.num.min<f32>(open, now) - 0.5 })
+    }
+    out
+}
+
+fn weeks() -> Vec<str> { let out: Vec<str> = []; for i in 0..20u64 { out.push("${i + 1} Dec") }; out }
+
+const SIDES: [str; 6] = ["Speed", "Tests", "Design", "Safety", "Docs", "Reach"]
+fn strengths(two: bool) -> Vec<ichor.RadarShape> {
+    let out: Vec<ichor.RadarShape> = [ichor.RadarShape { name: "Now", values: [0.9, 0.7, 0.8, 0.95, 0.5, 0.4] }]
+    if two { out.push(ichor.RadarShape { name: "Last year", values: [0.5, 0.6, 0.4, 0.7, 0.75, 0.3] }) }
+    out
+}
+
+fn flow_places() -> Vec<ichor.FlowPlace> {
+    [
+        ichor.FlowPlace { name: "Slack", step: 0 }, ichor.FlowPlace { name: "GitHub", step: 0 }, ichor.FlowPlace { name: "Mail", step: 0 }
+        ichor.FlowPlace { name: "Sessions", step: 1 }, ichor.FlowPlace { name: "Notes", step: 1 }
+        ichor.FlowPlace { name: "Merged", step: 2 }, ichor.FlowPlace { name: "Dropped", step: 2 }
+    ]
+}
+fn flow_parts() -> Vec<ichor.FlowPart> {
+    [ichor.FlowPart { from: 0, to: 3, count: 40 }, ichor.FlowPart { from: 0, to: 4, count: 12 }, ichor.FlowPart { from: 1, to: 3, count: 64 }, ichor.FlowPart { from: 2, to: 4, count: 18 }, ichor.FlowPart { from: 3, to: 5, count: 82 }, ichor.FlowPart { from: 3, to: 6, count: 22 }, ichor.FlowPart { from: 4, to: 6, count: 30 }]
+}
+
+fn known() -> Vec<ichor.Fact> { [ichor.Fact { label: "Branch", value: "every-part", icon: .Some(.Branch) }, ichor.Fact { label: "Model", value: "Opus" }, ichor.Fact { label: "Started", value: "Today 09:12" }] }
+
+fn plain_facts() -> Vec<ichor.Fact> { [ichor.Fact { label: "Size", value: "24 KB" }, ichor.Fact { label: "Changed", value: "Yesterday" }] }
+
+fn pane_face(i: u64, mut v: ichor.Page<Msg>) {
+    ichor.column(mut v, "in", ichor.Flow { h: .Fill, main: .Center, cross: .Center }) { mut v => ichor.text(mut v, "t", if i == 0 { "First pane" } else { "Second pane" }, .Caption, .Normal, .Muted) }
+}
+
+fn dock_face(d: ichor.Dock, side: ichor.DockSide, i: u64, mut v: ichor.Page<Msg>) {
+    match d.part(side).tabs[i].label {
+        "Files" => ichor.nav(mut v, "files", ["ichor", "gallery", "docs"], 0, { _ => .Nothing })
+        "Details" => ichor.facts(mut v, "facts", known())
+        "main.blood" => ichor.text(mut v, "t", "fn main() needs { ui.WindowHost } { run() }", .Caption)
+        "Terminal" => ichor.text(mut v, "t", "sh tools/check.sh", .Caption)
+        _ => ichor.text(mut v, "t", "Nothing here yet", .Caption, .Normal, .Muted)
+    }
+}
+
+fn slide_face(i: u64, mut v: ichor.Page<Msg>) {
+    ichor.card(mut v, "in", .Sm) { mut v =>
+        ichor.text(mut v, "t", ["Plan it", "Build it", "Ship it"][i], .Title, .Semibold)
+        ichor.text(mut v, "d", ["Say what you want in a sentence or two.", "Watch the work and step in when you like.", "Read the change and merge it."][i], .Body, .Normal, .Muted)
+    }
+}
+
+fn hover_face(card: bool, mut v: ichor.Page<Msg>) {
+    if card { ichor.text(mut v, "who", "Dana Brooks", .Body, .Semibold); ichor.facts(mut v, "facts", [ichor.Fact { label: "Time", value: "14:20" }, ichor.Fact { label: "Team", value: "Ichor" }]) }
+    else { ichor.avatar(mut v, "face", TEAM[0]) }
+}
+
+fn list_face(i: u64, mut v: ichor.Page<Msg>) { ichor.text(mut v, "t", "Row ${i + 1}", .Body) }
+
+fn pop_face(mut v: ichor.Page<Msg>) {
+    ichor.text(mut v, "t", "Text size", .Body)
+    ichor.tabs(mut v, "size", ["Small", "Medium", "Large"], 1, { _ => .Nothing })
+}
+
+/// The parts of this file that stand in a family of another one.
+fn Part.is_small(p: Part) -> bool { match p { .Scroller | .TouchArea | .Link | .Toggle | .ButtonGroup | .CodeEntry | .Rating | .TimeField | .Popover | .HoverCard | .Steps | .Pagination | .Carousel | .GroupBox | .Facts | .Separator | .Tag | .LongList | .LineChart | .AreaChart | .Spark | .BarList | .DonutChart | .RadarChart | .CandleChart | .FlowChart | .Feedback | .Shimmer | .Rolling => true, _ => false } }
+
+fn small_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
+    match p {
+        .Link => ichor.link(mut v, "a", if k == "Leaves the app" { "Read the guide" } else { "All sessions" }, k == "Leaves the app", .Nothing)
+        .Toggle => ichor.toggle(mut v, "t", "Wrap lines", if k == "With an icon" { .Some(.Menu) } else { .None }, k != "Off", .Nothing)
+        .ButtonGroup => ichor.button_group(mut v, "g", group_acts(), { _ => .Nothing })
+        .Tag => ichor.tag(mut v, "t", "Design", if k == "Another colour" { .Pink } else { .Blue }, .Nothing)
+        .Separator => ichor.separator(mut v, "s", if k == "With a word" { "Yesterday" } else { "" })
+        .GroupBox => ichor.group_box(mut v, "g", "Session", if k == "With a note" { "3 facts" } else { "" }) { mut v => ichor.facts(mut v, "facts", known()) }
+        .Facts => ichor.facts(mut v, "facts", if k == "Without icons" { plain_facts() } else { known() })
+        .Shimmer => ichor.shimmer(mut v, "s", "Reading the review")
+        .Rolling => ichor.rolling(mut v, "n", if k == "One digit" { 7 } else { 1284 })
+        .Rating => ichor.rating(mut v, "r", "Your rating", if k == "None yet" || k == "Hover" { 0 } else { 3 }, { _ => .Nothing })
+        .Steps => ichor.steps(mut v, "s", STEPS, if k == "First" { 0 } else if k == "All done" { 4 } else { 1 }, k == "Something is wrong", { _ => .Nothing })
+        .Pagination => ichor.pagination(mut v, "p", if k == "A few" { 4 } else { 24 }, if k == "At the end" { 23 } else if k == "In the middle" { 11 } else { 0 }, { _ => .Nothing })
+        .CodeEntry => ichor.code_entry(mut v, "c", "Code", if k == "Empty" { "" } else if k == "Typing" { "482" } else { "482913" }, 6, if k == "Refused" { "This code is not right. Ask for a new one." } else { "" }, { move _ => .Nothing })
+        .TimeField => ichor.time_field(mut v, "t", "Starts", if k == "Evening" { 1290 } else { 570 }, { _ => .Nothing })
+        .Feedback => ichor.feedback(mut v, "f", match k { "Good" => ichor.Feedback { good: .Some(true) }, "What was wrong" => ichor.Feedback { good: .Some(false), why: [1] }, "Sent" => ichor.Feedback { good: .Some(false), sent: true }, _ => ichor.Feedback {} }, REASONS, { move _ => .Nothing })
+        .Panes => ichor.panes(mut v, "p", ichor.Panes { share: if k == "One over the other" { 0.5 } else { 0.3 }, down: k == "One over the other" }, .Sm, { _ => .Nothing }) { mut v, i => pane_face(i, mut v) }
+        .Dock => {
+            let d = a_dock()
+            if k == "Sides folded" { d.apply(.Fold { side: .Left }); d.apply(.Fold { side: .Bottom }) } else if k == "Two sides" { d.apply(.Close { side: .Right, i: 0 }); d.apply(.Close { side: .Bottom, i: 0 }); d.apply(.Close { side: .Bottom, i: 0 }) }
+            ichor.dock(mut v, "d", d, .Lg, { _ => .Nothing }) { mut v, side, i => dock_face(d, side, i, mut v) }
+        }
+        .Scroller => ichor.message_scroller(mut v, "s", .Sm) { mut v => heard(if k == "Short" { 3 } else { 16 }, mut v) }
+        .TouchArea => ichor.touch_area(mut v, "a", "About", "Say something", if k == "Nothing selected" { typed(TOUCHED, true) } else if k == "Several lines" { picked(5, 70) } else { picked(5, 9) }, ichor.AreaSpec { min_lines: 3, masked: k == "Hidden text" }, { move _e => .Nothing })
+        .WindowBorder => {
+            let f = ichor.WindowFrame.of(.Sm, .Xs)
+            if k == "Not in use" { f.active = false } else if k == "Fills its place" { f.apply(.Fill) } else { f.apply(.Move { x: 24.0, y: 24.0 }) }
+            ichor.window_border(mut v, "w", "Notes", f, .Md, { _ => .Nothing }) { mut v => win_face(mut v) }
+        }
+        .LiveRegion => ichor.column(mut v, "c", ichor.Flow { gap: .Xs, cross: .Center }) { mut v =>
+            let words = if k == "Cannot wait" { "The connection was lost" } else { files_word(8) }
+            ichor.tone(mut v, "t", if k == "Cannot wait" { .Error } else { .Done }, words)
+            ichor.text(mut v, "how", if k == "Cannot wait" { "Spoken at once" } else { "Spoken after what is being read" }, .Caption, .Normal, .Muted)
+            ichor.live_region(mut v, words, k == "Cannot wait")
+        }
+        .Inspector => ichor.inspector(mut v, "i", looked_at(k == "Something is off"))
+        .StatusBar => ichor.status_bar(mut v, "s", foot(), { _ => .Nothing })
+        .TitleBar => ichor.title_bar(mut v, "t", "Fix the review", if k == "With a detail" { "ichor" } else { "" }) { mut v => ichor.icon_button(mut v, "side", "Details", .Sidebar, ichor.ButtonSpec { kind: .Ghost }, .Nothing) }
+        .Carousel => ichor.carousel(mut v, "c", 3, if k == "Last" { 2 } else { 0 }, .Xxs, { _ => .Nothing }) { mut v, i => slide_face(i, mut v) }
+        .HoverCard => ichor.hover_card(mut v, "h", k == "Open", .Sm) { mut v, card => hover_face(card, mut v) }
+        .Popover => ichor.popover(mut v, "p", "View", .Some(.Show), k == "Open", .Sm, .Nothing) { mut v => pop_face(mut v) }
+        .LongList => ichor.long_list(mut v, "l", 20_000, if k == "Further down" { 9000.0 } else { 0.0 }, 6, { _ => .Nothing }) { mut v, i => list_face(i, mut v) }
+        _ => plot_state(p, k, mut v)
+    }
+}
+
+fn plot_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
+    match p {
+        .LineChart => ichor.line_chart(mut v, "c", DAYS, if k == "With gaps" { gaps() } else { reads(k == "Two lines", false) })
+        .AreaChart => ichor.line_chart(mut v, "c", DAYS, reads(k == "Two areas", false), true)
+        .Spark => ichor.spark(mut v, "c", "Messages", [12, 18, 9, 24, 31, 22, 40], if k == "Another colour" { .Green } else { .Blue })
+        .DonutChart => ichor.donut_chart(mut v, "c", "tokens", shares(k, false))
+        .BarList => ichor.bar_list(mut v, "c", langs(false), if k == "Another colour" { .Purple } else { .Blue })
+        .CandleChart => ichor.candle_chart(mut v, "c", weeks(), if k == "Nothing yet" { Vec<ichor.Candle>.new() } else { candles() })
+        .RadarChart => ichor.radar_chart(mut v, "c", SIDES, strengths(k == "Two to compare"))
+        _ => ichor.flow_chart(mut v, "c", flow_places(), flow_parts())
+    }
+}
+
+fn small_live(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
+    let r: view SmallDemos = d.small
+    match p {
+        .Link => ichor.link(mut v, "a", if r.went { "You were here" } else { "All sessions" }, false, .Demo(.Small { ev: .Went }))
+        .Toggle => ichor.row(mut v, "all", ichor.Flow { w: .Hug, gap: .Xs }) { mut v =>
+            for i in 0..3u64 { ichor.toggle(mut v, "t${i}", ["Bold", "Italic", "Underline"][i], .Some(if i == 0 { .Bold } else if i == 1 { .Italic } else { .Underline }), has_ix(r.on, i), .Demo(.Small { ev: .Toggle { i } })) }
+        }
+        .Tag => ichor.row(mut v, "all", ichor.Flow { w: .Hug, gap: .Xs }) { mut v => for i in 0..r.tags.len() { ichor.tag(mut v, "t-${r.tags[i]}", r.tags[i], ichor.Hue.of(r.tags[i]), .Demo(.Small { ev: .Tag { i } })) } }
+        .Rolling => ichor.row(mut v, "all", ichor.Flow { w: .Hug, gap: .Lg, cross: .Center }) { mut v =>
+            ichor.icon_button(mut v, "less", "Less", .Remove, ichor.ButtonSpec {}, .Demo(.Small { ev: .Count { up: false } }))
+            ichor.rolling(mut v, "n", r.count)
+            ichor.icon_button(mut v, "more", "More", .Add, ichor.ButtonSpec {}, .Demo(.Small { ev: .Count { up: true } }))
+        }
+        .Rating => ichor.rating(mut v, "r", "Your rating", r.stars, { n => .Demo(.Small { ev: .Rate { n } }) })
+        .Steps => ichor.column(mut v, "all", ichor.Flow { gap: .Lg, cross: .Center }) { mut v =>
+            ichor.steps(mut v, "s", STEPS, r.step, false, { i => .Demo(.Small { ev: .Step { i } }) })
+            ichor.button(mut v, "next", if r.step >= STEPS.len() { "Start again" } else { "Next" }, .None, ichor.ButtonSpec {}, .Demo(.Small { ev: .Step { i: if r.step >= STEPS.len() { 0 } else { r.step + 1 } } }))
+        }
+        .Pagination => ichor.pagination(mut v, "p", 24, r.page, { i => .Demo(.Small { ev: .Turn { i } }) })
+        .CodeEntry => ichor.code_entry(mut v, "c", "Code", r.code, 6, if r.code.len() == 6 && r.code != "123456" { "This code is not right. Try 123456." } else { "" }, { move text => .Demo(.Small { ev: .Code { text: move text } }) })
+        .TimeField => ichor.time_field(mut v, "t", "Starts", r.time, { at => .Demo(.Small { ev: .Time { at } }) })
+        .Feedback => ichor.feedback(mut v, "f", r.feed, REASONS, { move ev => .Demo(.Small { ev: .Feed { ev: move ev } }) })
+        .Panes => ichor.panes(mut v, "p", r.panes, .Sm, { to => .Demo(.Small { ev: .Share { to } }) }) { mut v, i => pane_face(i, mut v) }
+        .Dock => ichor.dock(mut v, "d", r.dock, .Lg, { ev => .Demo(.Small { ev: .Dock { ev } }) }) { mut v, side, i => dock_face(r.dock, side, i, mut v) }
+        .Scroller => ichor.column(mut v, "all", ichor.Flow { gap: .Lg }) { mut v =>
+            ichor.message_scroller(mut v, "s", .Sm) { mut v => heard(r.lines, mut v) }
+            ichor.row(mut v, "act", ichor.Flow { w: .Hug }) { mut v => ichor.button(mut v, "more", "Add a message", .Some(.Add), ichor.ButtonSpec {}, .Demo(.Small { ev: .Line })) }
+        }
+        // The bar needs room over the words.
+        .TouchArea => ichor.column(mut v, "room", ichor.Flow { h: .Xs, main: .End }) { mut v => ichor.touch_area(mut v, "a", "About", "Say something", r.bio, ichor.AreaSpec { min_lines: 4 }, { move ev => .Demo(.Small { ev: .Bio { ev: move ev } }) }) }
+        .WindowBorder => {
+            if r.shut { ichor.button(mut v, "open", "Open the window", .None, ichor.ButtonSpec {}, .Demo(.Small { ev: .Win { ev: .Close } })) }
+            else { ichor.window_border(mut v, "w", "Notes", r.win, .Lg, { ev => .Demo(.Small { ev: .Win { ev } }) }) { mut v => win_face(mut v) } }
+        }
+        .LiveRegion => ichor.column(mut v, "all", ichor.Flow { gap: .Md, cross: .Center }) { mut v =>
+            ichor.button(mut v, "more", "Upload a file", .Some(.Upload), ichor.ButtonSpec {}, .Demo(.Small { ev: .Uploaded }))
+            ichor.text(mut v, "t", if r.files == 0 { "Nothing uploaded yet" } else { files_word(r.files) }, .Body, .Normal, .Muted)
+            ichor.live_region(mut v, files_word(r.files))
+        }
+        .Inspector => ichor.column(mut v, "all", ichor.Flow { gap: .Md, cross: .Center }) { mut v =>
+            ichor.button(mut v, "on", if r.inspect { "Stop inspecting" } else { "Inspect this window" }, .None, ichor.ButtonSpec {}, .Demo(.Small { ev: .Inspect }))
+            ichor.text(mut v, "t", "Then point at anything in the window.", .Caption, .Normal, .Muted)
+        }
+        .Carousel => ichor.carousel(mut v, "c", 3, r.slide, .Xxs, { i => .Demo(.Small { ev: .Slide { i } }) }) { mut v, i => slide_face(i, mut v) }
+        .Popover => ichor.popover(mut v, "p", "View", .Some(.Show), r.pop, .Sm, .Demo(.Small { ev: .Pop })) { mut v => pop_face(mut v) }
+        .LongList => ichor.long_list(mut v, "l", 20_000, r.top, 8, { by => .Demo(.Small { ev: .Roll { by } }) }) { mut v, i => list_face(i, mut v) }
+        .LineChart | .AreaChart | .DonutChart | .BarList => ichor.column(mut v, "all", ichor.Flow { gap: .Lg }) { mut v =>
+            if p is .LineChart { ichor.line_chart(mut v, "c", DAYS, reads(true, r.late)) } else if p is .AreaChart { ichor.line_chart(mut v, "c", DAYS, reads(false, r.late), true) } else if p is .DonutChart { ichor.donut_chart(mut v, "c", "tokens", shares("", r.late)) } else { ichor.bar_list(mut v, "c", langs(r.late)) }
+            ichor.row(mut v, "act", ichor.Flow { w: .Hug }) { mut v => ichor.button(mut v, "more", "New numbers", .None, ichor.ButtonSpec {}, .Demo(.Small { ev: .Data })) }
+        }
+        _ => small_state(p, if p is .RadarChart { "Two to compare" } else { "" }, mut v)
+    }
+}
+
+fn has_ix(list: [u64], i: u64) -> bool { for x in list { if x == i { return true } }; false }
+
+fn SmallDemos.apply(mut r: SmallDemos, ev: SmallDemo, mut _cmds: ichor.Cmds<Msg>) {
+    match ev {
+        .Went => r.went = !r.went
+        .Toggle { i } => { let left: Vec<u64> = []; for x in r.on { if x != i { left.push(x) } }; if left.len() == r.on.len() { left.push(i) }; r.on = move left }
+        .Tag { i } => { let left: Vec<str> = []; for k in 0..r.tags.len() { if k != i { left.push(r.tags[k].clone()) } }; r.tags = move left }
+        .Count { up } => if up { r.count += 7 } else if r.count >= 7 { r.count -= 7 }
+        .Rate { n } => r.stars = n
+        .Step { i } => r.step = i
+        .Turn { i } => r.page = i
+        .Code { text } => r.code = text.clone()
+        .Time { at } => r.time = at
+        .Feed { ev: e } => r.feed.apply(e)
+        .Share { to } => r.panes.share = to
+        .Dock { ev: e } => r.dock.apply(e)
+        .Slide { i } => r.slide = i
+        .Pop => r.pop = !r.pop
+        .Roll { by } => r.top = ichor.rows_top(r.top, by, 20_000, 8)
+        .Data => r.late = !r.late
+        .Bio { ev: e } => r.bio.apply(e)
+        .Win { ev: e } => if e is .Close { r.shut = !r.shut } else { r.win.apply(e) }
+        .Uploaded => r.files += 1
+        .Line => r.lines += 1
+        .Inspect => r.inspect = !r.inspect
+    }
+}

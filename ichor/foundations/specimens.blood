@@ -154,18 +154,51 @@ priv fn motion_use(m: Motion) -> str {
     }
 }
 
+/// The mark of every language, in its own colours.
+pub fn language_specimen<Msg>(mut v: Page<Msg>, key: str) {
+    marks(mut v, key, LANGUAGES.len(), { i => (LANGUAGES[i].icon(), LANGUAGES[i].name()) })
+}
+
+/// The mark of every framework and tool, in its own colours.
+pub fn framework_specimen<Msg>(mut v: Page<Msg>, key: str) {
+    marks(mut v, key, FRAMEWORKS.len(), { i => (FRAMEWORKS[i].icon(), FRAMEWORKS[i].name()) })
+}
+
+priv fn marks<Msg>(mut v: Page<Msg>, key: str, n: u64, of: |u64| -> (Icon, str)) {
+    let look = v.look
+    let across = std.num.max<u64>(std.f32.floor(v.room / 96.0).to_u64(), 1)
+    raw_col(mut v, key, ui.Box { gap: XL }) { mut v =>
+        for r in 0..(n + across - 1) / across {
+            raw_row_ix(mut v, r, ui.Box {}) { mut v =>
+                for c in 0..across {
+                    let i = r * across + c
+                    raw_col_ix(mut v, c, ui.Box { gap: SM, align: .Center }) { mut v =>
+                        if i < n {
+                            let (icon, name) = of(i)
+                            draw_icon(mut v, "i", icon, ICON_XL, look.ink())
+                            draw_text(mut v, "n", name, .Micro, .Normal, look.muted(), look)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Every icon with its name.
 pub fn icon_specimen<Msg>(mut v: Page<Msg>, key: str) {
     let look = v.look
     let across = std.num.max<u64>(std.f32.floor(v.room / 96.0).to_u64(), 1)
-    let rows = (ICONS.len() + across - 1) / across
+    // The marks of languages and frameworks come last in the set, and have specimens of their own.
+    let n = ICONS.len() - LANGUAGES.len() - FRAMEWORKS.len()
+    let rows = (n + across - 1) / across
     raw_col(mut v, key, ui.Box { gap: XL }) { mut v =>
         for r in 0..rows {
             raw_row_ix(mut v, r, ui.Box {}) { mut v =>
                 for c in 0..across {
                     let i = r * across + c
                     raw_col_ix(mut v, c, ui.Box { gap: SM, align: .Center }) { mut v =>
-                        if i < ICONS.len() {
+                        if i < n {
                             draw_icon(mut v, "i", ICONS[i], ICON_XL, look.ink())
                             draw_text(mut v, "n", step_name("${ICONS[i]}"), .Micro, .Normal, look.muted(), look)
                         }

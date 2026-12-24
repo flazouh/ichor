@@ -1,0 +1,148 @@
+/// The size of the whole window. Every app has it: ⌘+ and ⌘− take a step, ⌘0 goes back, and two
+/// fingers pinch. The engine draws everything again at the new size, so text stays sharp. A pill
+/// says how large it is now and goes by itself.
+namespace ichor
+
+/// What one step of the keys changes, in percent.
+pub const ZOOM_STEP: u64 = 5
+priv const ZOOM_LEAST: u64 = 75
+priv const ZOOM_MOST: u64 = 200
+
+/// Something the window is asked for by a part of its own, which the app never sees.
+@derive(Copy, Eq, Show)
+priv enum Wish {
+    Nearer
+    Farther
+    Whole
+    /// The pill has shown for its time. An older one than the last change says nothing.
+    Rest { turn: u64 }
+    /// Two clicks on an empty place.
+    Widen
+    /// Down to the end of what a [[message_scroller]] holds.
+    Newest { of: ui.Id }
+}
+
+/// How large an app is shown.
+@derive(Copy, Eq)
+priv struct Zoom {
+    /// Where it goes to, in percent.
+    to: u64 = 100
+    /// Where it is on the way there, as a factor.
+    now: f32 = 1.0
+    shown: bool = false
+    turn: u64 = 0
+    /// When the way there was last looked at.
+    seen: u64 = 0
+}
+
+/// The next size the keys stop at: the next whole step, also from a size a pinch left between two.
+priv fn next_zoom(from: u64, nearer: bool) -> u64 {
+    zoom_held(if nearer { (from / ZOOM_STEP + 1) * ZOOM_STEP } else { (from - 1) / ZOOM_STEP * ZOOM_STEP })
+}
+
+priv fn zoom_held(percent: u64) -> u64 { std.num.min<u64>(std.num.max<u64>(percent, ZOOM_LEAST), ZOOM_MOST) }
+
+priv fn zoom_set(mut z: Zoom, percent: u64) {
+    z.to = zoom_held(percent)
+    z.shown = true
+    z.turn += 1
+}
+
+/// Two fingers on the trackpad. The page follows them at once.
+priv fn zoom_pinch(mut z: Zoom, by: f32) {
+    let least = ZOOM_LEAST.to_f32() * 0.01
+    let most = ZOOM_MOST.to_f32() * 0.01
+    z.now = std.num.min<f32>(std.num.max<f32>(z.now * (1.0 + by), least), most)
+    zoom_set(mut z, std.f32.floor(z.now * 100.0 + 0.5).to_u64())
+}
+
+/// How fast it goes: two thirds of the way in this many seconds.
+priv const ZOOM_PACE: f32 = 0.045
+
+/// Takes it on its way for the time since the last look. False once it is there.
+priv fn zoom_glide(mut z: Zoom, now_ns: u64) -> bool {
+    let to = z.to.to_f32() * 0.01
+    let since = if z.seen == 0 || now_ns <= z.seen { 0.008 } else { std.num.min<f32>((now_ns - z.seen).to_f32() / 1_000_000_000.0, 0.05) }
+    if z.now == to { z.seen = 0; return false }
+    z.seen = now_ns
+    z.now += (to - z.now) * std.num.min<f32>(since / ZOOM_PACE, 1.0)
+    if std.f32.abs(to - z.now) < 0.002 { z.now = to }
+    true
+}
+
+/// How long the pill stays after the last change.
+priv const ZOOM_STAY_MS: i64 = 1600
+
+/// The keys of the zoom, which work wherever the focus is.
+priv fn zoom_keys<Msg>(mut v: Page<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    let high = ui.Mods { cmd: true, shift: true }
+    // Plus is on the key of the equals sign on some keyboards and has its own on others.
+    for ch in [61u32, 43u32] { raw_key_wish(mut v, .Char { ch }, cmd, .Nearer); raw_key_wish(mut v, .Char { ch }, high, .Nearer) }
+    raw_key_wish(mut v, .Char { ch: 45u32 }, cmd, .Farther)
+    raw_key_wish(mut v, .Char { ch: 48u32 }, cmd, .Whole)
+}
+
+/// The pill at the foot of the window: a step down, the size, a step up, and the way back.
+priv fn zoom_pill<Msg>(mut v: Page<Msg>, z: Zoom) {
+    let up = v.look.float()
+    // The figure counts along, and the way back opens and closes beside it.
+    let figure = raw_spring(mut v, "zoom-figure", z.to.to_f32(), MODERATE)
+    let aside = ui.clamp01(raw_spring(mut v, "zoom-aside", if z.to != 100 { 1.0 } else { 0.0 }, MODERATE))
+    let over = raw_hover_within(mut v, raw_scope_id(v).child("zoom"))
+    let open = z.shown || over
+    let grow = opening(mut v, "zoom-grow", open)
+    if !open { return }
+    let m = up.metrics()
+    let back = ZOOM_BACK * aside
+    let w = LIST_PAD * 2.0 + m.control * 2.0 + ZOOM_FIGURE + back
+    raw_col(mut v, "zoom-place", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets.all(XXL) }) { mut v =>
+        let come = raw_style(mut v, ui.Style { fade_enter: true, fade_exit: true, enter_dy: XL, transition: .Curve(REVEAL.enter) })
+        raw_col(mut v, "in", ui.Box { w: .Fixed(w), h: .Fixed(m.control + LIST_PAD * 2.0), style: come }) { mut v =>
+            floating(mut v, FloatSpec { width: w, radius: R_MD + LIST_PAD, grow, centred: true }, up) { mut v =>
+                raw_row(mut v, "row", ui.Box { h: .Fixed(m.control), align: .Center }) { mut v =>
+                    wish_button(mut v, "less", "Zoom out", .Remove, z.to <= ZOOM_LEAST, .Farther)
+                    raw_row(mut v, "figure", ui.Box { w: .Fixed(ZOOM_FIGURE), justify: .Center }) { mut v =>
+                        draw_text(mut v, "t", "${std.f32.floor(figure + 0.5).to_u64()}%", .Body, .Semibold, up.ink(), up)
+                    }
+                    wish_button(mut v, "more", "Zoom in", .Add, z.to >= ZOOM_MOST, .Nearer)
+                    if aside > 0.5 {
+                        raw_stack(mut v, "back", ui.Box { w: .Fixed(back), h: .Fixed(m.control) }) { mut v =>
+                            let owner = raw_scope_id(v).child("hit")
+                            let warm = raw_is_hovered(mut v, owner)
+                            surface(mut v, back, m.control, R_MD, if warm { up.hover() } else { ui.Color.clear() }, up.selected())
+                            hit_wish(mut v, "Actual size", R_MD, .Whole)
+                            let seen = raw_style(mut v, ui.Style { opacity: ui.clamp01(aside * 2.0 - 1.0) })
+                            raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center, style: seen }) { mut v =>
+                                raw_decorative(mut v)
+                                draw_text(mut v, "t", "Reset", .Body, .Normal, if warm { up.ink() } else { up.muted() }, up)
+                            }
+                        }
+                    }
+                }
+            }
+            raw_describe(mut v, 0, "Zoom ${z.to}%")
+        }
+    }
+}
+
+/// Room for "200%", and for the way back beside it.
+priv const ZOOM_FIGURE: f32 = 48.0
+priv const ZOOM_BACK: f32 = 52.0
+
+priv fn wish_button<Msg>(mut v: Page<Msg>, key: str, name: str, icon: Icon, off: bool, wish: Wish) {
+    let look = v.look
+    let m = look.metrics()
+    raw_stack(mut v, key, ui.Box.fixed(m.control, m.control)) { mut v =>
+        let owner = raw_scope_id(v).child("hit")
+        let warm = !off && raw_is_hovered(mut v, owner)
+        if !off { surface(mut v, m.control, m.control, R_MD, if warm { look.hover() } else { ui.Color.clear() }, look.selected()); hit_wish(mut v, name, R_MD, wish) }
+        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            raw_decorative(mut v)
+            draw_icon(mut v, "icon", icon, m.icon, if off { look.faded() } else if warm { look.ink() } else { look.muted() })
+        }
+    }
+}
+
+/// The parts of the pill, to press them: "less", "more" or "back".
+pub fn zoom_id(name: str) -> Id { root().child("zoom-place").child("in").child("float").child("panel").child("row").child(name).child("hit") }

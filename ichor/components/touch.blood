@@ -1,0 +1,118 @@
+/// Selecting text with a finger, which has no keys to hold and covers what it points at.
+namespace ichor
+
+/// How wide the part of an end is that a finger finds.
+priv const GRAB: f32 = 24.0
+/// The knob on an end.
+priv const KNOB: f32 = 12.0
+priv const TOUCH_LINE: f32 = 18.0
+
+/// What a finger can do with selected words.
+@derive(Copy, Eq)
+priv enum TouchAct { Cut, Copy, Paste, All }
+priv const TOUCH_ACTS: [TouchAct; 4] = [.Cut, .Copy, .Paste, .All]
+
+fn TouchAct.label(a: TouchAct) -> str { match a { .Cut => "Cut", .Copy => "Copy", .Paste => "Paste", .All => "Select all" } }
+fn TouchAct.stroke(a: TouchAct) -> Stroke { match a { .Cut => .Cut, .Copy => .Copy, .Paste => .Paste, .All => .All } }
+
+/// What to do with selected words: a [[touch_area]] shows it over them. `masked` leaves
+/// out what would copy them.
+@inline
+pub fn touch_bar<Msg>(mut v: Page<Msg>, key: str, masked: bool, send: |move Stroke| -> Msg) {
+    raw_row(mut v, key, ui.Box { w: .Hug, gap: XXS }) { mut v =>
+        for a in TOUCH_ACTS {
+            if masked && a is .Cut | .Copy { continue }
+            button(mut v, "${a.label()}", a.label(), .None, ButtonSpec { kind: .Ghost }, send(a.stroke()))
+        }
+    }
+}
+
+priv fn touch_bar_w<Msg>(mut v: Page<Msg>, masked: bool, look: Look) -> f32 {
+    let m = look.metrics()
+    let w: f32 = 0.0
+    for a in TOUCH_ACTS {
+        if masked && a is .Cut | .Copy { continue }
+        w += words_w(mut v, a.label(), .Body, .Semibold, look) + m.pad_x * 2.0 + XXS
+    }
+    w - XXS + XS * 2.0
+}
+
+/// A [[text_area]] for fingers: what is selected gets two ends to drag, and a [[touch_bar]] over it.
+pub fn touch_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w: Writing, spec: AreaSpec, send: |move Stroke| -> Msg) {
+    raw_stack(mut v, key, ui.Box { w: .Fixed(v.room), h: .Hug }) { mut v =>
+        let s = docked_area(mut v, "area", label, example, w, spec, Docked {}, send)
+        if s.b > s.a && w.pending == "" {
+            touch_ends(mut v, s, w.text, spec.masked, send)
+            touch_over(mut v, s, spec.masked, send)
+        }
+    }
+}
+
+/// The two ends of what is selected in a text area.
+@inline
+priv fn touch_ends<Msg>(mut v: Page<Msg>, s: AreaShape, text: str, masked: bool, send: |move Stroke| -> Msg) {
+    let look = v.look
+    let n = s.laid.lines.len()
+    let ends = raw_scope_id(v).child("ends")
+    let dragged = raw_memo(v, ends) is .Some(m) && m.on
+    for (start, at) in [(true, s.a), (false, s.b)] {
+        let line = line_at(s.laid.lines, at)
+        if line < s.top || line >= s.top + s.room { continue }
+        let x = s.pad_x + Laid.x_of(s.laid, line, at)
+        let y = s.pad_y + (line - s.top).to_f32() * TOUCH_LINE
+        let from = if dragged && raw_memo(v, ends) is .Some(m) { (m.at, m.by) } else { (x, y) }
+        // Nothing can be inset by less than zero, so each hangs from a point: an end from the top of
+        // its line, a start from the foot of it.
+        raw_col(mut v, if start { "from" } else { "to" }, ui.Box { w: .Fixed(0.0), h: .Fixed(0.0), pad: ui.Insets { left: x, top: if start { y + TOUCH_LINE } else { y }, ..ui.Insets.zero() } }) { mut v => raw_col(mut v, "hang", ui.Box { justify: if start { .End } else { .Start }, align: .Center, ..ui.Box.fixed(0.0, 0.0) }) { mut v =>
+            raw_stack(mut v, "end", ui.Box.fixed(GRAB, TOUCH_LINE + KNOB)) { mut v =>
+                let bar = raw_style(mut v, ui.Style { bg: .Some(look.accent_ink()), radius: HAIR })
+                let knob = raw_style(mut v, ui.Style { bg: .Some(look.accent_ink()), radius: KNOB * 0.5 })
+                raw_col(mut v, "mark", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                    raw_decorative(mut v)
+                    if start { raw_rect(mut v, "knob", ui.Box { style: knob, ..ui.Box.fixed(KNOB, KNOB) }) }
+                    raw_rect(mut v, "bar", ui.Box { style: bar, ..ui.Box.fixed(XXS, TOUCH_LINE) })
+                    if !start { raw_rect(mut v, "knob", ui.Box { style: knob, ..ui.Box.fixed(KNOB, KNOB) }) }
+                }
+                raw_rect(mut v, "grab", ui.Box.fixed(GRAB, TOUCH_LINE + KNOB))
+                raw_on_drag_both(mut v) { ev =>
+                    let to: Option<Stroke> = if ev.kind is .Start { .Some(.Grab { start }) } else if ev.kind is .Move {
+                        let down = std.f32.floor((from.1 + ev.y - ev.start_y - s.pad_y) / TOUCH_LINE + 0.5)
+                        let row = std.num.min<u64>(s.top + if down > 0.0 { down.to_u64() } else { 0 }, n - 1)
+                        .Some(.Place { at: real(text, masked, Laid.offset(s.laid, s.shown, row, from.0 + ev.x - ev.start_x - s.pad_x)), extend: true, hold: false })
+                    } else { .None }
+                    let note: Option<Memo> = if ev.kind is .Start { .Some(Memo { id: ends, at: x, by: y }) } else if ev.kind is .Move { .None } else { .Some(Memo { id: ends, on: false }) }
+                    (match move to { .Some(t) => .Some(send(move t)), .None => .None }, move note, .None)
+                }
+            }
+        } }
+    }
+}
+
+/// The bar over what is selected. It is away while an end is dragged.
+@inline
+priv fn touch_over<Msg>(mut v: Page<Msg>, s: AreaShape, masked: bool, send: |move Stroke| -> Msg) {
+    let look = v.look
+    let dragged = raw_memo(v, raw_scope_id(v).child("ends")) is .Some(m) && m.on
+    let grow = opening(mut v, "grow", !dragged)
+    if dragged { return }
+    let first = line_at(s.laid.lines, s.a)
+    let last = line_at(s.laid.lines, s.b)
+    let up = look.float()
+    let w = touch_bar_w(mut v, masked, up)
+    let (x0, x1) = if first == last { (Laid.x_of(s.laid, first, s.a), Laid.x_of(s.laid, first, s.b)) } else { (0.0f32, v.room - s.pad_x * 2.0) }
+    let x = std.num.max<f32>(std.num.min<f32>(s.pad_x + (x0 + x1 - w) * 0.5, v.room - w), 0.0)
+    let y = s.pad_y + (if first > s.top { first - s.top } else { 0 }).to_f32() * TOUCH_LINE
+    let st = raw_style(mut v, arriving(grow))
+    // It stands on the knob of the start, so it grows up from there.
+    raw_col(mut v, "over", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0), pad: ui.Insets { left: x, top: y, ..ui.Insets.zero() } }) { mut v =>
+        raw_col(mut v, "up", ui.Box { style: st, justify: .End, ..ui.Box.fixed(0.0, 0.0) }) { mut v =>
+            floating(mut v, FloatSpec { width: w, pad: XS, radius: R_LG, grow }, up) { mut v => touch_bar(mut v, "bar", masked, send) }
+            raw_spacer(mut v, "gap", .Fixed(0.0), .Fixed(KNOB + XS))
+        }
+    }
+}
+
+/// An end of what is selected in a [[touch_area]], and a button of its bar by its
+/// label.
+pub fn touch_end(id: Id, start: bool) -> Id { id.child(if start { "from" } else { "to" }).child("hang").child("end").child("grab") }
+pub fn touch_act(id: Id, act: str) -> Id { id.child("over").child("up").child("float").child("panel").child("bar").child(act).child("hit") }

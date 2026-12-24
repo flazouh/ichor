@@ -1,0 +1,91 @@
+/// The languages this library knows: how a file or a block of code tells its own, and the mark
+/// and the comments of each. Everything that names a file asks here, so a language looks the
+/// same in a message, a list of changes and a diff.
+namespace ichor
+
+@derive(Copy, Eq, Show)
+pub enum Language {
+    Blood, Rust, Go, TypeScript, JavaScript, React, Python, Ruby, Swift, Kotlin, Java, C, Cpp, CSharp, Php, Dart, Zig
+    Elixir, Perl, Html, Css, Json, Yaml, Toml, Shell, Markdown, Sql, Lua, Proto
+}
+
+pub const LANGUAGES: [Language; 29] = [
+    .Blood, .Rust, .Go, .TypeScript, .JavaScript, .React, .Python, .Ruby, .Swift, .Kotlin, .Java, .C, .Cpp, .CSharp, .Php, .Dart, .Zig
+    .Elixir, .Perl, .Html, .Css, .Json, .Yaml, .Toml, .Shell, .Markdown, .Sql, .Lua, .Proto
+]
+
+/// The ends of its files and the names a block of code gives it, in small letters.
+priv fn words_for(l: Language) -> str {
+    match l {
+        .Blood => " blood ", .Rust => " rs rust ", .Go => " go golang ", .TypeScript => " ts mts cts typescript "
+        .JavaScript => " js mjs cjs javascript node ", .React => " tsx jsx react ", .Python => " py pyi python py3 python3 "
+        .Ruby => " rb ruby gemfile rakefile ", .Swift => " swift ", .Kotlin => " kt kts kotlin ", .Java => " java ", .C => " c h m "
+        .Cpp => " cc cpp cxx hpp hh c++ ", .CSharp => " cs csharp c# ", .Php => " php ", .Dart => " dart ", .Zig => " zig "
+        .Elixir => " ex exs elixir ", .Perl => " pl pm perl ", .Html => " html htm xml ", .Css => " css scss sass less "
+        .Json => " json jsonc json5 ", .Yaml => " yml yaml ", .Toml => " toml ", .Shell => " sh bash zsh fish shell console makefile "
+        .Markdown => " md mdx markdown ", .Sql => " sql ", .Lua => " lua luau ", .Proto => " proto protobuf "
+    }
+}
+
+pub fn Language.name(l: Language) -> str {
+    match l { .Cpp => "C++", .CSharp => "C#", .Php => "PHP", .Html => "HTML", .Css => "CSS", .Json => "JSON", .Yaml => "YAML", .Toml => "TOML", .Sql => "SQL", _ => step_name("${l}") }
+}
+
+pub fn Language.icon(l: Language) -> Icon {
+    match l {
+        .Blood => .Blood, .Rust => .Rust, .Go => .Go, .TypeScript => .TypeScript, .JavaScript => .JavaScript, .React => .React
+        .Python => .Python, .Ruby => .Ruby, .Swift => .Swift, .Kotlin => .Kotlin, .Java => .Java, .C => .C, .Cpp => .Cpp
+        .CSharp => .CSharp, .Php => .Php, .Dart => .Dart, .Zig => .Zig, .Elixir => .Elixir, .Perl => .Perl, .Html => .Html
+        .Css => .Css, .Json => .Json, .Yaml => .Yaml, .Toml => .Toml, .Shell => .Shell, .Markdown => .Markdown, .Sql => .Sql, .Lua => .Lua, .Proto => .Proto
+    }
+}
+
+/// How it marks its comments and its text.
+priv fn tongue_for(l: Language) -> Tongue {
+    match l {
+        .Html => .Tags
+        .Markdown => .Prose
+        .Sql | .Lua => .Dashes
+        .Python | .Ruby | .Elixir | .Perl | .Yaml | .Toml | .Shell => .Hashes
+        _ => .Slashes
+    }
+}
+
+/// The language of a file, from the end of its name, or of a word that names a language itself.
+pub fn language_of(path: str) -> Option<Language> {
+    let n = path.len()
+    let from: u64 = 0
+    for i in 0..n {
+        let b = path.byte(n - 1 - i)
+        if b == 47u8 || b == 46u8 { from = n - i; break }
+    }
+    if from == n { return .None }
+    let word = " ${lower(path[from..n])} "
+    for l in LANGUAGES { if words_for(l).contains(word) { return .Some(l) } }
+    .None
+}
+
+/// The icon of a file and its hue: the mark of its framework or its language when it has one, which
+/// has its own colours and leaves the hue gray, then the icon of its kind, or else a plain document in a hue that is always the same for the same end.
+pub fn file_icon(name: str) -> (Icon, Hue) {
+    if framework_of(name) is .Some(f) { return (f.icon(), .Gray) }
+    if language_of(name) is .Some(l) { return (l.icon(), .Gray) }
+    let at = after_last(name, 46u8)
+    if at == 0 || name[at..name.len()].contains("/") { return (.Document, .Gray) }
+    let end = " ${lower(name[at..name.len()])} "
+    if " png jpg jpeg gif webp avif svg ico heic bmp tiff ".contains(end) { return (.Image, .Purple) }
+    if " mp4 mov webm mkv ".contains(end) { return (.Play, .Pink) }
+    if " mp3 wav ogg flac m4a ".contains(end) { return (.Mic, .Pink) }
+    if " zip tar gz tgz xz 7z rar dmg ".contains(end) { return (.Archive, .Amber) }
+    if " ttf otf woff woff2 ".contains(end) { return (.Bold, .Gray) }
+    if " csv tsv xlsx parquet ".contains(end) { return (.Dashboard, .Green) }
+    if " db sqlite sqlite3 ".contains(end) { return (.Database, .Teal) }
+    if " lock pem key crt ".contains(end) { return (.Lock, .Gray) }
+    if " env ini cfg conf plist editorconfig ".contains(end) { return (.Settings, .Gray) }
+    (.Document, Hue.of(name[at..name.len()]))
+}
+
+priv fn draw_file<Msg>(mut v: Page<Msg>, key: str, name: str, size: f32, look: Look) {
+    let (icon, hue) = file_icon(name)
+    draw_icon(mut v, key, icon, size, hue.mark(look))
+}

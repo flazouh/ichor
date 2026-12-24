@@ -7,6 +7,18 @@ pub trait App<Msg> {
     fn theme(_s: Self) -> Theme { .System }
     fn draw(s: Self, mut v: Page<Msg>)
     fn on(mut s: Self, msg: Msg, mut cmds: Cmds<Msg>)
+    /// How large it starts, in percent. An app that keeps it says here what it kept.
+    fn zoom(_s: Self) -> u64 { 100 }
+    /// The reader chose another size. Keep it to start with the next time.
+    fn zoomed(mut _s: Self, _percent: u64) {}
+    /// While this is true the window says what is under the pointer, for who builds the app. See [[inspector]].
+    fn inspects(_s: Self) -> bool { false }
+    /// The app's own menus in the bar of the system, before Window. One that is named as a menu that is
+    /// there already, such as "View", adds its rows to it. The `combo` of a row works while the app is
+    /// in use, so do not bind it with [[on_shortcut]] too.
+    fn menus(_s: Self) -> Vec<MenuList> { [] }
+    /// What to do when row `i` of the menu `name` was picked, in the bar or in a [[Cmds.system_menu]].
+    fn from_menu(_s: Self, _name: str, _i: u64) -> Option<Msg> { .None }
     /// Hand every [[Writing]] the app keeps to `each`, so that they can cut, copy and paste.
     fn writings(mut s: Self, each: |mut Writing| -> ())
 }
@@ -21,7 +33,7 @@ pub fn Id.child(id: Id, key: str) -> Id { Id { raw: id.raw.child(key) } }
 pub fn Id.index(id: Id, i: u64) -> Id { Id { raw: id.raw.index(i) } }
 
 /// What an app can ask for while it answers a message.
-pub struct Cmds<Msg> { priv c: ui.Cmds<Sent<Msg>>, priv from: ui.Id = ui.Id.none(), priv clip: Option<str> = .None }
+pub struct Cmds<Msg> { priv c: ui.Cmds<Sent<Msg>>, priv from: ui.Id = ui.Id.none(), priv clip: Option<str> = .None, priv menu: Option<MenuAsk> = .None }
 
 pub fn Cmds.focus<Msg>(mut c: Cmds<Msg>, id: Id) { if id.raw != c.from { c.c.focus(id.raw) } }
 /// Sends `msg` once `wait` is over.
@@ -29,10 +41,19 @@ pub fn Cmds.after<Msg>(mut c: Cmds<Msg>, wait: std.time.Duration, move msg: Msg)
 pub fn Cmds.send<Msg>(mut c: Cmds<Msg>, move msg: Msg) { c.c.send(Sent<Msg> { msg: .Some(move msg) }) }
 /// Puts `t` on the clipboard.
 pub fn Cmds.clipboard<Msg>(mut c: Cmds<Msg>, t: str) { c.clip = .Some(t.clone()) }
+/// Opens a menu under the pointer that the system draws itself, so it can stand outside the window.
+/// The pick comes to [[App.from_menu]] with its name. For a menu in the page see [[context_area]].
+pub fn Cmds.system_menu<Msg>(mut c: Cmds<Msg>, menu: MenuList) { c.menu = .Some(MenuAsk { name: menu.name.clone(), told: told_menus([menu.clone()]) }) }
 pub fn Cmds.quit<Msg>(mut c: Cmds<Msg>) { c.c.quit() }
 
 /// An app, and what its last message wants on the clipboard, which only the run loop can reach.
-pub struct Held<S> { state: S, priv system: Mode = .Light, clip: Option<str> = .None, notes: Vec<Memo> = [] }
+pub struct Held<S> { state: S, priv system: Mode = .Light, clip: Option<str> = .None, notes: Vec<Memo> = [], priv zoom: Zoom = Zoom {}, priv widen: bool = false, priv menu: Option<MenuAsk> = .None, priv bar: str = "", priv pace: Pace = Pace {}, priv heard: Option<Vec<LiveWords>> = .None, priv seen: Option<Inspected> = .None, priv follows: Vec<Follow> = [] }
+
+/// `state`, ready for a window or a test.
+priv fn held<S: App<Msg>, Msg>(move state: S, system: Mode) -> Held<S> {
+    let to = zoom_held(App.zoom(state))
+    Held<S> { state: move state, system, zoom: Zoom { to, now: to.to_f32() * 0.01 } }
+}
 
 /// Keeps the latest word of each part.
 priv fn keep(mut notes: Vec<Memo>, move note: Memo) {
@@ -47,12 +68,27 @@ impl<S: App<Msg>, Msg: std.Storable> ui.App<Sent<Msg>> for Held<S> {
     fn on(mut h: Held<S>, msg: Sent<Msg>, mut cmds: ui.Cmds<Sent<Msg>>) {
         if msg.note is .Some(n) { keep(mut h.notes, n.clone()) }
         if msg.to is .Some(id) { cmds.focus(id) }
+        if msg.wish is .Some(w) {
+            match w {
+                .Nearer => zoom_set(mut h.zoom, next_zoom(h.zoom.to, true))
+                .Farther => zoom_set(mut h.zoom, next_zoom(h.zoom.to, false))
+                .Whole => zoom_set(mut h.zoom, 100)
+                .Rest { turn } => if turn == h.zoom.turn { h.zoom.shown = false }
+                .Widen => h.widen = true
+                .Newest { of } => for i in 0..h.follows.len() { if h.follows[i].id == of { h.follows[i].on = true } }
+            }
+            if !(w is .Rest { .. } | .Widen | .Newest { .. }) {
+                App.zoomed(mut h.state, h.zoom.to)
+                cmds.after(std.time.millis(ZOOM_STAY_MS), Sent<Msg> { wish: .Some(.Rest { turn: h.zoom.turn }) })
+            }
+        }
         let .Some(word) = msg.msg else { return }
         let c = Cmds<Msg> { c: std.mem.replace(mut cmds, ui.Cmds.new<Sent<Msg>>()), from: msg.from }
         App.on(mut h.state, word, mut c)
-        let Cmds { c: back, clip, .. } = move c
+        let Cmds { c: back, clip, menu, .. } = move c
         cmds = move back
         if move clip is .Some(t) { h.clip = .Some(move t) }
+        if move menu is .Some(m) { h.menu = .Some(move m) }
     }
 }
 
@@ -65,50 +101,107 @@ priv fn paint<S: App<Msg>, Msg: std.Storable>(h: Held<S>, mut v: ui.View<Sent<Ms
     let look = h.look<S, Msg>()
     let st = v.style(ui.Style { bg: .Some(look.surface()) })
     v.stack("root", ui.Box { h: .Fill, style: st }) { mut v =>
-        runs = on_page(mut v, look, h.notes) { mut p =>
+        runs = on_page(mut v, look, h.notes, h.zoom.now) { mut p =>
             App.draw(h.state, mut p)
+            zoom_keys(mut p)
+            zoom_pill(mut p, h.zoom)
+            if h.seen is .Some(it) { inspect_over(mut p, it) }
         }
     }
+    // Whatever no part has taken comes here. The strip beside the window's buttons is the system's own.
+    v.on_input { move e => if e.kind is .Down { button, clicks } && button is .Left && clicks == 2u32 { .Send(Sent<Msg> { wish: .Some(.Widen) }) } else { .Pass } }
     runs
 }
 
+/// When the run loop last did what it does now and then.
+priv struct Pace { looked: u64 = 0, beaten: u64 = 0, fresh: bool = true }
+
+/// All that is left to do after a turn: the clipboard, the size, the theme and what runs. `runs` is what
+/// [[paint]] said last.
+priv fn attend<S: App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(mut h: Held<S>, mut r: ui.app.Runner<ui.app.Main, Sent<Msg>>, runs: bool) needs { ui.WindowHost, System } {
+    let host = r.window_handle(ui.app.MAIN)
+    let now = r.now_ns()
+    // What runs from the start is only seen to on the second draw.
+    let again = std.mem.replace(mut h.pace.fresh, false)
+    if std.mem.replace(mut h.clip, .None) is .Some(t) { let _ = ui.engine.host_clipboard_write(host, t) }
+    if std.mem.replace(mut h.widen, false) { System.widen() }
+    App.writings(mut h.state) { mut w => if settle_clip(mut w, host) { again = true } }
+    let by = System.pinched()
+    if by != 0.0 { zoom_pinch(mut h.zoom, by); App.zoomed(mut h.state, h.zoom.to); again = true }
+    if zoom_glide(mut h.zoom, now) { again = true }
+    let _ = ui.WindowHost.set_ui_scale(host, std.f32.floor(h.zoom.now * 1000.0 + 0.5).to_u64())
+    // The engine does not say when the system changes its theme, so the loop wakes to look.
+    if now >= h.pace.looked + THEME_CHECK_MS * 1_000_000 {
+        h.pace.looked = now
+        let system = system_mode()
+        if system != h.system { h.system = system; again = true }
+    }
+    // The window is lent out for the look, as the engine keeps it to itself.
+    if r.find_slot(ui.app.MAIN) is .Some(ix) {
+        let lent = r.take_slot(ix)
+        if move lent is .Some(w) {
+            let (moved, words) = look_over<S, Msg>(mut h, mut w.session.scene)
+            r.restore_slot(ix, move w)
+            if moved { again = true }
+            for s in words { let b = std.bytes.of_str(s.words); System.say(b.view_of(), if s.urgent { 1 } else { 0 }) }
+        }
+    }
+    if run_menus<S, Msg>(mut h, mut r) { again = true }
+    // What runs stands still while nobody looks: the window is covered, or another app is in use.
+    let live = runs && (r.window(ui.app.MAIN) is .Some(w) && w.focused) && System.is_seen() == 1
+    r.set_idle_wait_ms(if live { BEAT_MS } else { THEME_CHECK_MS })
+    if live && beat(now, mut h.pace.beaten) { again = true }
+    if again { r.invalidate(ui.app.MAIN) }
+}
+
+/// Keeps the app's menus in the bar of the system, opens the one it asked for, and brings back what
+/// was picked in either.
+priv fn run_menus<S: App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(mut h: Held<S>, mut r: ui.app.Runner<ui.app.Main, Sent<Msg>>) -> bool needs { ui.WindowHost, System } {
+    let list = App.menus(h.state)
+    let told = told_menus(list)
+    if told != h.bar { let b = std.bytes.of_str(told); System.menus(b.view_of()); h.bar = move told }
+    // What was picked in the bar is asked for first, as an open menu gives its own answer.
+    let from_bar = menu_answer(System.chosen())
+    let said: Option<Msg> = if from_bar is .Some(a) { if a.0 < list.len() { App.from_menu(h.state, list[a.0].name, a.1) } else { .None } } else { .None }
+    if std.mem.replace(mut h.menu, .None) is .Some(ask) {
+        let b = std.bytes.of_str(ask.told)
+        System.open_menu(b.view_of())
+        if menu_answer(System.chosen()) is .Some(a) { said = App.from_menu(h.state, ask.name, a.1) }
+    }
+    if move said is .Some(msg) { r.send(mut h, ui.app.MAIN, Sent<Msg> { msg: .Some(move msg) }, { mut h, move m, mut c => ui.App.on(mut h, m, mut c) }) } else { false }
+}
+
+/// Looks at a drawn window, for what follows its end, for who inspects it and for who listens:
+/// whether it has to be drawn again, and what is to be spoken now.
+priv fn look_over<S: App<Msg>, Msg: std.Storable>(mut h: Held<S>, mut w: ui.Scene<Sent<Msg>>) -> (bool, Vec<LiveWords>) {
+    let words = newly_said(mut h.heard, words_of(w))
+    let seen: Option<Inspected> = if App.inspects(h.state) { under_pointer(w, h.look<S, Msg>()) } else { .None }
+    let again = follow(mut h.follows, mut h.notes, mut w) || seen != h.seen
+    h.seen = move seen
+    (again, move words)
+}
+
+/// The window an app opens in.
+priv fn window_spec<S: App<Msg>, Msg>(h: Held<S>, capacity: u64) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.app.Size.new(1120.0, 780.0), min: .Some(ui.app.Size.new(900.0, 560.0)), toolbar: .Unified {} }
+        theme: h.look<S, Msg>().engine_theme()
+        capacity
+    }
+}
+
 /// Opens a window on `state` and runs it until it is closed.
-pub fn run<S: App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(title: str, move state: S) -> u8 needs { ui.WindowHost, SystemTheme } {
-    let h = Held<S> { state: move state, system: system_mode() }
+pub fn run<S: App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(title: str, move state: S) -> u8 needs { ui.WindowHost, System } {
+    let h = held<S, Msg>(move state, system_mode())
     let r = ui.app.Runner.open<ui.app.Main, Sent<Msg>>()
     defer r.close()
-    // The engine does not say when the system changes its theme, so the loop wakes to look.
     r.set_idle_wait_ms(THEME_CHECK_MS)
-    let looked: u64 = 0
-    let (runs, beaten): (bool, u64) = (false, 0)
-    let fresh = true
+    let runs = false
     while r.next(
         mut h,
-        { h, mut sh => sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec {
-            kind: .Standard { initial_size: ui.app.Size.new(1120.0, 780.0), min: .Some(ui.app.Size.new(900.0, 560.0)), toolbar: .Unified {} }
-            theme: h.look<S, Msg>().engine_theme()
-            capacity: 4096
-        }) },
+        { h, mut sh => sh.window_with(ui.app.MAIN, title, window_spec<S, Msg>(h, 4096)) },
         { _id, h, mut v => runs = paint(h, mut v) },
         { mut h, move msg, mut cmds => ui.App.on(mut h, msg, mut cmds) },
-    ) {
-        let host = r.window_handle(ui.app.MAIN)
-        if std.mem.replace(mut h.clip, .None) is .Some(t) { let _ = ui.engine.host_clipboard_write(host, t) }
-        // What runs from the start is only seen to on the second draw.
-        let pasted = fresh
-        fresh = false
-        App.writings(mut h.state) { mut w => if settle_clip(mut w, host) { pasted = true } }
-        let now = r.now_ns()
-        if now >= looked + THEME_CHECK_MS * 1_000_000 {
-            looked = now
-            let system = system_mode()
-            if system != h.system { h.system = system; pasted = true }
-        }
-        // What runs stands still while nobody looks: the window is covered, or another app is in use.
-        let live = runs && (r.window(ui.app.MAIN) is .Some(w) && w.focused) && SystemTheme.is_seen() == 1
-        r.set_idle_wait_ms(if live { BEAT_MS } else { THEME_CHECK_MS })
-        if live && beat(now, mut beaten) { pasted = true }
-        if pasted { r.invalidate(ui.app.MAIN) }
-    }
+    ) { attend<S, Msg>(mut h, mut r, runs) }
     0
 }

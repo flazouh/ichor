@@ -1,0 +1,234 @@
+/// How loud a voice is, and what speaking to an app needs first: permissions, a microphone, a model.
+namespace ichor
+
+priv fn loud_ink(loud: f32, look: Look) -> ui.Color { if loud > 0.6 { Hue.Red.mark(look) } else if loud > 0.3 { Hue.Amber.mark(look) } else { Hue.Green.mark(look) } }
+
+/// The last loudnesses as `n` bars, the newest on the right.
+priv fn draw_trail<Msg>(mut v: Page<Msg>, key: str, levels: [f32], n: u64, tall: f32, look: Look) {
+    raw_row(mut v, key, ui.Box { w: .Fixed(n.to_f32() * XS), h: .Fixed(tall + XXS), gap: XXS, align: .Center }) { mut v =>
+        raw_decorative(mut v)
+        let had = levels.len()
+        for i in 0..n {
+            let loud = if had + i >= n { ui.clamp01(levels[had + i - n]) } else { 0.0 }
+            let h = raw_spring(mut v, "bar${i}", XXS + loud * tall, FAST)
+            let fill = raw_style(mut v, ui.Style { bg: .Some(loud_ink(loud, look)) })
+            raw_col_ix(mut v, i, ui.Box { style: fill, ..ui.Box.fixed(XXS, std.num.max<f32>(h, XXS)) }) { _v => }
+        }
+    }
+}
+
+/// How loud it is now, on a row of ticks. `.None` is off, which is not the same as silent.
+priv fn draw_meter<Msg>(mut v: Page<Msg>, key: str, level: Option<f32>, look: Look) {
+    let n: u64 = 10
+    let at = raw_spring(mut v, "${key}-at", ui.clamp01(level ?? 0.0), FAST)
+    raw_canvas_static(mut v, key, ui.Size { w: n.to_f32() * XS, h: MD }) { mut c =>
+        for i in 0..n {
+            let share = (i.to_f32() + 1.0) / n.to_f32()
+            let on = level is .Some(_) && at >= share - 0.05
+            let x = i.to_f32() * XS + HAIR
+            c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, MD), ui.canvas.StrokeStyle { width: XXS, ink: if on { loud_ink(share - 0.1, look) } else { look.tint(.Well) } })
+        }
+    }
+}
+
+/// The level of a voice over the last second or two. Send yourself a loudness from 0 to 1 about
+/// every 80 ms, the newest last.
+pub fn voice_trail<Msg>(mut v: Page<Msg>, key: str, label: str, levels: [f32]) {
+    let look = v.look
+    let n = levels.len()
+    raw_row(mut v, key, ui.Box { w: .Hug }) { mut v => draw_trail(mut v, "bars", levels, 24, XL, look) }
+    raw_describe(mut v, 0, "${label}, ${percent(if n > 0 { levels[n - 1] } else { 0.0 })}")
+}
+
+/// The level of a voice now, for a list of microphones or two sides of a call.
+pub fn voice_meter<Msg>(mut v: Page<Msg>, key: str, label: str, level: Option<f32>) {
+    let look = v.look
+    raw_row(mut v, key, ui.Box { w: .Hug }) { mut v => draw_meter(mut v, "ticks", level, look) }
+    raw_describe(mut v, 0, if level is .Some(x) { "${label}, ${percent(x)}" } else { "${label}, off" })
+}
+
+/// How far a file is on its way to this machine.
+@derive(Eq)
+pub enum Getting {
+    Available
+    /// `speed` and `left` are words: "12 MB/s", "40 s left".
+    Running { share: f32, speed: str, left: str }
+    Paused { share: f32 }
+    Checking
+    Offline
+    Full { needs: str }
+    Broken { why: str }
+    Ready
+}
+
+@derive(Eq)
+pub struct Download { name: str, detail: str = "", size: str = "", at: Getting = .Available }
+
+@derive(Copy, Eq)
+pub enum DownloadEvent { Start, Pause, Resume, Retry, Cancel }
+
+fn Getting.share(g: Getting) -> Option<f32> { match g { .Running { share, .. } => .Some(share), .Paused { share } => .Some(share), _ => .None } }
+
+fn Download.said(d: Download) -> (str, Option<Tone>) {
+    match d.at {
+        .Available | .Ready => (joined(d.detail, d.size), .None)
+        .Running { share, speed, left } => ("${percent(share)} of ${d.size}, ${speed}, ${left}", .None)
+        .Paused { share } => ("Paused at ${percent(share)} of ${d.size}", .Some(.Stopped))
+        .Checking => ("Checking the file", .Some(.Working))
+        .Offline => ("You are offline. It goes on once you are back.", .Some(.Warning))
+        .Full { needs } => ("The disk is full. It needs ${needs} free.", .Some(.Error))
+        .Broken { why } => (why.clone(), .Some(.Error))
+    }
+}
+
+/// Both, with a comma between, or the one that is there.
+priv fn joined(a: str, b: str) -> str { if a == "" || b == "" { "${a}${b}" } else { "${a}, ${b}" } }
+
+fn Download.acts(d: Download) -> Vec<ItemAct> {
+    match d.at {
+        .Available => [ItemAct { label: "Download" }]
+        .Running { .. } => [ItemAct { label: "Pause" }, ItemAct { label: "Cancel", quiet: true }]
+        .Paused { .. } => [ItemAct { label: "Resume" }, ItemAct { label: "Cancel", quiet: true }]
+        .Offline | .Full { .. } | .Broken { .. } => [ItemAct { label: "Try again", icon: .Some(.Refresh) }, ItemAct { label: "Cancel", quiet: true }]
+        .Checking | .Ready => []
+    }
+}
+
+fn Download.does(d: Download, i: u64) -> DownloadEvent {
+    if i > 0 { return .Cancel }
+    match d.at { .Running { .. } => .Pause, .Paused { .. } => .Resume, .Offline | .Full { .. } | .Broken { .. } => .Retry, _ => .Start }
+}
+
+/// A file the app fetches, such as a model: what it is, how far it is, and what can be done.
+pub fn download_row<Msg>(mut v: Page<Msg>, key: str, d: Download, send: |DownloadEvent| -> Msg) {
+    raw_col(mut v, key, ui.Box {}) { mut v => draw_download(mut v, d, .Download, send) }
+}
+
+@inline
+priv fn draw_download<Msg>(mut v: Page<Msg>, d: Download, icon: Icon, send: |DownloadEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    let (note, tone) = d.said()
+    item_row(mut v, "row", Item { label: d.name.clone(), note, tone, icon: .Some(icon), end: if d.at is .Ready { "Ready" } else { "" }, end_tone: if d.at is .Ready { .Some(.Done) } else { .None } }, d.acts(), ItemSpec {}, { ev => send(if ev is .Act { i } { d.does(i) } else { .Start }) })
+    if d.at.share() is .Some(share) {
+        raw_col(mut v, "under", ui.Box { pad: ui.Insets { left: MD + 24.0 + MD, top: XS, right: MD, bottom: XS } }) { mut v => draw_bar(mut v, "bar", .Some(share), width - 24.0 - MD * 3.0, XS, look) }
+    }
+}
+
+/// What the system asks the reader about before an app may do it.
+@derive(Copy, Eq, Show)
+pub enum Permission { Microphone, Typing, Keys, Sound }
+
+pub const PERMISSIONS: [Permission; 4] = [.Microphone, .Typing, .Keys, .Sound]
+
+@derive(Copy, Eq, Show)
+pub enum Granted {
+    NotAsked
+    Allowed
+    /// It was refused, and only the system's settings can change that.
+    Refused
+    /// It is allowed and starts to count once the app has started again.
+    AfterRestart
+}
+
+@derive(Copy, Eq)
+pub enum PermissionEvent { Ask, Settings, Restart }
+
+fn Permission.name(p: Permission) -> str { match p { .Microphone => "Microphone", .Typing => "Accessibility", .Keys => "Input monitoring", .Sound => "System audio" } }
+fn Permission.icon(p: Permission) -> Icon { match p { .Microphone => .Mic, .Typing => .Edit, .Keys => .Keyboard, .Sound => .Speaker } }
+fn Permission.why(p: Permission) -> str {
+    match p {
+        .Microphone => "Hears you while you hold the key", .Typing => "Puts the words where you write", .Keys => "Hears the key in any app"
+        .Sound => "Writes down the other side of a call"
+    }
+}
+
+/// One thing the system must allow, why the app wants it, and the way to it.
+@inline
+pub fn permission_line<Msg>(mut v: Page<Msg>, key: str, p: Permission, at: Granted, optional: bool, send: |PermissionEvent| -> Msg) {
+    let (note, tone): (str, Option<Tone>) = match at {
+        .NotAsked | .Allowed => (p.why(), .None), .Refused => ("Off in the system's settings", .Some(.Warning)), .AfterRestart => ("Allowed once the app starts again", .Some(.Warning))
+    }
+    let acts: Vec<ItemAct> = match at { .NotAsked => [ItemAct { label: "Allow" }], .Allowed => [], .Refused => [ItemAct { label: "Open settings" }], .AfterRestart => [ItemAct { label: "Restart" }] }
+    let done = at is .Allowed
+    item_row(mut v, key, Item { label: p.name(), word: if optional { "Optional" } else { "" }, note, tone, icon: .Some(p.icon()), end: if done { "Allowed" } else { "" }, end_tone: if done { .Some(.Done) } else { .None } }, acts, ItemSpec {},
+        { _ => send(match at { .Refused => .Settings, .AfterRestart => .Restart, _ => .Ask }) })
+}
+
+@derive(Eq)
+pub struct Microphone {
+    name: str
+    /// How loud it hears, from 0 to 1. `.None` when it is not connected.
+    level: Option<f32> = .Some(0.0)
+    /// The one the system uses.
+    main: bool = false
+}
+
+/// The microphones to pick from, each with what it hears now. One that is unplugged stays in the
+/// list, so that it is still the one when it comes back.
+pub fn microphone_list<Msg>(mut v: Page<Msg>, key: str, list: [Microphone], chosen: u64, pick: |u64| -> Msg) {
+    let look = v.look
+    let width = v.room
+    raw_col(mut v, key, ui.Box { gap: XXS }) { mut v =>
+        if list.len() == 0 { nothing(mut v, "No microphone found", look) }
+        for i in 0..list.len() {
+            let m: view Microphone = list[i]
+            let word = if m.level is .None { "Not connected" } else if m.main { "System default" } else { "" }
+            raw_col_ix(mut v, i, ui.Box {}) { mut v =>
+                press_line(mut v, "row", m.name, 36.0, i == chosen, 0.0, pick(i)) { mut v, _warm =>
+                    draw_icon(mut v, "i", .Mic, ICON_MD, if m.level is .None { look.muted() } else { look.ink() })
+                    cut_line(mut v, "t", m.name, .Body, .Normal, if m.level is .None { look.muted() } else { look.ink() }, width - 220.0, look)
+                    if word != "" { draw_text(mut v, "w", word, .Caption, .Normal, look.muted(), look) }
+                    raw_space(mut v)
+                    if m.level is .None { tone_mark(mut v, "off", .Stopped, 14.0, look) } else { draw_meter(mut v, "level", m.level, look) }
+                    tick(mut v, i == chosen, ICON_MD, look.ink())
+                }
+            }
+        }
+    }
+}
+
+pub fn microphone_id(id: Id, i: u64) -> Id { id.index(i).child("row").child("hit") }
+
+/// A model that turns speech into words.
+@derive(Eq)
+pub struct SpeechModel { file: Download, used: bool = false }
+
+@derive(Copy, Eq)
+pub enum ModelEvent { Use { i: u64 }, Get { i: u64, ev: DownloadEvent }, Remove { i: u64 } }
+
+/// The speech models: the one in use, those that are here, and those that can be.
+pub fn model_list<Msg>(mut v: Page<Msg>, key: str, list: [SpeechModel], send: |ModelEvent| -> Msg) {
+    raw_col(mut v, key, ui.Box { gap: XS }) { mut v =>
+        for i in 0..list.len() {
+            let m: view SpeechModel = list[i]
+            raw_col_ix(mut v, i, ui.Box {}) { mut v =>
+                if m.file.at is .Ready {
+                    let acts: Vec<ItemAct> = if m.used { [] } else { [ItemAct { label: "Use" }, ItemAct { label: "Delete", quiet: true }] }
+                    item_row(mut v, "row", Item { label: m.file.name.clone(), note: joined(m.file.detail, m.file.size), icon: .Some(.Waves), end: if m.used { "In use" } else { "" }, end_tone: if m.used { .Some(.Done) } else { .None } }, acts, ItemSpec {}, { ev => send(if ev is .Act { i: 1 } { .Remove { i } } else { .Use { i } }) })
+                } else {
+                    draw_download(mut v, m.file, .Waves, { ev => send(.Get { i, ev }) })
+                }
+            }
+        }
+    }
+}
+
+/// The row of model `i`, for [[item_act]].
+pub fn speech_model_id(id: Id, i: u64) -> Id { id.index(i).child("row") }
+
+/// Something the app asked of a server.
+@derive(Eq)
+pub struct NetCall { what: str, host: str, when: str, sends: str }
+
+/// Every time the app reached out, and with what. Most readers want to see that it is empty.
+pub fn network_calls<Msg>(mut v: Page<Msg>, key: str, list: [NetCall]) {
+    let look = v.look
+    raw_col(mut v, key, ui.Box {}) { mut v =>
+        if list.len() == 0 { raw_col(mut v, "none", ui.Box { pad: ui.Insets.xy(MD, SM) }) { mut v => trouble_line(mut v, "m", .Done, "Nothing leaves this machine", look) } }
+        for i in 0..list.len() {
+            let c: view NetCall = list[i]
+            raw_col_ix(mut v, i, ui.Box {}) { mut v => let says: Vec<Msg> = []; draw_item(mut v, "row", Item { label: c.what.clone(), word: c.host.clone(), note: "Sends ${lower_first(c.sends)}", icon: .Some(.Globe), end: c.when.clone() }, [], ItemSpec {}, mut says) }
+        }
+    }
+}

@@ -1,0 +1,327 @@
+/// The sessions of a reader: a row each in a sidebar, and all about one while the pointer rests on it.
+namespace ichor
+
+/// Where a session or one of its agents stands.
+@derive(Copy, Eq, Show)
+pub enum Standing {
+    /// Nothing to say.
+    Idle
+    Working
+    /// It cannot go on without the reader.
+    NeedsYou
+    /// It waits for a time or for something else.
+    Held
+    /// It waits for work it left running.
+    Waiting
+    Failed
+    Done
+    /// Its machine does not answer.
+    Offline
+}
+
+fn Standing.said(s: Standing) -> str {
+    match s { .Idle => "Idle", .Working => "Working", .NeedsYou => "Needs you", .Held => "Held", .Waiting => "Waiting", .Failed => "Failed", .Done => "Finished", .Offline => "Offline" }
+}
+
+priv fn standing_mark<Msg>(mut v: Page<Msg>, key: str, s: Standing, size: f32, look: Look) {
+    match s {
+        .Idle => raw_spacer(mut v, key, .Fixed(size), .Fixed(size))
+        .Working => draw_mark(mut v, key, .Acting, size, look)
+        .NeedsYou => tone_mark(mut v, key, .Warning, size, look)
+        .Held => draw_icon(mut v, key, .Clock, size, look.muted())
+        .Waiting => draw_icon(mut v, key, .Hourglass, size, look.muted())
+        .Failed => tone_mark(mut v, key, .Error, size, look)
+        .Done => tone_mark(mut v, key, .Done, size, look)
+        .Offline => draw_icon(mut v, key, .Offline, size, look.muted())
+    }
+}
+
+/// An assistant that works for a session.
+@derive(Eq)
+pub struct Agent { name: str, at: Standing = .Working, doing: str = "", took: str = "", added: u64 = 0, removed: u64 = 0 }
+
+/// One session.
+@derive(Eq)
+pub struct Session {
+    title: str
+    project: Project
+    at: Standing = .Idle
+    /// Why it stands there, in a sentence.
+    why: str = ""
+    /// How long ago it last moved: "2m".
+    age: str = ""
+    /// Shown in place of the age when something else says more: "Draft".
+    note: str = ""
+    pull: Option<Pull> = .None
+    files: Vec<str> = []
+    added: u64 = 0
+    removed: u64 = 0
+    agents: Vec<Agent> = []
+    /// Where it runs, with which model and since when.
+    facts: Vec<Fact> = []
+}
+
+fn Session.end_note(s: Session) -> str { if s.note != "" { s.note.clone() } else { s.age.clone() } }
+
+/// Whether it waits for its reader: it said so, or a check of its pull request fails.
+pub fn Session.urgent(s: Session) -> bool { s.at is .NeedsYou || s.pull is .Some(p) && p.at is .Open && p.checks is .Failed { .. } }
+
+/// What of the list is open, chosen and hidden.
+pub struct Sessions {
+    chosen: Option<u64> = .None
+    /// The sessions that show their agents, and those that show the finished ones too.
+    open: Vec<u64> = []
+    all: Vec<u64> = []
+    /// Only those that need the reader.
+    urgent: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum SessionsEvent {
+    Pick { i: u64 }
+    Fold { i: u64 }
+    /// Show the finished agents of session `i`.
+    Rest { i: u64 }
+    /// Go to agent `k` of session `i`.
+    Agent { i: u64, k: u64 }
+    /// The menu of session `i`.
+    More { i: u64 }
+    Urgent
+    Search
+    New
+    /// A new session in the project of session `i`.
+    NewIn { i: u64 }
+}
+
+pub fn Sessions.apply(mut s: Sessions, ev: SessionsEvent) {
+    match ev {
+        .Pick { i } => s.chosen = .Some(i)
+        .Fold { i } => flip(mut s.open, i)
+        .Rest { i } => flip(mut s.all, i)
+        .Urgent => s.urgent = !s.urgent
+        _ => {}
+    }
+}
+
+/// Under this width a row keeps its marks and drops their words.
+priv const NARROW: f32 = 208.0
+
+/// The head of a [[session_list]]: how many need the reader, which is also a filter, search and new.
+pub fn session_head<Msg>(mut v: Page<Msg>, key: str, title: str, list: [Session], s: Sessions, send: |SessionsEvent| -> Msg) {
+    let look = v.look
+    let n: u64 = 0
+    for x in list { if x.urgent() { n += 1 } }
+    raw_row(mut v, key, ui.Box { h: .Fixed(LINE_H), gap: XXS, align: .Center, pad: ui.Insets { left: MD, ..ui.Insets.zero() } }) { mut v =>
+        draw_text(mut v, "t", title, .Body, .Semibold, look.ink(), look)
+        raw_space(mut v)
+        if n > 0 || s.urgent {
+            let words = if n == 1 { "1 needs you" } else { "${n} need you" }
+            let w = words_w(mut v, words, .Caption, .Normal, look) + ICON_SM + XS + SM * 2.0
+            raw_stack(mut v, "urgent", ui.Box.fixed(w, 24.0)) { mut v =>
+                let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+                surface(mut v, w, 24.0, R_SM, if s.urgent { look.selected() } else if warm { look.hover() } else { ui.Color.clear() }, look.tint(.Press))
+                hit(mut v, words, R_SM, send(.Urgent))
+                raw_describe(mut v, if s.urgent { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                raw_row(mut v, "face", ui.Box { h: .Fill, gap: XS, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); tone_mark(mut v, "m", .Warning, ICON_SM, look); draw_text(mut v, "t", words, .Caption, .Normal, look.ink(), look) }
+            }
+        }
+        tap(mut v, "find", "Search", .Search, look.muted(), send(.Search))
+        tap(mut v, "new", "New session", .Add, look.muted(), send(.New))
+    }
+}
+
+/// The sessions of every project, a line each: where it stands, its title, the one most pressing
+/// thing about it and its age. A chevron opens its agents, those that are over folded to a count.
+/// The pointer resting on a row brings up a [[session_card]] beside it. Up and Down go through the rows.
+pub fn session_list<Msg>(mut v: Page<Msg>, key: str, list: [Session], s: Sessions, send: |SessionsEvent| -> Msg) {
+    let look = v.look
+    let shown: Vec<u64> = []
+    for i in 0..list.len() { if !s.urgent || list[i].urgent() { shown.push(i) } }
+    let rooms: Vec<f32> = []
+    for i in 0..list.len() { rooms.push(folding(mut v, "${key}-agents-${i}", has(s.open, i), agents_shown(list[i], has(s.all, i)).to_f32() * LINE_H)) }
+    raw_col(mut v, key, ui.Box {}) { mut v =>
+        let me = raw_scope_id(v)
+        if shown.len() == 0 { raw_row(mut v, "none", ui.Box { h: .Fixed(LINE_H), align: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v => draw_text(mut v, "t", "Nothing needs you", .Body, .Normal, look.muted(), look) } }
+        for at in 0..shown.len() {
+            let i = shown[at]
+            let it: view Session = list[i]
+            if at == 0 || list[shown[at - 1]].project != it.project { project_heading(mut v, "of-${i}", it.project, at > 0, send(.NewIn { i })) }
+            let up: Option<ui.Id> = if at > 0 { .Some(session_row_id(Id { raw: me }, shown[at - 1]).raw) } else { .None }
+            let down: Option<ui.Id> = if at + 1 < shown.len() { .Some(session_row_id(Id { raw: me }, shown[at + 1]).raw) } else { .None }
+            raw_stack_at(mut v, "s", i, ui.Box { h: .Fixed(LINE_H) }) { mut v => session_row(mut v, it, i, s.chosen == .Some(i), has(s.open, i), up, down, look, send) }
+            feel(mut v)
+            if it.agents.len() > 0 { folded(mut v, "agents-${i}", has(s.open, i), rooms[i]) { mut v => session_agents(mut v, it, i, has(s.all, i), look, send) } }
+        }
+    }
+}
+
+/// The button of row `i`, its chevron, and agent `k` under it.
+pub fn session_row_id(list: Id, i: u64) -> Id { list.child("s").index(i).child("hit") }
+pub fn session_fold(list: Id, i: u64) -> Id { list.child("s").index(i).child("turn").child("fold").child("hit") }
+pub fn session_agent(list: Id, i: u64, k: u64) -> Id { list.child("agents-${i}").child("in").child("agent").index(k).child("row").child("hit") }
+
+/// The name of a project over what belongs to it.
+priv fn project_heading<Msg>(mut v: Page<Msg>, key: str, p: Project, apart: bool, move msg: Msg) {
+    let look = v.look
+    raw_row(mut v, key, ui.Box { h: .Fixed(LINE_H + if apart { MD } else { 0.0 }), gap: MD, align: .Center, pad: ui.Insets { left: XL + XS, top: if apart { MD } else { 0.0 }, right: XXS, bottom: 0.0 } }) { mut v =>
+        draw_project(mut v, "tile", p, .Md, look)
+        draw_text(mut v, "t", p.name, .Body, .Semibold, look.muted(), look)
+        raw_space(mut v)
+        if raw_hover_within(mut v, raw_scope_id(v)) { tap(mut v, "new", "New session in ${p.name}", .Add, look.muted(), move msg) } else { let _ = move msg }
+    }
+}
+
+priv fn agents_shown(s: Session, all: bool) -> u64 {
+    let over: u64 = 0
+    for a in s.agents { if a.at is .Done { over += 1 } }
+    s.agents.len() - over + if over == 0 { 0 } else if all { over + 1 } else { 1 }
+}
+
+priv fn session_row<Msg>(mut v: Page<Msg>, it: Session, i: u64, on: bool, open: bool, up: Option<ui.Id>, down: Option<ui.Id>, look: Look, send: |SessionsEvent| -> Msg) {
+    let width = v.room
+    let me = raw_scope_id(v)
+    let near = raw_hover_within(mut v, me)
+    let narrow = width < NARROW
+    let bg = if on { look.selected() } else if near { look.hover() } else { ui.Color.clear() }
+    let fill = raw_style(mut v, ui.Style { bg: .Some(bg), radius: R_SM, transition: .Curve(FAST.enter) })
+    raw_rect(mut v, "fill", ui.Box { h: .Fill, style: fill })
+    raw_decorative(mut v)
+    hit(mut v, "${it.title}, ${lower_first(it.at.said())}", R_SM, send(.Pick { i }))
+    raw_describe(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    if up is .Some(id) { raw_on_key_to(mut v, .Up, ui.Mods {}, id) }
+    if down is .Some(id) { raw_on_key_to(mut v, .Down, ui.Mods {}, id) }
+    if it.agents.len() > 0 { raw_on_key(mut v, if open { .Left } else { .Right }, ui.Mods {}, send(.Fold { i })) }
+    raw_row(mut v, "face", ui.Box { h: .Fill, gap: SM, align: .Center, pad: ui.Insets { left: XL + XS, top: 0.0, right: MD, bottom: 0.0 } }) { mut v =>
+        raw_decorative(mut v)
+        standing_mark(mut v, "at", it.at, ICON_MD, look)
+        let end: f32 = 0.0
+        let room = width - XL - XS - MD - ICON_MD - SM
+        let count = if it.agents.len() > 0 && !open && !narrow { "${it.agents.len()}" } else { "" }
+        if count != "" { end += ICON_SM + XXS + words_w(mut v, count, .Caption, .Normal, look) + SM }
+        let sign: Option<(Icon, Hue, str)> = if it.pull is .Some(p) && p.at is .Open | .Draft { let (icon, hue, _) = p.signal(); .Some((icon, hue, "#${p.number}")) } else { .None }
+        let lines = sign is .None && it.added + it.removed > 0 && !narrow
+        if sign is .Some(g) { end += ICON_SM + SM + if narrow { 0.0 } else { XXS + words_w(mut v, g.2, .Caption, .Normal, look) } }
+        if lines { end += lines_w(mut v, it.added, it.removed, look) + SM }
+        end += if near { 24.0 } else if narrow { 0.0 } else { words_w(mut v, it.end_note(), .Caption, .Normal, look) + SM }
+        cut_line(mut v, "t", it.title, .Body, if it.urgent() { .Semibold } else { .Normal }, look.ink(), room - end, look)
+        raw_space(mut v)
+        if count != "" { raw_row(mut v, "n", ui.Box { w: .Hug, gap: XXS, align: .Center }) { mut v => draw_icon(mut v, "i", .Users, ICON_SM, look.muted()); draw_text(mut v, "t", count, .Caption, .Normal, look.muted(), look) } }
+        if sign is .Some(g) {
+            raw_row(mut v, "sign", ui.Box { w: .Hug, gap: XXS, align: .Center }) { mut v =>
+                draw_icon(mut v, "i", g.0, ICON_SM, g.1.mark(look))
+                if !narrow { draw_text(mut v, "t", g.2, .Caption, .Normal, look.muted(), look) }
+            }
+        }
+        if lines { line_counts(mut v, "lines", it.added, it.removed) }
+        if !near && !narrow && it.end_note() != "" { draw_text(mut v, "age", it.end_note(), .Caption, .Normal, look.muted(), look) }
+    }
+    if it.agents.len() > 0 { raw_row(mut v, "turn", ui.Box { w: .Fixed(XL + XS), h: .Fill, align: .Center }) { mut v => fold_small(mut v, "fold", if open { "Hide its agents" } else { "Show its agents" }, open, send(.Fold { i })) } }
+    if near { raw_row(mut v, "more", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: XXS, ..ui.Insets.zero() } }) { mut v => tap(mut v, "b", "More", .More, look.muted(), send(.More { i })) } }
+    // The card comes up beside the row, once the pointer has rested on it.
+    let waited = raw_spring(mut v, "wait", if near { 1.0 } else { 0.0 }, WAIT)
+    let shown = near && waited > 0.9 && v.pose is .None
+    let grow = opening(mut v, "grow", shown)
+    if shown {
+        let g = open_beside(mut v, .Right, width, LINE_H, MD, grow)
+        floating(mut v, FloatSpec { width: 288.0, pad: LG, gap: MD, radius: R_LG, grow }, look.float()) { mut v => session_facts(mut v, it) }
+        end_beside(mut v, .Right, move g)
+    }
+}
+
+/// A chevron with a small button of its own, in front of a row.
+priv fn fold_small<Msg>(mut v: Page<Msg>, key: str, name: str, open: bool, move msg: Msg) {
+    let look = v.look
+    raw_stack(mut v, key, ui.Box.fixed(XL + XS, XL + XS)) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        hit(mut v, name, R_XS, move msg)
+        raw_describe(mut v, if open { ui.EXPANDED } else { 0 }, "")
+        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); chevron(mut v, open, warm, ICON_SM, if warm { look.ink() } else { look.muted() }) }
+    }
+}
+
+priv fn session_agents<Msg>(mut v: Page<Msg>, it: Session, i: u64, all: bool, look: Look, send: |SessionsEvent| -> Msg) {
+    let over: u64 = 0
+    for k in 0..it.agents.len() { if it.agents[k].at is .Done { over += 1 } else { session_agent_row(mut v, it.agents[k], i, k, look, send(.Agent { i, k })) } }
+    if over > 0 {
+        raw_row(mut v, "rest", ui.Box { pad: ui.Insets { left: XL + XS, ..ui.Insets.zero() } }) { mut v =>
+            press_line(mut v, "row", "${over} finished", LINE_H, false, 0.0, send(.Rest { i })) { mut v, warm =>
+                chevron(mut v, all, warm, ICON_MD, look.muted())
+                draw_text(mut v, "t", "${over} finished", .Body, .Normal, look.muted(), look)
+            }
+        }
+        if all { for k in 0..it.agents.len() { if it.agents[k].at is .Done { session_agent_row(mut v, it.agents[k], i, k, look, send(.Agent { i, k })) } } }
+    }
+}
+
+priv fn session_agent_row<Msg>(mut v: Page<Msg>, a: Agent, i: u64, k: u64, look: Look, move msg: Msg) {
+    let width = v.room
+    raw_row_at(mut v, "agent", k, ui.Box { pad: ui.Insets { left: XL + XS, ..ui.Insets.zero() } }) { mut v =>
+        press_line(mut v, "row", a.name, LINE_H, false, 0.0, move msg) { mut v, _warm =>
+            standing_mark(mut v, "at", a.at, ICON_MD, look)
+            cut_line(mut v, "t", a.name, .Body, .Normal, look.ink(), width - XL * 3.0 - MD * 3.0 - words_w(mut v, a.took, .Caption, .Normal, look), look)
+            raw_space(mut v)
+            if a.took != "" { draw_text(mut v, "took", a.took, .Caption, .Normal, look.muted(), look) }
+        }
+    }
+}
+
+/// All about one session: where it stands and why, its pull request and what holds that up, the
+/// files it changed, its agents and where it runs. The parts it has nothing for are left out.
+pub fn session_card<Msg>(mut v: Page<Msg>, key: str, s: Session) { tray(mut v, key, LG, MD) { mut v => session_facts(mut v, s) } }
+
+/// How many files are named before a count stands for the rest.
+priv const FILES_MOST: u64 = 4
+
+priv fn session_facts<Msg>(mut v: Page<Msg>, s: Session) {
+    let look = v.look
+    let width = v.room
+    raw_row(mut v, "head", ui.Box { gap: SM }) { mut v =>
+        if !(s.at is .Idle) { raw_col(mut v, "at", ui.Box { w: .Hug, pad: ui.Insets { top: 1.0, ..ui.Insets.zero() } }) { mut v => standing_mark(mut v, "m", s.at, ICON_MD, look) } }
+        raw_col(mut v, "words", ui.Box { w: .Fill, gap: XXS }) { mut v =>
+            let strong = raw_style(mut v, ui.Style { font: look.font(.Body, .Semibold), color: .Some(look.ink()) })
+            raw_text_box(mut v, "t", s.title, .Fill, .Hug, strong)
+            draw_text(mut v, "said", s.at.said(), .Caption, .Normal, look.muted(), look)
+            if s.why != "" { draw_prose(mut v, "why", s.why, .Caption, look.muted(), look) }
+        }
+    }
+    if s.pull is .Some(p) {
+        raw_col(mut v, "pull", ui.Box {}) { mut v =>
+            small_head(mut v, "head", "Pull request", "", look)
+            let (icon, hue, word) = p.signal()
+            raw_row(mut v, "row", ui.Box { h: .Fixed(20.0), gap: SM, align: .Center }) { mut v =>
+                draw_icon(mut v, "i", icon, 14.0, hue.mark(look))
+                cut_line(mut v, "t", "#${p.number} ${p.title}", .Body, .Normal, look.ink(), width - words_w(mut v, word, .Caption, .Normal, look) - 14.0 - SM * 3.0, look)
+                raw_space(mut v)
+                draw_text(mut v, "word", word, .Caption, .Normal, look.muted(), look)
+            }
+        }
+    }
+    if s.files.len() > 0 || s.added + s.removed > 0 {
+        raw_col(mut v, "files", ui.Box { gap: XXS }) { mut v =>
+            raw_row(mut v, "head", ui.Box { h: .Fixed(24.0), gap: SM, align: .Center }) { mut v =>
+                draw_text(mut v, "t", "Changes", .Caption, .Semibold, look.muted(), look)
+                line_counts(mut v, "lines", s.added, s.removed)
+                if s.files.len() > 0 { draw_text(mut v, "n", "in ${counted(s.files.len(), "file")}", .Caption, .Normal, look.muted(), look) }
+            }
+            let names: Vec<Chip> = []
+            for i in 0..std.num.min<u64>(s.files.len(), FILES_MOST) { names.push(Chip { label: (Changed { path: s.files[i].clone() }).split().1 }) }
+            if names.len() > 0 { chips(mut v, "names", names) }
+            if s.files.len() > FILES_MOST { draw_text(mut v, "rest", "and ${s.files.len() - FILES_MOST} more", .Caption, .Normal, look.muted(), look) }
+        }
+    }
+    if s.agents.len() > 0 {
+        raw_col(mut v, "agents", ui.Box {}) { mut v =>
+            small_head(mut v, "head", "Agents", "${s.agents.len()}", look)
+            for i in 0..s.agents.len() {
+                let a: view Agent = s.agents[i]
+                raw_row_ix(mut v, i, ui.Box { h: .Fixed(20.0), gap: SM, align: .Center }) { mut v =>
+                    standing_mark(mut v, "at", a.at, 14.0, look)
+                    cut_line(mut v, "t", a.name, .Body, .Normal, look.ink(), width * 0.6, look)
+                    raw_space(mut v)
+                    draw_text(mut v, "said", a.at.said(), .Caption, .Normal, look.muted(), look)
+                }
+            }
+        }
+    }
+    if s.facts.len() > 0 { facts(mut v, "facts", s.facts) }
+}

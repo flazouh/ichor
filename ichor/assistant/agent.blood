@@ -84,12 +84,12 @@ priv fn cut_after(mut list: Vec<Said>, i: u64) { while list.len() > i + 1 { let 
 
 priv const THUMB: f32 = 64.0
 priv const META_H: f32 = 24.0
-/// The least room for words that are being written again.
-priv const EDIT_LEAST: f32 = 96.0
+/// The least room for words that are being written again: Cancel and Send fit under them.
+priv const EDIT_LEAST: f32 = 136.0
 
 /// Which message it is, and its measures on their way from one state to the next.
 @derive(Copy)
-priv struct SaidShape { i: u64, room: f32, w: f32, h: f32, foot: f32, editing: bool }
+priv struct SaidShape { i: u64, room: f32, w: f32, h: f32, foot: f32, editing: bool, acts: f32 }
 
 fn SaidShape.height(b: SaidShape, s: Said) -> f32 {
     let h = b.foot + XXS + b.h
@@ -106,9 +106,12 @@ priv fn said_shape<Msg>(mut v: Page<Msg>, i: u64, s: Said, t: Talk, look: Look) 
     // It stays as wide as its words while they are written, so a press moves nothing under the pointer.
     let room = if s.mine { std.num.min<f32>(std.num.max<f32>(text_w(mut v, body, font), if editing { EDIT_LEAST } else { 0.0 }), most - LG * 2.0) } else { most }
     let tall: f32 = if s.body == "" && !editing { 0.0 } else if s.mine { lay_out(mut v, body, font, room).lines.len().to_f32() * line_pt(.Body) + MD * 2.0 } else { rich(mut v, body, false, room, look).h }
-    let low = if editing || !(s.at is .Sent) { look.metrics().control } else { META_H }
+    // While it is written the bubble holds the buttons too, so nothing stands under it.
+    let acts = tall
+    if editing { tall += look.metrics().control + MD }
+    let low = if editing { 0.0 } else if !(s.at is .Sent) { look.metrics().control } else { META_H }
     SaidShape {
-        i, room, editing
+        i, room, editing, acts
         w: raw_spring(mut v, "${i}-w", if s.mine { room + LG * 2.0 } else { room }, MODERATE)
         h: raw_spring(mut v, "${i}-h", tall, MODERATE)
         foot: raw_spring(mut v, "${i}-foot", low, MODERATE)
@@ -148,6 +151,8 @@ pub fn conversation<Msg>(mut v: Page<Msg>, key: str, list: [Said], t: Talk, send
 
 /// Where the text of the reader's own message is, in a [[chat_message]].
 pub fn message_field(message: Id) -> Id { message.child("said").child("bubble").child("area").child("page") }
+/// The buttons in a message that is written again: `"cancel"` and `"send"`.
+pub fn message_edit(message: Id, name: str) -> Id { message.child("said").child("bubble").child("edit").child("acts").child(name).child("hit") }
 /// Message `i` of a [[conversation]], for [[message_field]] and [[message_act]].
 pub fn message_id(conversation: Id, i: u64) -> Id { conversation.index(i) }
 /// The buttons under a message: 0 copies, 1 forks and 2 rewinds.
@@ -180,21 +185,27 @@ priv fn said_face<Msg>(mut v: Page<Msg>, s: Said, t: Talk, b: SaidShape, more: b
                 raw_within(mut v, b.room + LG * 2.0 + 8.0) { mut v =>
                     text_area(mut v, "area", "Edit the message", "", if b.editing { t.words } else { plain }, AreaSpec { min_lines: 1, max_lines: 1000, enter_sends: true, bare: true, bubble: true }, { move ev => send(.Write { i: b.i, ev: move ev }) })
                 }
+                if b.editing {
+                    let slide = raw_style(mut v, ui.Style { fade_enter: true, transition: .Curve(MODERATE.enter) })
+                    // They hang from the words, so the box uncovers them as it grows.
+                    raw_col(mut v, "edit", ui.Box { pad: ui.Insets { left: MD, top: b.acts, right: MD, bottom: MD }, style: slide }) { mut v =>
+                        raw_row(mut v, "acts", ui.Box { gap: XS, justify: .End }) { mut v =>
+                            button(mut v, "cancel", "Cancel", .None, ButtonSpec { kind: .Ghost }, send(.Cancel))
+                            button(mut v, "send", "Send", .None, ButtonSpec { kind: .Primary, disabled: t.words.text.trim() == "" }, send(.Write { i: b.i, ev: .Submit }))
+                        }
+                    }
+                }
             }
         } else if s.body != "" {
             let r = rich(mut v, s.body, false, b.room, look)
             let code: Option<u64> = match t.code { .Some(c) if c.i == b.i => .Some(c.code), _ => .None }
-            draw_rich(mut v, "t", r, 1_000_000_000.0, code, look.ink(), look, b.i, { i, ev => send(.Text { i, ev }) })
+            draw_rich(mut v, "t", r, 1_000_000_000.0, code, look.ink(), look, b.i, [], { i, ev => send(.Text { i, ev }) })
         }
         raw_stack(mut v, "foot", ui.Box { h: .Fixed(b.foot) }) { mut v =>
             let slide = raw_style(mut v, ui.Style { fade_enter: true, enter_dy: -XS, transition: .Curve(MODERATE.enter) })
             let line = ui.Box { h: .Fill, gap: SM, align: .Center, justify: if s.mine { .End } else { .Start }, style: slide }
-            if b.editing {
-                raw_row(mut v, "edit", line) { mut v =>
-                    button(mut v, "cancel", "Cancel", .None, ButtonSpec { kind: .Ghost }, send(.Cancel))
-                    button(mut v, "send", "Send", .None, ButtonSpec { kind: .Primary, disabled: t.words.text.trim() == "" }, send(.Write { i: b.i, ev: .Submit }))
-                }
-            } else if s.at is .Sent {
+            if b.editing { return }
+            if s.at is .Sent {
                 let meta = raw_style(mut v, ui.Style { opacity: if near || t.copied == .Some(b.i) { 1.0 } else { 0.0 }, transition: .Curve(FAST.enter) })
                 raw_row(mut v, "meta", ui.Box { style: meta, ..line }) { mut v =>
                     if s.mine && s.time != "" { draw_text(mut v, "time", s.time, .Caption, .Normal, look.muted(), look) }
@@ -227,7 +238,7 @@ priv fn thumb<Msg>(mut v: Page<Msg>, c: Chip, look: Look) {
     raw_describe(mut v, 0, c.label)
     raw_col(mut v, "face", ui.Box { h: .Fill, gap: SM, align: .Center, justify: .Center, style: st }) { mut v =>
         raw_decorative(mut v)
-        draw_icon(mut v, "i", c.kind.icon(), ICON_XL, c.shade().mark(look))
+        draw_icon(mut v, "i", c.icon(), ICON_XL, c.shade().mark(look))
         let name = cut_to(mut v, c.label, look.font(.Micro, .Normal), THUMB - MD * 2.0)
         draw_text(mut v, "t", name, .Micro, .Normal, look.muted(), look)
     }
@@ -347,7 +358,9 @@ priv fn step_face<Msg>(mut v: Page<Msg>, s: Step, last: bool, p: f32, look: Look
                 for i in 0..s.sources.len() {
                     // One after the other, whether they came with the step or after it.
                     let st = raw_style(mut v, ui.Style { opacity: landed(found, i) * ui.clamp01(p * 8.0 - 6.0 - i.to_f32() * 0.5) })
-                    raw_row_ix(mut v, i, ui.Box { w: .Hug, style: st }) { mut v => badge(mut v, "b", s.sources[i], .Solid, .Gray) }
+                    raw_row_ix(mut v, i, ui.Box { w: .Hug, style: st }) { mut v =>
+                        if language_of(s.sources[i]) is .Some(_) { chip(mut v, "b", Chip { label: s.sources[i].clone() }) } else { badge(mut v, "b", s.sources[i], .Solid, .Gray) }
+                    }
                 }
             }
         }

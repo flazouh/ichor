@@ -52,7 +52,7 @@ pub fn model_picker<Msg>(mut v: Page<Msg>, key: str, models: [Model], chosen: u6
                 raw_key(mut v, .Escape, ui.Mods {}, change(.Close))
                 search_line(mut v, "Search models", p.query, up, change)
                 if rows.len() == 0 { nothing(mut v, "No model matches", up) }
-                raw_stack(mut v, "list", ui.Box { w: .Fixed(wide), h: .Fixed(rows_height(items, rows, p.top, up)) }) { mut v =>
+                raw_stack(mut v, "list", ui.Box { w: .Fixed(wide), h: .Fixed(rows_height(items, rows, p.top, ROWS, up)) }) { mut v =>
                     menu_rows(mut v, "menu", items, rows, p, ListLook { width: wide, keep: true }, p.query, up, { k => k % models.len() == chosen }, { move e => match e { .Pick { i } => pick(i % models.len()), .Popup { ev } => change(move ev) } })
                     let on = p.active is .Some(_) && rows.len() > 0
                     let open = resting(mut v, "rest", on)
@@ -171,17 +171,7 @@ pub fn dictation<Msg>(mut v: Page<Msg>, key: str, at: Dictation, levels: [f32], 
             match at {
                 .Ready => {}
                 .Preparing { share } => draw_ring(mut v, "ring", .Some(ui.clamp01(share)), ICON_MD, Hue.Blue.mark(look), look)
-                .Listening => raw_row(mut v, "bars", ui.Box { w: .Fixed(bars), h: .Fill, gap: XXS, align: .Center }) { mut v =>
-                    raw_decorative(mut v)
-                    let n = levels.len()
-                    for i in 0..BARS {
-                        let loud = if n + i >= BARS { ui.clamp01(levels[n + i - BARS]) } else { 0.0 }
-                        let tall = raw_spring(mut v, "bar${i}", XXS + loud * XL, FAST)
-                        let ink = if loud > 0.6 { Hue.Red.mark(look) } else if loud > 0.3 { Hue.Amber.mark(look) } else { Hue.Green.mark(look) }
-                        let fill = raw_style(mut v, ui.Style { bg: .Some(ink) })
-                        raw_col_ix(mut v, i, ui.Box { style: fill, ..ui.Box.fixed(XXS, std.num.max<f32>(tall, XXS)) }) { _v => }
-                    }
-                }
+                .Listening => draw_trail(mut v, "bars", levels, BARS, XL, look)
                 .Transcribing => tone_mark(mut v, "mark", .Working, ICON_MD, look)
                 .Failed | .Blocked => tone_mark(mut v, "mark", .Warning, ICON_MD, look)
                 .Inserted => tone_mark(mut v, "mark", .Done, ICON_MD, look)
@@ -298,4 +288,48 @@ priv fn goal_list<Msg>(mut v: Page<Msg>, key: str, title: str, list: [Step], liv
             }
         }
     }
+}
+
+/// How long an assistant thinks before it answers.
+@derive(Copy, Eq, Show)
+pub enum Effort { Low, Medium, High }
+
+/// What an assistant may do without asking.
+@derive(Copy, Eq, Show)
+pub enum Leave { Ask, Edit, All }
+
+/// How the next turn runs. Changing it leaves the turn under way alone.
+@derive(Copy, Eq)
+pub struct RunSettings { effort: Effort = .Medium, leave: Leave = .Ask, fast: bool = false, open: bool = false }
+
+@derive(Copy, Eq)
+pub enum RunSettingsEvent { Toggle, Effort { to: Effort }, Leave { to: Leave }, Fast }
+
+priv const EFFORTS: [str; 3] = ["Low", "Medium", "High"]
+priv const LEAVES: [str; 3] = ["Nothing", "Edit files", "Everything"]
+/// The same on the button.
+priv const LEFT: [str; 3] = ["asks first", "edits files", "does it all"]
+
+pub fn RunSettings.apply(mut r: RunSettings, ev: RunSettingsEvent) {
+    match ev { .Toggle => r.open = !r.open, .Effort { to } => r.effort = to, .Leave { to } => r.leave = to, .Fast => r.fast = !r.fast }
+}
+
+fn Effort.ix(e: Effort) -> u64 { match e { .Low => 0, .Medium => 1, .High => 2 } }
+fn Leave.ix(l: Leave) -> u64 { match l { .Ask => 0, .Edit => 1, .All => 2 } }
+priv fn effort_at(i: u64) -> Effort { match i { 0 => .Low, 1 => .Medium, _ => .High } }
+priv fn leave_at(i: u64) -> Leave { match i { 0 => .Ask, 1 => .Edit, _ => .All } }
+
+/// How the next turn runs, behind one button of the composer that says it in short: how long the
+/// assistant thinks, what it may do without asking, and whether it answers faster for more credit.
+pub fn run_settings<Msg: std.Clone>(mut v: Page<Msg>, key: str, r: RunSettings, send: |RunSettingsEvent| -> Msg) {
+    popover(mut v, key, "${EFFORTS[r.effort.ix()]}, ${LEFT[r.leave.ix()]}", .Some(if r.fast { .Bolt } else { .Gauge }), r.open, .Sm, send(.Toggle)) { mut v => run_panel(mut v, r, send) }
+}
+
+priv fn run_panel<Msg: std.Clone>(mut v: Page<Msg>, r: RunSettings, send: |RunSettingsEvent| -> Msg) {
+    let look = v.look
+    draw_text(mut v, "a", "Effort", .Caption, .Normal, look.muted(), look)
+    tabs(mut v, "effort", EFFORTS, r.effort.ix(), { i => send(.Effort { to: effort_at(i) }) })
+    draw_text(mut v, "b", "Without asking", .Caption, .Normal, look.muted(), look)
+    radio_group(mut v, "leave", LEAVES, .Some(r.leave.ix()), { i => send(.Leave { to: leave_at(i) }) })
+    switch(mut v, "fast", "Answer faster", r.fast, send(.Fast))
 }

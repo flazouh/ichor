@@ -1,0 +1,156 @@
+/// All a session is, beside its conversation.
+namespace ichor
+
+/// A thing that is known: what it is and what it says.
+@derive(Eq)
+pub struct Fact { label: str, value: str, icon: Option<Icon> = .None, hue: Option<Hue> = .None }
+
+/// Things that are known, a line each, with their names in a column of their own.
+pub fn facts<Msg>(mut v: Page<Msg>, key: str, list: [Fact]) {
+    let look = v.look
+    let width = v.room
+    let names: f32 = 0.0
+    for f in list { names = std.num.max<f32>(names, words_w(mut v, f.label, .Caption, .Normal, look)) }
+    names = std.num.min<f32>(names + LG, width * 0.5)
+    raw_col(mut v, key, ui.Box {}) { mut v =>
+        for i in 0..list.len() {
+            let f: view Fact = list[i]
+            raw_row_ix(mut v, i, ui.Box { h: .Fixed(20.0), align: .Center }) { mut v =>
+                raw_row(mut v, "name", ui.Box { w: .Fixed(names) }) { mut v => draw_text(mut v, "t", f.label, .Caption, .Normal, look.muted(), look) }
+                raw_row(mut v, "value", ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v =>
+                    if f.icon is .Some(icon) { draw_icon(mut v, "i", icon, ICON_SM, look.hued(f.hue, look.muted())) }
+                    cut_line(mut v, "t", f.value, .Caption, .Normal, look.ink(), width - names - if f.icon is .Some(_) { XL } else { 0.0 }, look)
+                }
+            }
+        }
+    }
+}
+
+/// Something a session keeps running for the reader, such as a dev server.
+@derive(Eq)
+pub struct Service { name: str, at: str = "", on: bool = true }
+
+/// What a [[details_panel]] shows. A part that is empty is left out.
+pub struct Details {
+    facts: Vec<Fact> = []
+    files: Vec<Changed> = []
+    goal: str = ""
+    todos: Vec<Todo> = []
+    /// What waits for the reader.
+    waits: Vec<str> = []
+    services: Vec<Service> = []
+}
+
+@derive(Copy, Eq)
+pub enum DetailsEvent {
+    /// Read all the changes, or one file.
+    Review
+    File { i: u64 }
+    Goal
+    Wait { i: u64 }
+    Service { i: u64 }
+}
+
+/// A part of a panel under its small name. What is at the end of the name line is for `end`.
+@inline
+priv fn section<Msg>(mut v: Page<Msg>, key: str, title: str, note: str, body: |mut Page<Msg>| -> ()) {
+    let look = v.look
+    raw_col(mut v, key, ui.Box {}) { mut v => raw_col(mut v, "name", ui.Box { pad: ui.Insets.xy(MD, 0.0) }) { mut v => small_head(mut v, "head", title, note, look) }; body(mut v) }
+}
+
+/// Everything known about the session on show: where it runs, what it changed, what it works toward
+/// and what waits. Nothing shows for a part with nothing in it.
+pub fn details_panel<Msg>(mut v: Page<Msg>, key: str, d: Details, send: |DetailsEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    let inner = width - MD * 2.0
+    raw_col(mut v, key, ui.Box { gap: LG }) { mut v =>
+        if d.waits.len() > 0 {
+            section(mut v, "waits", "Waits for you", "") { mut v =>
+                for i in 0..d.waits.len() {
+                    raw_col_ix(mut v, i, ui.Box {}) { mut v =>
+                        press_line(mut v, "row", d.waits[i], LINE_H, false, 0.0, send(.Wait { i })) { mut v, warm =>
+                            tone_mark(mut v, "m", .Warning, 14.0, look)
+                            cut_line(mut v, "t", d.waits[i], .Body, .Normal, look.ink(), width - XXL * 2.0, look)
+                            raw_space(mut v)
+                            chevron(mut v, false, warm, ICON_SM, look.muted())
+                        }
+                    }
+                }
+            }
+        }
+        if d.facts.len() > 0 { raw_col(mut v, "known", ui.Box { pad: ui.Insets.xy(MD, 0.0) }) { mut v => raw_within(mut v, inner) { mut v => facts(mut v, "facts", d.facts) } } }
+        if d.goal != "" {
+            section(mut v, "goal", "Goal", "") { mut v =>
+                raw_stack(mut v, "aim", ui.Box { h: .Fixed(prose_height(mut v, d.goal, .Body, inner, look)) }) { mut v =>
+                    hit(mut v, "Go to the goal", R_XS, send(.Goal))
+                    raw_col(mut v, "words", ui.Box { pad: ui.Insets.xy(MD, 0.0) }) { mut v => raw_decorative(mut v); draw_lines(mut v, "t", d.goal, .Body, look.ink(), inner, look) }
+                }
+            }
+        }
+        if d.todos.len() > 0 {
+            let done: u64 = 0
+            for t in d.todos { if t.at is .Done { done += 1 } }
+            section(mut v, "todos", "To-dos", "${done} of ${d.todos.len()}") { mut v =>
+                todo_lines(mut v, d.todos, inner, look)
+            }
+        }
+        if d.files.len() > 0 { details_files(mut v, d, width, look, send) }
+        if d.services.len() > 0 {
+            section(mut v, "services", "Services", "") { mut v =>
+                for i in 0..d.services.len() {
+                    let s: view Service = d.services[i]
+                    raw_col_ix(mut v, i, ui.Box {}) { mut v =>
+                        press_line(mut v, "row", s.name, LINE_H, false, 0.0, send(.Service { i })) { mut v, _warm =>
+                            raw_row(mut v, "dot", ui.Box { w: .Fixed(14.0), align: .Center, justify: .Center }) { mut v => draw_dot(mut v, "d", SM, if s.on { Hue.Green.mark(look) } else { look.tint(.Bold) }) }
+                            draw_text(mut v, "t", s.name, .Body, .Normal, look.ink(), look)
+                            raw_space(mut v)
+                            draw_text(mut v, "at", if s.on { s.at.clone() } else { "Stopped" }, .Caption, .Normal, look.muted(), look)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Steps on the way to something, each with how far it is.
+priv fn todo_lines<Msg>(mut v: Page<Msg>, list: [Todo], inner: f32, look: Look) {
+    for i in 0..list.len() {
+        let t: view Todo = list[i]
+        raw_row_ix(mut v, i, ui.Box { h: .Fixed(24.0), gap: MD, align: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+            match t.at {
+                .Done => draw_icon(mut v, "i", .Check, 14.0, look.muted())
+                .Active => draw_mark(mut v, "i", .Acting, 14.0, look)
+                .Failed => tone_mark(mut v, "i", .Error, 14.0, look)
+                .Upcoming => draw_open_ring(mut v, "i", 14.0, look.muted(), false)
+            }
+            cut_line(mut v, "t", t.text, .Body, .Normal, if t.at is .Done { look.muted() } else { look.ink() }, inner - XXL, look)
+        }
+    }
+}
+
+priv fn details_files<Msg>(mut v: Page<Msg>, d: Details, width: f32, look: Look, send: |DetailsEvent| -> Msg) {
+    let (added, removed): (u64, u64) = (0, 0)
+    for f in d.files { added += f.added; removed += f.removed }
+    raw_col(mut v, "files", ui.Box {}) { mut v =>
+        raw_row(mut v, "head", ui.Box { h: .Fixed(LINE_H), gap: SM, align: .Center, pad: ui.Insets { left: MD, ..ui.Insets.zero() } }) { mut v =>
+            draw_text(mut v, "t", "Changes", .Caption, .Semibold, look.muted(), look)
+            line_counts(mut v, "lines", added, removed)
+            raw_space(mut v)
+            button(mut v, "all", "Review", .None, ButtonSpec { kind: .Ghost }, send(.Review))
+        }
+        for i in 0..d.files.len() {
+            let f: view Changed = d.files[i]
+            let (_, name) = f.split()
+            raw_col_ix(mut v, i, ui.Box {}) { mut v =>
+                press_line(mut v, "row", f.path, LINE_H, false, 0.0, send(.File { i })) { mut v, _warm =>
+                    draw_file(mut v, "icon", name, 14.0, look)
+                    cut_line(mut v, "t", name, .Body, .Normal, look.ink(), width * 0.55, look)
+                    raw_space(mut v)
+                    line_counts(mut v, "lines", f.added, f.removed)
+                }
+            }
+        }
+    }
+}

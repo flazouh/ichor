@@ -33,7 +33,7 @@ pub struct State {
     page: Part = .Overview
     theme: ichor.Theme = .System
     /// Which families show their pages on the left.
-    wide: [bool; 12] = [true, false, false, false, false, false, false, false, false, false, false, false]
+    wide: Vec<bool> = only_first()
     seek: str = ""
     plan: u64 = 0
     notify: [bool; 4] = [true, true, false, false]
@@ -49,6 +49,9 @@ pub struct State {
     moved: bool = false
     d: Demos = Demos.new()
 }
+
+/// One flag for each family, with the first one open.
+fn only_first() -> Vec<bool> { let out: Vec<bool> = []; for i in 0..FAMILIES.len() { out.push(i == 0) }; out }
 
 /// The width pictures and tests are drawn at.
 const W: f32 = 1120.0
@@ -177,7 +180,13 @@ fn foundation(s: State, p: Part, mut v: ichor.Page<Msg>) {
             for q in SKIES { let it = q.info(); tiles.push(ichor.Tile { title: it.name, detail: first_words(it.about), icon: .Some(q.icon()), hue: .Some(q.hue()) }) }
             ichor.tile_grid(mut v, "where", tiles, 3, .None, { i => .Page(SKIES[i].ix()) })
         }
-        _ => ichor.card(mut v, "icons", .None) { mut v => ichor.icon_specimen(mut v, "grid") }
+        _ => {
+            ichor.card(mut v, "icons", .None) { mut v => ichor.icon_specimen(mut v, "grid") }
+            ichor.heading(mut v, "languages-h", "Languages", "A file and a block of code wear the mark of their language by themselves.")
+            ichor.card(mut v, "languages", .None) { mut v => ichor.language_specimen(mut v, "marks") }
+            ichor.heading(mut v, "frameworks-h", "Frameworks and tools", "Known by the names of their files, so a next.config.ts is Next.js before it is TypeScript.")
+            ichor.card(mut v, "frameworks", .None) { mut v => ichor.framework_specimen(mut v, "marks") }
+        }
     }
 }
 
@@ -295,11 +304,18 @@ const SPOTS: [str; 4] = ["All", "Foundations", "Components", "Patterns"]
 
 impl ichor.App<Msg> for State {
     fn theme(s: State) -> ichor.Theme { s.theme }
+    fn inspects(s: State) -> bool { s.d.small.inspect }
+
+    fn menus(_s: State) -> Vec<ichor.MenuList> { [ichor.MenuList { name: "Go", items: [ichor.MenuItem { label: "Overview" }, ichor.MenuItem { label: "Find a page", combo: "mod+p" }] }] }
+    fn from_menu(_s: State, name: str, i: u64) -> Option<Msg> {
+        if name == "Go" { if i == 0 { .Some(.Page(0)) } else { .Some(.Demo(.Command { ev: .Toggle })) } } else { .Some(.Demo(.Ide { ev: .Chose { i } })) }
+    }
 
     fn draw(s: State, mut v: ichor.Page<Msg>) {
         if s.menu_open { ichor.dismiss_layer(mut v, "away", .ToggleRegion) }
         if s.d.any_open() { ichor.dismiss_layer(mut v, "shut", .Demo(.Away)) }
         ichor.on_shortcut(mut v, "mod+k", .Demo(.Command { ev: .Toggle }))
+        ichor.on_shortcut(mut v, "mod+alt+i", .Demo(.Small { ev: .Inspect }))
         ichor.row(mut v, "page", ichor.Flow { h: .Fill }) { mut v =>
             side(s, mut v)
             ichor.scroll(mut v, "main-${s.page.ix()}") { mut v => page(s, mut v) }
@@ -309,6 +325,7 @@ impl ichor.App<Msg> for State {
             ichor.button(mut v, "go", "Delete project", .None, ichor.ButtonSpec { kind: .Danger }, .Answer)
         }
         settings_dialog(s, mut v)
+        voice_asks(s.d.voice, mut v)
         ichor.news(mut v, "news", s.d.news is .Some(_), news_pages(), s.d.news ?? 0, "Try it", { ev => .Demo(.News { ev }) }) { mut v, i => news_picture(mut v, i) }
         ichor.changelog(mut v, "log", s.d.log, releases(!s.d.read), .Ready, "", { ev => .Demo(.Log { ev }) })
         let at = s.d.stage ?? 0
@@ -320,6 +337,10 @@ impl ichor.App<Msg> for State {
 
     fn writings(mut s: State, each: |mut ichor.Writing| -> ()) {
         each(mut s.d.bio)
+        each(mut s.d.small.bio)
+        each(mut s.d.ide.code)
+        each(mut s.d.ide.read)
+        each(mut s.d.ide.notes)
         each(mut s.d.secret)
         each(mut s.d.say)
         each(mut s.d.line)
@@ -328,6 +349,9 @@ impl ichor.App<Msg> for State {
         each(mut s.d.mailbox.words)
         each(mut s.d.quote.note)
         each(mut s.d.box.note)
+        each(mut s.d.pref.adding.secret)
+        each(mut s.d.pref.server.secret)
+        each(mut s.d.voice.report.words)
         for i in 0..s.d.reviews.len() { each(mut s.d.reviews[i].note) }
         for i in 0..2u64 { for k in 0..s.d.threads[i].len() { each(mut s.d.threads[i][k].note) } }
     }

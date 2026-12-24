@@ -169,7 +169,7 @@ pub fn changed_files<Msg>(mut v: Page<Msg>, key: str, files: [Changed], open: bo
 priv fn changed_row<Msg>(mut v: Page<Msg>, i: u64, f: Changed, look: Look) {
     raw_row_at(mut v, "file", i, ui.Box { h: .Fixed(24.0), gap: SM, align: .Center, pad: ui.Insets.xy(SM, 0.0) }) { mut v =>
         let (dir, name) = f.split()
-        draw_icon(mut v, "icon", .Document, 14.0, Chip { label: name.clone() }.shade().mark(look))
+        draw_file(mut v, "icon", name, 14.0, look)
         raw_row(mut v, "path", ui.Box { w: .Hug, align: .Center }) { mut v =>
             if dir != "" { draw_text(mut v, "dir", dir, .Body, .Normal, look.muted(), look) }
             draw_text(mut v, "name", name, .Body, .Normal, look.ink(), look)

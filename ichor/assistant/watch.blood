@@ -262,7 +262,7 @@ pub fn terminal<Msg>(mut v: Page<Msg>, key: str, shells: [str], shell: u64, plac
             raw_row(mut v, "type", ui.Box { gap: SM, style: well, pad: ui.Insets.xy(LG, MD) }) { mut v =>
                 let sign = raw_style(mut v, ui.Style { font: up.mono(), color: .Some(Hue.Green.mark(up)) })
                 raw_row(mut v, "sign", ui.Box { w: .Fixed(LG), h: .Fixed(18.0), align: .Center }) { mut v => raw_decorative(mut v); raw_text_box(mut v, "t", "%", .Hug, .Hug, sign) }
-                raw_within(mut v, inner - LG - SM) { mut v => docked_area(mut v, "line", "Command", "Type a command", line, AreaSpec { min_lines: 1, max_lines: 4, enter_sends: true, bare: true, mono: true }, dock, { move ev => send(.Write { ev: move ev }) }) }
+                raw_within(mut v, inner - LG - SM) { mut v => let _ = docked_area(mut v, "line", "Command", "Type a command", line, AreaSpec { min_lines: 1, max_lines: 4, enter_sends: true, bare: true, mono: true }, dock, { move ev => send(.Write { ev: move ev }) }) }
             }
         }
     }

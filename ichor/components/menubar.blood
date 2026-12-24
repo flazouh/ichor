@@ -1,0 +1,105 @@
+/// The menus of an app: in the bar of the system, under the pointer as the system draws them, and as
+/// a strip inside a window for an app that has no such bar.
+namespace ichor
+
+/// One menu: its name, and its rows. `on` are the rows that carry a tick.
+@derive(Eq)
+pub struct MenuList { name: str, items: Vec<MenuItem>, on: Vec<u64> = [] }
+
+/// Which menu of a [[menu_strip]] is open, and where the keyboard is in it.
+@derive(Eq)
+pub struct MenuStrip { at: Option<u64> = .None, rows: Popup = Popup {} }
+
+@derive(Eq)
+pub enum MenuStripEvent {
+    /// Menu `i` opens, or closes when it was the open one.
+    Press { i: u64 }
+    /// The pointer or an arrow went to menu `i` while one was open.
+    Go { i: u64 }
+    Close
+    /// A row of the open menu was picked, or the keyboard moved in it. `at` says which menu that is
+    /// until `apply` has closed it.
+    Row { ev: RowEvent }
+}
+
+pub fn MenuStrip.apply(mut s: MenuStrip, ev: MenuStripEvent) {
+    match ev {
+        .Press { i } => s = if s.at == .Some(i) { MenuStrip {} } else { MenuStrip { at: .Some(i), rows: Popup { open: true } } }
+        .Go { i } => if s.at is .Some(_) && s.at != .Some(i) { s = MenuStrip { at: .Some(i), rows: Popup { open: true } } }
+        .Close => s = MenuStrip {}
+        .Row { ev: e } => match e { .Pick { .. } => s = MenuStrip {}, .Popup { ev: x } => { s.rows.apply(x); if !s.rows.open { s = MenuStrip {} } } }
+    }
+}
+
+/// The menus of an app in a strip at the top of its window. A press opens one; then the pointer or
+/// Left and Right go from menu to menu, and Up, Down and Enter are for its rows. Put a
+/// [[dismiss_layer]] under the page while one is open. On a Mac give the menus to [[App.menus]].
+pub fn menu_strip<Msg>(mut v: Page<Msg>, key: str, menus: [MenuList], s: MenuStrip, send: |move MenuStripEvent| -> Msg) {
+    let look = v.look
+    let m = look.metrics()
+    let n = menus.len()
+    raw_row(mut v, key, ui.Box { w: .Hug, h: .Fixed(m.control), align: .Center }) { mut v =>
+        for i in 0..n { strip_menu(mut v, menus[i], i, n, s, send) }
+    }
+}
+
+/// The name of menu `i` in a [[menu_strip]], and row `r` of it while it is open.
+pub fn strip_id(id: Id, i: u64) -> Id { id.index(i).child("name").child("hit") }
+pub fn strip_row(id: Id, i: u64, r: u64) -> Id { id.index(i).child("drop").child("float").child("panel").child("menu").child("rows").index(r).child("hit") }
+
+priv fn strip_menu<Msg>(mut v: Page<Msg>, list: MenuList, i: u64, n: u64, s: MenuStrip, send: |move MenuStripEvent| -> Msg) {
+    let look = v.look
+    let m = look.metrics()
+    let open = s.at == .Some(i)
+    let w = words_w(mut v, list.name, .Body, .Normal, look) + m.row_pad * 2.0
+    raw_stack_ix(mut v, i, ui.Box.fixed(w, m.control)) { mut v =>
+        // While a menu is open its names stand over the [[dismiss_layer]], so the pointer still finds them.
+        let over = raw_style(mut v, ui.Style { overlay: s.at is .Some(_) && v.pose is .None, blocks_input: false })
+        raw_stack(mut v, "name", ui.Box { style: over, ..ui.Box.fixed(w, m.control) }) { mut v =>
+            let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+            surface(mut v, w, m.control, m.radius, if open { look.selected() } else if warm { look.hover() } else { ui.Color.clear() }, look.selected())
+            hit(mut v, list.name, m.radius, send(.Press { i }))
+            raw_describe(mut v, if open { ui.EXPANDED } else { 0 }, "")
+            if s.at is .Some(_) && !open { raw_on_input(mut v) { move e => if e.kind is .Move { .Send(send(.Go { i })) } else { .Pass } } }
+            raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); draw_text(mut v, "t", list.name, .Body, .Normal, look.ink(), look) }
+        }
+        let grow = opening(mut v, "grow", open)
+        if open { strip_rows(mut v, list, i, n, s.rows, grow, look, send) }
+    }
+}
+
+priv fn strip_rows<Msg>(mut v: Page<Msg>, list: MenuList, i: u64, n: u64, p: Popup, grow: f32, look: Look, send: |move MenuStripEvent| -> Msg) {
+    let up = look.float()
+    panel(mut v, .Bottom, look.metrics().control, Span.Sm.pt(), grow, up) { mut v =>
+        raw_key(mut v, .Left, ui.Mods {}, send(.Go { i: wrap_step(i, n, false) }))
+        raw_key(mut v, .Right, ui.Mods {}, send(.Go { i: wrap_step(i, n, true) }))
+        raw_key(mut v, .Escape, ui.Mods {}, send(.Close))
+        menu_rows(mut v, "menu", list.items, found(list.items, ""), p, ListLook { width: Span.Sm.pt(), eager: false, most: 16 }, "", up, { r => has_line(list.on, r) },
+            { move e => send(.Row { ev: move e }) })
+    }
+}
+
+/// A menu for the system to open under the pointer. See [[Cmds.system_menu]].
+priv struct MenuAsk { name: str, told: str }
+
+/// Words with nothing in them that ends a field or a line.
+priv fn plain_word(s: str) -> str { s.replace("\t", " ").replace("\n", " ") }
+
+/// Menus as the native side reads them: a line for each, first its kind, then fields between tabs.
+priv fn told_menus(list: [MenuList]) -> str {
+    let out = ""
+    for m in list {
+        out.push("M\t${plain_word(m.name)}\n")
+        for i in 0..m.items.len() {
+            let it: view MenuItem = m.items[i]
+            let how = "${if it.disabled { "d" } else { "" }}${if has_line(m.on, i) { "c" } else { "" }}"
+            out.push("R\t${plain_word(it.label)}\t${it.combo}\t${how}\t${plain_word(it.group)}\t${plain_word(it.inside)}\n")
+        }
+    }
+    move out
+}
+
+/// Which menu and which row a number from the native side means. 0 means none.
+priv fn menu_answer(n: u64) -> Option<(u64, u64)> { if n == 0 { .None } else { .Some(((n - 1) / MENU_ROWS, (n - 1) % MENU_ROWS)) } }
+/// The rows a menu may have, as the native side counts them too.
+priv const MENU_ROWS: u64 = 1000

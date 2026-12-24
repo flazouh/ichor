@@ -1,0 +1,243 @@
+/// Reading what changed, a file at a time, and reading a file.
+namespace ichor
+
+/// What is known of the open file of a [[changes_review]].
+@derive(Eq)
+pub enum FileState { Ready, Loading, Binary { size: str }, Failed { why: str } }
+
+/// The place of a reader in a set of changes.
+pub struct Reviewing {
+    tree: Tree
+    views: Vec<DiffView> = []
+    full: bool = false
+}
+
+pub fn Reviewing.of(patches: [Patch]) -> Reviewing {
+    let files: Vec<Changed> = []
+    let views: Vec<DiffView> = []
+    for p in patches { files.push(p.changed()); views.push(DiffView { bare: true }) }
+    let t = Tree.of(files)
+    if files.len() > 0 { t.reveal(0); t.chosen = .Some(0) }
+    Reviewing { tree: move t, views: move views }
+}
+
+/// The file on show.
+pub fn Reviewing.file(r: Reviewing) -> u64 { r.tree.chosen ?? 0 }
+
+/// The file one on from the open one, in the order of the tree.
+fn Reviewing.next(r: Reviewing, down: bool) -> u64 {
+    let order: Vec<u64> = []
+    let now: u64 = 0
+    for n in r.tree.nodes { if n.file is .Some(f) { if f == r.file() { now = order.len() }; order.push(f) } }
+    if order.len() == 0 { return 0 }
+    order[wrap_step(now, order.len(), down)]
+}
+
+@derive(Eq)
+pub enum ReviewEvent {
+    Tree { ev: TreeEvent }
+    Step { down: bool }
+    /// Give it the whole window, or take that back.
+    Full
+    /// Read the open file again.
+    Again
+    Close
+}
+
+/// Moves the reader. What is done in the diff itself goes to its own [[DiffView]], in `views`.
+pub fn Reviewing.apply(mut r: Reviewing, ev: ReviewEvent) {
+    match ev {
+        .Tree { ev: t } => { let _ = r.tree.apply(t) }
+        .Step { down } => { let to = r.next(down); r.tree.reveal(to); r.tree.chosen = .Some(to) }
+        .Full => r.full = !r.full
+        _ => {}
+    }
+}
+
+/// The changed files as a tree beside what changed in the open one. S opens the next file and W the
+/// one before. `far` says in a line which part of the changes could not be read.
+pub fn changes_review<Msg>(mut v: Page<Msg>, key: str, patches: [Patch], r: Reviewing, at: FileState, far: str, h: Span, threads: [Thread], send: |move ReviewEvent| -> Msg, read: |move DiffEvent| -> Msg) {
+    if patches.len() == 0 {
+        empty_state(mut v, key, .Branch, "No changes", "What the session changes shows here.") { mut _v => }
+        return
+    }
+    let i = std.num.min<u64>(r.file(), patches.len() - 1)
+    frame(mut v, key, h) { mut v =>
+        side_wide(mut v, "side", .Sm) { mut v => review_side(mut v, patches, r, far, send) }
+        review_file(mut v, patches[i], i, r, at, threads, send, read)
+    }
+    on_shortcut(mut v, "s", send(.Step { down: true }))
+    on_shortcut(mut v, "w", send(.Step { down: false }))
+}
+
+priv fn review_side<Msg>(mut v: Page<Msg>, patches: [Patch], r: Reviewing, far: str, send: |move ReviewEvent| -> Msg) {
+    let look = v.look
+    let (added, removed): (u64, u64) = (0, 0)
+    for p in patches { added += p.added; removed += p.removed }
+    raw_row(mut v, "sum", ui.Box { h: .Fixed(24.0), gap: SM, align: .Center, pad: ui.Insets.xy(XS, 0.0) }) { mut v =>
+        draw_text(mut v, "n", "${counted(patches.len(), "file")} changed", .Body, .Semibold, look.ink(), look)
+        raw_space(mut v)
+        line_counts(mut v, "lines", added, removed)
+    }
+    if far != "" { raw_col(mut v, "far", ui.Box { pad: ui.Insets.xy(XS, 0.0) }) { mut v => draw_prose(mut v, "t", far, .Caption, look.muted(), look) } }
+    scroll_list(mut v, "files") { mut v => file_tree(mut v, "tree", r.tree, { ev => send(.Tree { ev }) }) }
+}
+
+priv fn review_file<Msg>(mut v: Page<Msg>, p: Patch, i: u64, r: Reviewing, at: FileState, threads: [Thread], send: |move ReviewEvent| -> Msg, read: |move DiffEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    raw_col(mut v, "open", ui.Box { h: .Fill }) { mut v =>
+        raw_row(mut v, "head", ui.Box { h: .Fixed(40.0), gap: SM, align: .Center, pad: ui.Insets { left: LG, top: 0.0, right: MD, bottom: 0.0 } }) { mut v =>
+            path_name(mut v, "path", p.path, width - 180.0, look)
+            line_counts(mut v, "lines", p.added, p.removed)
+            raw_space(mut v)
+            tap(mut v, "full", if r.full { "Leave the whole window" } else { "Whole window" }, if r.full { .Compress } else { .Expand }, look.muted(), send(.Full))
+            tap(mut v, "up", "File before", .ChevronUp, look.muted(), send(.Step { down: false }))
+            tap(mut v, "down", "Next file", .ChevronDown, look.muted(), send(.Step { down: true }))
+            tap(mut v, "close", "Close", .Close, look.muted(), send(.Close))
+        }
+        raw_scroll(mut v, "page", ui.Box { h: .Fill }) { mut v =>
+            raw_col(mut v, "body", ui.Box { gap: MD, pad: ui.Insets { left: LG, top: 0.0, right: LG, bottom: LG } }) { mut v =>
+                raw_within(mut v, width - LG * 2.0) { mut v => review_body(mut v, p, i, r, at, threads, send, read) }
+            }
+        }
+    }
+}
+
+priv fn review_body<Msg>(mut v: Page<Msg>, p: Patch, i: u64, r: Reviewing, at: FileState, threads: [Thread], send: |move ReviewEvent| -> Msg, read: |move DiffEvent| -> Msg) {
+    let look = v.look
+    if at is .Failed { why } { unread(mut v, why, look, send(.Again)); return }
+    match at {
+        .Ready => file_diff(mut v, "file-${i}", p, r.views[i], threads, read)
+        .Loading => skeleton(mut v, "wait", 5)
+        .Binary { size } => draw_text(mut v, "t", "Binary file, ${size}", .Body, .Normal, look.muted(), look)
+        .Failed { .. } => {}
+    }
+}
+
+priv fn unread<Msg>(mut v: Page<Msg>, why: str, look: Look, move again: Msg) {
+    draw_text(mut v, "t", why, .Body, .Normal, look.danger_text(), look)
+    button(mut v, "again", "Retry", .Some(.Refresh), ButtonSpec {}, move again)
+}
+
+/// The button that steps to the next file of a [[changes_review]], and its tree.
+pub fn review_next(id: Id) -> Id { id.child("open").child("head").child("down").child("hit") }
+pub fn review_tree(id: Id) -> Id { id.child("side").child("in").child("files").child("body").child("tree") }
+
+/// A file with its folders muted before it, cut from the front when it does not fit.
+priv fn path_name<Msg>(mut v: Page<Msg>, key: str, path: str, w: f32, look: Look) {
+    let (at, name) = (Changed { path: path.clone() }).split()
+    raw_row(mut v, key, ui.Box { w: .Hug, gap: SM, align: .Center }) { mut v =>
+        draw_file(mut v, "i", name, 14.0, look)
+        raw_row(mut v, "words", ui.Box { w: .Hug, align: .Center }) { mut v =>
+            let own = words_w(mut v, name, .Body, .Semibold, look)
+            if at != "" { cut_line(mut v, "at", at, .Body, .Normal, look.muted(), w - own - XL, look) }
+            draw_text(mut v, "name", name, .Body, .Semibold, look.ink(), look)
+        }
+    }
+}
+
+/// What a [[file_page]] shows.
+@derive(Eq)
+pub enum FileBody { Loading, Text { code: str }, Empty, Binary { size: str }, Large { size: str } }
+
+@derive(Copy, Eq)
+pub enum FileEvent {
+    /// Go to folder `i` of the path.
+    Folder { i: u64 }
+    /// Open one that is too large all the same.
+    Anyway
+}
+
+/// A file to read: its path as steps, a line about it and its numbered lines. Give it the height
+/// of what it stands in with a [[scroll]] round it.
+pub fn file_page<Msg>(mut v: Page<Msg>, key: str, path: str, note: str, body: FileBody, send: |FileEvent| -> Msg) {
+    let look = v.look
+    let steps: Vec<str> = []
+    for s in path.split("/") { steps.push(s.clone()) }
+    raw_col(mut v, key, ui.Box { gap: MD }) { mut v =>
+        raw_row(mut v, "path", ui.Box { h: .Fixed(24.0), gap: XS, align: .Center }) { mut v =>
+            draw_file(mut v, "i", steps[steps.len() - 1], ICON_MD, look)
+            for i in 0..steps.len() {
+                if i > 0 { raw_row_at(mut v, "then", i, ui.Box { w: .Hug, align: .Center }) { mut v => draw_icon(mut v, "a", .ChevronRight, ICON_SM, look.muted()) } }
+                if i + 1 < steps.len() { path_step(mut v, steps[i], i, look, send(.Folder { i })) } else { raw_row_at(mut v, "last", i, ui.Box { w: .Hug, pad: ui.Insets { left: XS, ..ui.Insets.zero() } }) { mut v => draw_text(mut v, "name", steps[i], .Body, .Semibold, look.ink(), look) } }
+            }
+        }
+        if note != "" { draw_text(mut v, "note", note, .Caption, .Normal, look.muted(), look) }
+        match body {
+            .Loading => skeleton(mut v, "wait", 3)
+            .Text { code } => file_lines(mut v, "code", code, path, look)
+            .Empty => draw_text(mut v, "said", "This file is empty", .Body, .Normal, look.muted(), look)
+            .Binary { size } => draw_text(mut v, "said", "Binary file, ${size}", .Body, .Normal, look.muted(), look)
+            .Large { size } => raw_row(mut v, "large", ui.Box { gap: MD, align: .Center }) { mut v =>
+                draw_text(mut v, "said", "Too large to show, ${size}", .Body, .Normal, look.muted(), look)
+                button(mut v, "any", "Open anyway", .None, ButtonSpec {}, send(.Anyway))
+            }
+        }
+    }
+}
+
+priv fn path_step<Msg>(mut v: Page<Msg>, name: str, i: u64, look: Look, move msg: Msg) {
+    let w = words_w(mut v, name, .Body, .Normal, look) + XS * 2.0
+    raw_stack_at(mut v, "step", i, ui.Box.fixed(w, 20.0)) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        surface(mut v, w, 20.0, R_XS, if warm { look.hover() } else { ui.Color.clear() }, look.tint(.Press))
+        hit(mut v, name, R_XS, move msg)
+        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); draw_text(mut v, "t", name, .Body, .Normal, if warm { look.ink() } else { look.muted() }, look) }
+    }
+}
+
+/// Numbered lines of code with no surface of their own.
+priv fn file_lines<Msg>(mut v: Page<Msg>, key: str, code: str, path: str, look: Look) {
+    let line: f32 = look.type_pt(.Caption) + XS
+    let mono = look.mono()
+    let set = set_code(mut v, code, true, v.room + LG * 2.0, look)
+    raw_row(mut v, key, ui.Box {}) { mut v =>
+        let ink = raw_style(mut v, ui.Style { font: mono, color: .Some(look.faded()) })
+        raw_col(mut v, "numbers", ui.Box { w: .Fixed(set.side), align: .End, pad: ui.Insets { right: LG, ..ui.Insets.zero() } }) { mut v =>
+            raw_decorative(mut v)
+            for i in 0..set.lines.len() { raw_col_ix(mut v, i, ui.Box { w: .Hug, h: .Fixed(line * set.cuts[i].len().to_f32()) }) { mut v => raw_row(mut v, "n", ui.Box { w: .Hug, h: .Fixed(line), align: .Center }) { mut v => raw_text_box(mut v, "t", "${i + 1}", .Hug, .Hug, ink) } } }
+        }
+        draw_code_lines(mut v, set, line, tongue_of(path), look)
+    }
+}
+
+/// An open file in a row of tabs. `edited` puts a dot where the cross is until the pointer comes.
+@derive(Eq)
+pub struct FileTab { name: str, edited: bool = false }
+
+@derive(Copy, Eq)
+pub enum TabEvent { Pick { i: u64 }, Close { i: u64 } }
+
+pub fn file_tab(tabs: Id, i: u64) -> Id { tabs.child("tab").index(i).child("hit") }
+pub fn file_tab_close(tabs: Id, i: u64) -> Id { tabs.child("tab").index(i).child("end").child("off").child("hit") }
+
+/// The files that are open, a tab each. The one on show is raised. Left and Right go through them.
+pub fn file_tabs<Msg>(mut v: Page<Msg>, key: str, list: [FileTab], chosen: u64, send: |TabEvent| -> Msg) {
+    let look = v.look
+    raw_row(mut v, key, ui.Box { gap: XXS }) { mut v =>
+        for i in 0..list.len() {
+            let t: view FileTab = list[i]
+            let w = std.num.min<f32>(words_w(mut v, t.name, .Body, .Normal, look), 160.0) + 14.0 + 24.0 + MD + SM * 2.0
+            raw_stack_at(mut v, "tab", i, ui.Box.fixed(w, 32.0)) { mut v =>
+                let on = i == chosen
+                let near = raw_hover_within(mut v, raw_scope_id(v))
+                surface(mut v, w, 32.0, R_SM, if on { look.selected() } else if near { look.hover() } else { ui.Color.clear() }, look.tint(.Press))
+                hit(mut v, if t.edited { "${t.name}, not saved" } else { t.name.clone() }, R_SM, send(.Pick { i }))
+                raw_describe(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                raw_on_key(mut v, .Right, ui.Mods {}, send(.Pick { i: wrap_step(i, list.len(), true) }))
+                raw_on_key(mut v, .Left, ui.Mods {}, send(.Pick { i: wrap_step(i, list.len(), false) }))
+                raw_row(mut v, "face", ui.Box { h: .Fill, gap: SM, align: .Center, pad: ui.Insets { left: MD, ..ui.Insets.zero() } }) { mut v =>
+                    raw_decorative(mut v)
+                    draw_file(mut v, "i", t.name, 14.0, look)
+                    cut_line(mut v, "t", t.name, .Body, .Normal, if on || near { look.ink() } else { look.muted() }, 160.0, look)
+                }
+                raw_row(mut v, "end", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: XS, ..ui.Insets.zero() } }) { mut v =>
+                    if near || on && !t.edited { draw_cross(mut v, "off", "Close ${t.name}", 20.0, send(.Close { i })) }
+                    else if t.edited { raw_row(mut v, "dot", ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(20.0, 20.0) }) { mut v => draw_dot(mut v, "d", SM, look.muted()) } }
+                }
+            }
+            feel(mut v)
+        }
+    }
+}

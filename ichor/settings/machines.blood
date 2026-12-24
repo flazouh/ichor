@@ -1,0 +1,140 @@
+/// The computers sessions run on: how each stands, picking one, and adding another.
+namespace ichor
+
+/// How the app on a [[Machine]] stands.
+@derive(Eq)
+pub enum Fresh {
+    Current
+    /// It has not answered since then.
+    Offline { since: str }
+    Updating { to: str, left: str }
+    /// It updates once this machine has.
+    Waits
+    Failed { why: str }
+}
+
+@derive(Copy, Eq)
+pub enum MachineEvent { Open, Retry, More }
+
+/// A computer in the settings. `note` of the machine is its system and version.
+@inline
+pub fn machine_row<Msg>(mut v: Page<Msg>, key: str, m: Machine, at: Fresh, send: |MachineEvent| -> Msg) {
+    let (end, tone): (str, Option<Tone>) = match at {
+        .Current => ("Up to date", .Some(.Done))
+        .Offline { since } => ("Offline since ${since}", .Some(.Stopped))
+        .Updating { to, .. } => ("Updating to ${to}", .Some(.Working))
+        .Waits => ("Waits for this machine", .None)
+        .Failed { .. } => ("It could not update", .Some(.Error))
+    }
+    let note = match at { .Updating { left, .. } => "${m.note}, ${left} left", .Failed { why } => "${m.note}, ${why}", _ => m.note.clone() }
+    let acts: Vec<ItemAct> = if at is .Failed { .. } { [ItemAct { label: "Try again", icon: .Some(.Refresh) }] } else { [] }
+    item_row(mut v, key, Item { label: m.name.clone(), icon: .Some(m.kind.icon()), note, end, end_tone: tone, off: at is .Offline { .. } }, acts, ItemSpec { more: true }, { ev => send(match ev { .Open => .Open, .Act { .. } => .Retry, .More => .More }) })
+}
+
+/// The machine new sessions run on, as a button that opens the list of all. Its last row asks to
+/// add one: that is `.Popup { ev: .Create }`.
+pub fn machine_picker<Msg>(mut v: Page<Msg>, key: str, list: [Machine], chosen: u64, p: Popup, send: |move RowEvent| -> Msg) {
+    let look = v.look
+    let items: Vec<MenuItem> = []
+    for m in list { items.push(MenuItem { label: m.name.clone(), icon: .Some(m.kind.icon()), word: if m.online { "Online" } else { "Offline" }, disabled: !m.online }) }
+    let h = look.metrics().control
+    let (name, icon): (str, Icon) = if chosen < list.len() { (list[chosen].name.clone(), list[chosen].kind.icon()) } else { ("Pick a machine", .Laptop) }
+    raw_stack(mut v, key, ui.Box { w: .Hug, h: .Fixed(h) }) { mut v =>
+        menu_button(mut v, "button", name, .Some(icon), p.open, look, send(.Popup { ev: .Toggle }))
+        let grow = opening(mut v, "grow", p.open)
+        if p.open {
+            let up = look.float()
+            let rows = found(items, p.query)
+            panel(mut v, .Bottom, h, Span.Md.pt(), grow, up) { mut v =>
+                raw_key(mut v, .Escape, ui.Mods {}, send(.Popup { ev: .Close }))
+                entry(mut v, "search", "Search machines", "Search machines", p.query, EntrySpec {}, up, { move t => send(.Popup { ev: .Type { text: move t } }) })
+                raw_spacer(mut v, "gap", .Fill, .Fixed(XS))
+                if rows.len() == 0 { nothing(mut v, if list.len() == 0 { "No machines on this account" } else { "No machine matches" }, up) }
+                menu_rows(mut v, "menu", items, rows, p, ListLook { width: Span.Md.pt() }, "", up, { i => i == chosen }, send)
+                raw_spacer(mut v, "gap-2", .Fill, .Fixed(XS))
+                raw_within(mut v, Span.Md.pt()) { mut v =>
+                    raw_with(mut v, up) { mut v => press_line(mut v, "add", "Add a machine", LINE_H, false, 0.0, send(.Popup { ev: .Create })) { mut v, _warm => draw_icon(mut v, "i", .Add, ICON_MD, up.ink()); draw_text(mut v, "t", "Add a machine", .Body, .Normal, up.ink(), up) } }
+                }
+            }
+        }
+    }
+}
+
+/// The last row of an open [[machine_picker]], and row `i` of it.
+pub fn machine_add(id: Id) -> Id { id.child("drop").child("float").child("panel").child("add").child("hit") }
+pub fn machine_pick(id: Id, i: u64) -> Id { id.child("drop").child("float").child("panel").child("menu").child("rows").index(i).child("hit") }
+
+/// A computer the network shows.
+@derive(Eq)
+pub struct Seen { name: str, system: str, kind: MachineKind = .Laptop, fits: bool = true }
+
+/// How far the reader is with a new machine.
+@derive(Eq)
+pub enum Joining {
+    Reading
+    /// The tool that joins the network is off on this machine.
+    Stopped { tool: str }
+    Failed { why: str }
+    Network { list: Vec<Seen> }
+    /// Join with the code the other machine shows.
+    ByCode { wrong: str }
+    /// Compare the key of `name` before it is trusted.
+    Check { name: str, print: str }
+    Install { name: str, steps: Vec<Todo> }
+}
+
+@derive(Eq)
+pub enum JoinEvent { Type { text: str }, Pick { i: u64 }, Add, Retry, OpenTool, Code, Join, Trust, Back }
+
+/// Adds a machine: found on the network, by its address, or with a code. `text` is what is typed.
+pub fn join_machine<Msg: std.Clone>(mut v: Page<Msg>, key: str, at: Joining, text: str, send: |move JoinEvent| -> Msg) {
+    tray(mut v, key, MD, SM) { mut v =>
+        let look = v.look
+        let width = v.room
+        let by_code = at is .ByCode { .. }
+        match at {
+            .Check { name, print } => {
+                raw_col(mut v, "check", ui.Box { gap: MD, pad: ui.Insets.all(XS) }) { mut v =>
+                    draw_text(mut v, "t", "Check the key of ${name}", .Body, .Semibold, look.ink(), look)
+                    draw_lines(mut v, "d", "It is the same on that machine, or something stands between the two.", .Body, look.muted(), width - MD, look)
+                    let ink = raw_style(mut v, ui.Style { font: look.mono(), color: .Some(look.ink()) })
+                    let well = raw_style(mut v, ui.Style { bg: .Some(look.field()), radius: R_SM })
+                    raw_row(mut v, "print", ui.Box { style: well, pad: ui.Insets.all(MD) }) { mut v => raw_text_box(mut v, "t", cut_to(mut v, print, look.mono(), width - XXL), .Hug, .Hug, ink) }
+                }
+            }
+            .Install { name, steps } => {
+                raw_col(mut v, "install", ui.Box { gap: XS, pad: ui.Insets.xy(XS, XS) }) { mut v => draw_text(mut v, "t", "Setting up ${name}", .Body, .Semibold, look.ink(), look) }
+                todo_lines(mut v, steps, width, look)
+            }
+            _ => input_search(mut v, "field", if by_code { "code" } else { "machines" }, if by_code { .Key } else { .Search }, if by_code { "The code the new machine shows" } else { "Search, or type an address" }, text, { move t => send(.Type { text: move t }) })
+        }
+        match at {
+            .Reading => raw_row(mut v, "wait", ui.Box { h: .Fixed(LINE_H), gap: SM, align: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v => tone_mark(mut v, "m", .Working, 14.0, look); draw_text(mut v, "t", "Reading the network", .Body, .Normal, look.muted(), look) }
+            .Stopped { tool } => item_row(mut v, "stopped", Item { label: "${tool} is off here", note: "It joins your machines into one network.", tone: .Some(.Warning) }, [ItemAct { label: "Open ${tool}" }], ItemSpec {}, { _ => send(.OpenTool) })
+            .Failed { why } => item_row(mut v, "failed", Item { label: "The network could not be read", note: why.clone(), tone: .Some(.Error) }, [ItemAct { label: "Try again", icon: .Some(.Refresh) }], ItemSpec {}, { _ => send(.Retry) })
+            .Network { list } => {
+                let any = false
+                for i in 0..list.len() {
+                    let s: view Seen = list[i]
+                    if !matches(s.name, text) { continue }
+                    any = true
+                    raw_col_ix(mut v, i, ui.Box {}) { mut v => item_row(mut v, "row", Item { label: s.name.clone(), icon: .Some(s.kind.icon()), end: if s.fits { s.system.clone() } else { "${s.system}, cannot run it" }, off: !s.fits }, [], ItemSpec { opens: true }, { _ => send(.Pick { i }) }) }
+                }
+                if !any && text == "" { nothing(mut v, "No new machine on the network", look) }
+                if !any && text != "" { item_row(mut v, "typed", Item { label: "Add ${text}", icon: .Some(.Add) }, [], ItemSpec { opens: true }, { _ => send(.Add) }) }
+            }
+            .ByCode { wrong } => if wrong != "" { raw_row(mut v, "wrong", ui.Box { pad: ui.Insets.xy(MD, XS) }) { mut v => trouble_line(mut v, "t", .Error, wrong, look) } }
+            _ => {}
+        }
+        raw_row(mut v, "acts", ui.Box { gap: SM, align: .Center }) { mut v =>
+            if !(at is .Install { .. }) { button(mut v, "back", "Back", .Some(.ChevronLeft), ButtonSpec { kind: .Ghost }, send(.Back)) }
+            raw_space(mut v)
+            match at {
+                .ByCode { .. } => button_keys(mut v, "join", "Join", .None, "enter", ButtonSpec { kind: .Primary, disabled: text == "" }, send(.Join))
+                .Check { .. } => button(mut v, "trust", "It is the same", .None, ButtonSpec { kind: .Primary }, send(.Trust))
+                .Install { .. } => button(mut v, "stop", "Cancel", .None, ButtonSpec {}, send(.Back))
+                _ => button(mut v, "code", "Join with a code", .Some(.Key), ButtonSpec { kind: .Ghost }, send(.Code))
+            }
+        }
+    }
+}

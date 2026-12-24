@@ -1,0 +1,74 @@
+/// Drives the pages of pull requests, changes, files and tasks.
+namespace gallery
+
+test "the way to merge is picked and then used" {
+    let h = stage(.MergeBox)
+    let split = body_id(.MergeBox).child("box").child("row").child("merge")
+    h.click(ichor.split_more(split))
+    h.settle()
+    assert h.app.state.d.change.ways.open
+    h.press("down")
+    h.press("down")
+    h.press("enter")
+    assert !h.app.state.d.change.ways.open && h.app.state.d.change.way == 1
+    h.click(ichor.split_more(split))
+    h.settle()
+    h.press("esc")
+    assert !h.app.state.d.change.ways.open
+}
+
+test "A and D go through the parts of a pull request" {
+    let h = stage(.PullView)
+    h.press("d")
+    assert h.app.state.d.change.page.tab is .Talk
+    h.press("a")
+    h.press("a")
+    assert h.app.state.d.change.page.tab is .Checks
+}
+
+test "S and W go through the changed files in the order of the tree" {
+    let h = stage(.ChangeView)
+    let first = h.app.state.d.change.review.file()
+    h.press("s")
+    let next = h.app.state.d.change.review.file()
+    assert next != first
+    h.press("w")
+    assert h.app.state.d.change.review.file() == first
+    h.click(ichor.review_next(body_id(.ChangeView).child("review")))
+    assert h.app.state.d.change.review.file() == next
+}
+
+test "a tab is picked and closed, and the last one stays" {
+    let h = stage(.FileTabs)
+    let tabs = demo(.FileTabs).child("tabs")
+    h.click(ichor.file_tab(tabs, 2))
+    assert h.app.state.d.change.tab == 2
+    h.click(ichor.file_tab_close(tabs, 2))
+    assert h.app.state.d.change.tabs.len() == 2 && h.app.state.d.change.tab == 1
+    h.press("left")
+    assert h.app.state.d.change.tabs.len() == 2
+}
+
+test "a board is searched, filtered, cleared and shown as a list" {
+    let h = stage(.TaskBoard)
+    let board = demo(.TaskBoard).child("board")
+    h.click(ichor.board_card(board, 1, 1))
+    assert h.app.state.d.change.board.lit == .Some(1)
+    h.click(board.child("head").child("blocked").child("hit"))
+    assert h.app.state.d.change.board.blocked
+    h.app.state.d.change.board.apply(.Find { text: "nothing like this" })
+    h.redraw()
+    h.click(board.child("none").child("acts").child("clear").child("hit"))
+    assert !h.app.state.d.change.board.blocked && h.app.state.d.change.board.find == ""
+    h.app.state.d.change.board.apply(.View { list: true })
+    h.redraw()
+    h.click(ichor.board_row(board, 2, 2))
+    assert h.app.state.d.change.board.lit == .Some(2)
+}
+
+test "a board asks by key, by label and by pull request" {
+    let b = ichor.Board { find: "545" }
+    assert b.shows(a_task("Blocked")) && !b.shows(a_task("Plain"))
+    assert ichor.Board { label: "Auth" }.shows(a_task("Blocked")) && !ichor.Board { label: "Auth" }.shows(a_task("Done"))
+    assert !ichor.Board { pulls: true }.shows(a_task("Plain"))
+}

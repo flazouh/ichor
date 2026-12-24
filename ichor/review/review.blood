@@ -235,7 +235,7 @@ priv fn one_comment<Msg>(mut v: Page<Msg>, i: u64, t: Thread, r: Rich, up: Look,
                 draw_text(mut v, "name", name, .Body, .Semibold, up.ink(), up)
                 if c.time != "" { draw_text(mut v, "time", c.time, .Caption, .Normal, up.muted(), up) }
             }
-            draw_rich(mut v, "body", r, 1_000_000_000.0, code, up.ink(), up, who * TEXTS + i, { k, ev => send(.Thread { i: k / TEXTS, ev: .Text { i: k % TEXTS, ev } }) })
+            draw_rich(mut v, "body", r, 1_000_000_000.0, code, up.ink(), up, who * TEXTS + i, [], { k, ev => send(.Thread { i: k / TEXTS, ev: .Text { i: k % TEXTS, ev } }) })
             if !(c.at is .Sent) {
                 raw_row(mut v, "state", ui.Box { h: .Fixed(THREAD_FOOT + MD), gap: SM, align: .Center }) { mut v =>
                     let (mark, said) = c.at.told()

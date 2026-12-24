@@ -15,6 +15,8 @@ fn pose_of(p: Part, k: str) -> ichor.Pose {
 }
 
 fn state(p: Part, k: str, mut v: ichor.Page<Msg>) {
+    if p.is_ide() { ide_state(p, k, mut v); return }
+    if p.is_small() { small_state(p, k, mut v); return }
     match p.family() {
         .Some(0) => action_state(p, k, mut v)
         .Some(1) => text_state(p, k, mut v)
@@ -28,6 +30,19 @@ fn state(p: Part, k: str, mut v: ichor.Page<Msg>) {
         .Some(9) => composer_state(p, k, mut v)
         .Some(10) => talk_state(p, k, mut v)
         .Some(11) => work_state(p, k, mut v)
+        .Some(12) => run_state(p, k, mut v)
+        .Some(13) => desk_state(p, k, mut v)
+        .Some(14) => change_state(p, k, mut v)
+        .Some(15) => change_state(p, k, mut v)
+        .Some(16) => pref_state(p, k, mut v)
+        .Some(17) => pref_state(p, k, mut v)
+        .Some(18) => pref_state(p, k, mut v)
+        .Some(19) => pref_state(p, k, mut v)
+        .Some(20) => voice_state(p, k, mut v)
+        .Some(21) => voice_state(p, k, mut v)
+        .Some(22) => voice_state(p, k, mut v)
+        .Some(23) => small_state(p, k, mut v)
+        .Some(24) => start_state(p, k, mut v)
         _ => {}
     }
 }
@@ -41,6 +56,7 @@ fn action_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
             ichor.button(mut v, "g", "Ghost", .None, ichor.ButtonSpec { kind: .Ghost, ..spec }, .Nothing)
             ichor.button(mut v, "d", "Danger", .None, ichor.ButtonSpec { kind: .Danger, ..spec }, .Nothing)
         }
+        .SplitButton => ichor.split_button(mut v, "b", [ichor.MenuItem { label: "Squash and merge" }, ichor.MenuItem { label: "Merge commit" }, ichor.MenuItem { label: "Rebase and merge" }], 0, ichor.Popup {}, if k == "Main" { .Primary } else { .Secondary }, { move _ => .Nothing }, .Nothing)
         .IconButton => ichor.row(mut v, "kinds", ichor.Flow { w: .Hug, gap: .Md }) { mut v =>
             ichor.icon_button(mut v, "p", "Add", .Add, ichor.ButtonSpec { kind: .Primary, ..spec }, .Nothing)
             ichor.icon_button(mut v, "s", "Share", .Share, spec, .Nothing)
@@ -72,6 +88,7 @@ fn text_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
             ichor.input_group(mut v, "f", fields, { move _e => .Nothing })
         }
         .Secret => ichor.input_secret(mut v, "f", "Passphrase", "Four words", if bare { ichor.Writing {} } else { ichor.Writing.of("blue whale") }, k == "Shown", if bad { .Error { text: "That is not it. Two tries are left." } } else { .None }, .Nothing, { move _e => .Nothing })
+        .FilterBar => voice_state(p, k, mut v)
         .Search => ichor.input_search(mut v, "f", "Projects", .Search, "Find a project", if bare { "" } else { "claude" }, { move _t => .Nothing })
         .CopyField => ichor.input_copy(mut v, "f", "Command", "blood add ichor", k == "Copied", .Nothing)
         .TextArea => {
@@ -164,6 +181,7 @@ fn menu_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
             let side: ichor.Side = if k == "Above" { .Top } else if k == "On the left" { .Left } else if k == "On the right" { .Right } else { .Bottom }
             ichor.tooltip(mut v, "m", "Copy link", if k == "With a shortcut" { "mod+l" } else { "" }, side) { mut v => ichor.icon_button(mut v, "b", "Copy link", .Link, ichor.ButtonSpec {}, .Nothing) }
         }
+        .ConfirmDelete => voice_state(p, k, mut v)
         .Dialog => {
             let hard = k == "Asks before a loss"
             ichor.dialog(mut v, "m", true, if hard { "Delete this project?" } else { "Leave without sending?" }, if hard { "Its deployments stop at once and its domains are released. This cannot be undone." } else { "What you wrote is kept as a draft." }, .Nothing) { mut v =>
@@ -206,6 +224,11 @@ fn content_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
         }
         .Accordion => ichor.accordion(mut v, "c", sections(), [k == "One open", false, false], { _ => .Nothing })
         .Table => plain_table(mut v)
+        .Chart => {
+            let none: Vec<ichor.Bar> = [ichor.Bar { label: "Mon", count: .Some(0) }, ichor.Bar { label: "Tue", count: .Some(0) }, ichor.Bar { label: "Wed", count: .Some(0) }]
+            let bars = if k == "None at all" { none } else if k == "Many columns" { hours(72, 99, 0) } else { hours(12, if k == "Still counting" { 11 } else { 99 }, if k == "Not counted" { 8 } else { 0 }) }
+            ichor.column_chart(mut v, "f", "message", "messages", bars)
+        }
         .DataTable => {
             let g = match k {
                 "Sorted" => ichor.Grid { sort: .Some((3, true)) }
@@ -217,6 +240,7 @@ fn content_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
             }
             ichor.data_table(mut v, "c", "Deployments", columns(), deploys(), g, ichor.GridSpec { page: 8, loading: k == "Loading" }, [], { move _e => .Nothing }) { mut v => row_acts(mut v) }
         }
+        .ItemRow | .ItemCard => pref_state(p, k, mut v)
         .SettingRow => ichor.setting_row(mut v, "c", if k == "With a button" { "Your data" } else { "Open at login" }, if k == "With a line about it" { "Start with the computer." } else { "" }) { mut v =>
             if k == "With a button" { ichor.button(mut v, "b", "Export", .None, ichor.ButtonSpec {}, .Nothing) } else { ichor.switch(mut v, "on", "", k == "On", .Nothing) }
         }
@@ -237,6 +261,7 @@ fn content_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
         .Chip => ichor.chip(mut v, "c", chip_of(k))
         .Code => ichor.code_block(mut v, "c", "main.blood", CODE, k != "Without them", k == "Copied", .Nothing)
         .Formatted => ichor.formatted(mut v, "c", match k {
+            "Facts at the head" => "---\ntitle: Sessions that drop\nowner: Dana Reyes\ntags: [auth, desktop]\n---\nWhy they end while a request runs."
             "Headings" => "# The first\n## The second\n### The third\nWords under it."
             "Marks" => "**Strong**, *stressed*, ~~taken back~~, `code` and [a link](https://blood-lang.org) in one line."
             "Lists" => "- One\n- Two\n  - Under two\n    - And under that\n- Three\n\n9. Nine\n10. Ten"
@@ -246,6 +271,12 @@ fn content_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
             "Table" => "| Page | Before | After |\n|---|---|---|\n| Search | 140 ms | 38 ms |\n| Settings, with every account signed in | 90 ms | 85 ms |"
             _ => "A name with no gap, https://blood-lang.org/reports/2026/12/sessions-that-drop-while-a-request-is-running, goes on below."
         }, if k == "Code" { .Some(1) } else { .None }, { _ => .Nothing })
+        .Project => {
+            let one = ichor.Project { name: "Blood lang" }
+            if k == "Being picked" { ichor.project_picker(mut v, "p", ichor.Project { icon: .Some(.Code), ..one }, { _ => .Nothing }) }
+            else if k == "In a line" { ichor.project_chip(mut v, "p", one) }
+            else { ichor.project_badge(mut v, "p", if k == "With an icon" { ichor.Project { name: "Web", icon: .Some(.Globe) } } else { one }, match k { "Small" => .Sm, "Medium" => .Md, "Large" => .Lg, _ => .Xl }) }
+        }
         .Avatar => match k {
             "Small" => ichor.avatar(mut v, "c", TEAM[2], .Sm)
             "Medium" => ichor.avatar(mut v, "c", TEAM[2])
@@ -294,6 +325,8 @@ fn feedback_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
             ichor.toasts(mut v, "f", t, { _ => .Nothing })
         }
         .Tip => ichor.tip(mut v, "f", ichor.TipSpec { title: "Try the command menu", detail: "Most of what you opened today is one search away.", mark: .Some(.Magic), action: "Open it", sky: k == "On the sky" }, .Nothing, .Nothing)
+        .Skeleton => ichor.skeleton(mut v, "wait", if k == "One line" { 1 } else { 5 })
+        .Empty => ichor.empty_state(mut v, "none", .Inbox, "No tasks yet", "What you plan shows here.") { mut v => if k == "With a way on" { ichor.button(mut v, "new", "New task", .Some(.Add), ichor.ButtonSpec {}, .Nothing) } }
         .Progress => ichor.progress(mut v, "f", "Uploading 8 files", share, if k == "Small" { .Small } else if k == "Large" { .Large } else { .Medium })
         .Ring => ichor.progress_ring(mut v, "f", "Uploading", share)
         _ => ichor.tone(mut v, "f", match k { "Working" => .Working, "Done" => .Done, "Warning" => .Warning, "Error" => .Error, _ => .Stopped }, k)
@@ -328,6 +361,7 @@ fn agent_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
 
 fn composer_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
     match p {
+        .RunSettings => ichor.run_settings(mut v, "c", if k == "Closed" { ichor.RunSettings {} } else if k == "Open" { ichor.RunSettings { open: true } } else { ichor.RunSettings { effort: .High, leave: .Edit, fast: true } }, { _ => .Nothing })
         .Composer => {
             let w = if k == "Typing" { typed("Make the header smaller", true) } else if k == "Names people" { typed("Ask @", true) } else { ichor.Writing {} }
             let files: Vec<str> = if k == "With a file" { ["brief.pdf"] } else { [] }
@@ -421,6 +455,12 @@ fn work_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
         }
         .Changed => ichor.changed_files(mut v, "k", changed(), k == "All of them", .Nothing, .Nothing)
         .Review => ichor.review_thread(mut v, "k", 0, thread_of(k), { move _e => .Nothing })
+        .Files => {
+            let t = if k == "A change" { pull_tree() } else { project_tree() }
+            if k == "Shut" { let _ = t.apply(.All { open: false }) }
+            if k == "Longer than its place" { t.rows = .Some(8); t.reveal(11) }
+            ichor.file_tree(mut v, "k", t, { _e => .Nothing })
+        }
         .Diff => {
             let all = patches()
             let i: u64 = match k { "Added" => 1, "Removed" => 2, "Renamed" => 3, "Not text" => 4, _ => 0 }

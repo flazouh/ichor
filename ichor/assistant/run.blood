@@ -1,0 +1,383 @@
+/// A turn of an assistant folded to one line, what it means to do and what it left running.
+namespace ichor
+
+/// What one step of a run was. The words of a finished run are counted from these.
+@derive(Copy, Eq, Show)
+pub enum Did { Thought, Edited, Searched, Read, Ran, Called }
+
+/// One step of a [[Worked]]: "Edited", "session.blood", "+4 -1".
+@derive(Eq)
+pub struct RunStep { did: Did, what: str, note: str = "" }
+
+/// All an assistant did for one message.
+@derive(Eq)
+pub struct Worked {
+    steps: Vec<RunStep> = []
+    /// How long it has taken: "9s".
+    took: str = ""
+    /// While it works, what it does now. An empty one means it is over.
+    now: str = ""
+    /// What it has used so far: "3 calls", "2.4k tokens".
+    spent: str = ""
+}
+
+fn Did.icon(d: Did) -> Icon { match d { .Thought => .Magic, .Edited => .Edit, .Searched => .Search, .Read => .Document, .Ran => .Terminal, .Called => .Plug } }
+fn Did.verb(d: Did) -> str { step_name("${d}") }
+
+/// "Thought for 4s, edited 1 file, searched once, read 2 files". One that did nothing to name says
+/// how long it worked.
+pub fn Worked.sum(r: Worked) -> str {
+    let n: [u64; 6] = [0, 0, 0, 0, 0, 0]
+    let thought = ""
+    for s in r.steps {
+        let i: u64 = match s.did { .Thought => 0, .Edited => 1, .Searched => 2, .Read => 3, .Ran => 4, .Called => 5 }
+        n[i] += 1
+        if s.did is .Thought { thought = s.note.clone() }
+    }
+    let parts: Vec<str> = []
+    if n[0] > 0 { parts.push(if n[0] == 1 && thought != "" { "thought for ${thought}" } else { "thought ${times(n[0])}" }) }
+    if n[1] > 0 { parts.push("edited ${counted(n[1], "file")}") }
+    if n[2] > 0 { parts.push("searched ${times(n[2])}") }
+    if n[3] > 0 { parts.push("read ${counted(n[3], "file")}") }
+    if n[4] > 0 { parts.push("ran ${counted(n[4], "command")}") }
+    if n[5] > 0 { parts.push("used ${counted(n[5], "tool")}") }
+    if parts.len() == 0 { return "Worked for ${r.took}" }
+    let out = ""
+    for i in 0..parts.len() { if i > 0 { out.push(", ") }; out.push(parts[i]) }
+    upper_first(out)
+}
+
+priv fn times(n: u64) -> str { match n { 1 => "once", 2 => "twice", _ => "${n} times" } }
+
+/// Everything an assistant did for one message, as one line. While it works the line says what it
+/// does now and the steps come in under it; when it is over it folds to the [[Worked.sum]].
+pub fn folded_run<Msg>(mut v: Page<Msg>, key: str, r: Worked, open: bool, move toggle: Msg) {
+    let look = v.look
+    let width = v.room
+    let live = r.now != ""
+    let n = r.steps.len()
+    let shown = open && n > 0
+    let tall = folding(mut v, "${key}-room", shown, n.to_f32() * 24.0 + XS)
+    raw_col(mut v, key, ui.Box {}) { mut v =>
+        let title = if live { r.now.clone() } else { r.sum() }
+        row_head(mut v, title, shown, move toggle) { mut v, warm =>
+            draw_mark(mut v, "mark", if live { .Acting } else { .Rest }, ICON_MD, look)
+            let side = ICON_MD + 14.0 + MD * 3.0 + if live { words_w(mut v, r.spent, .Caption, .Normal, look) + words_w(mut v, r.took, .Caption, .Normal, look) + MD * 2.0 } else { 0.0 }
+            let short = cut_to(mut v, title, look.font(.Body, .Normal), width - side)
+            if live { draw_lit(mut v, "now", short, .Body, .Normal, look) } else { draw_text(mut v, "sum", short, .Body, .Normal, if warm { look.ink() } else { look.muted() }, look) }
+            raw_space(mut v)
+            if live && r.spent != "" { draw_text(mut v, "spent", r.spent, .Caption, .Normal, look.muted(), look) }
+            if live { draw_text(mut v, "took", r.took, .Caption, .Normal, look.muted(), look) }
+            if n > 0 { chevron(mut v, shown, warm, 14.0, look.muted()) }
+        }
+        folded(mut v, "steps", shown, tall) { mut v =>
+            raw_col(mut v, "in", ui.Box { pad: ui.Insets { left: ICON_MD + MD, ..ui.Insets.zero() } }) { mut v =>
+                for i in 0..n {
+                    let s: view RunStep = r.steps[i]
+                    let come = raw_style(mut v, ui.Style { fade_enter: live, transition: .Curve(FAST.enter) })
+                    raw_row_ix(mut v, i, ui.Box { h: .Fixed(24.0), gap: SM, align: .Center, style: come }) { mut v =>
+                        draw_icon(mut v, "icon", s.did.icon(), 14.0, look.muted())
+                        draw_text(mut v, "verb", s.did.verb(), .Body, .Normal, look.ink(), look)
+                        cut_line(mut v, "what", s.what, .Body, .Normal, look.muted(), width * 0.6, look)
+                        raw_space(mut v)
+                        if s.note != "" { draw_text(mut v, "note", s.note, .Caption, .Normal, look.muted(), look) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The line of a [[folded_run]] that opens it.
+pub fn run_id(id: Id) -> Id { id.child("head").child("hit") }
+
+/// One thing to do. `id` never changes, so a row keeps its place in the hand while others move.
+@derive(Eq)
+pub struct Todo { id: u64, text: str, at: StepState = .Upcoming }
+
+/// The things a session means to do, and what the reader is changing about them.
+pub struct Todos {
+    list: Vec<Todo> = []
+    open: bool = true
+    /// Nothing in it can be changed.
+    fixed: bool = false
+    editing: Option<u64> = .None
+    words: Writing = Writing {}
+    adding: Writing = Writing {}
+    priv next: u64 = 1
+}
+
+@derive(Eq)
+pub enum TodoEvent {
+    Fold
+    /// Open the words of one to change them.
+    Edit { id: u64 }
+    Cancel
+    /// `.Submit` saves it; saved empty, it is removed.
+    Words { ev: Stroke }
+    /// `.Submit` adds it at the end.
+    Add { ev: Stroke }
+    Tick { id: u64 }
+    Remove { id: u64 }
+    Move { id: u64, to: u64 }
+}
+
+/// A list from its words, the first `done` of them finished and the next one under way.
+pub fn Todos.of(words: [str], done: u64) -> Todos {
+    let t = Todos {}
+    for i in 0..words.len() { t.push(words[i], if i < done { .Done } else if i == done { .Active } else { .Upcoming }) }
+    move t
+}
+
+pub fn Todos.push(mut t: Todos, text: str, at: StepState) { t.list.push(Todo { id: t.next, text: text.clone(), at }); t.next += 1 }
+
+pub fn Todos.done(t: Todos) -> u64 { let n: u64 = 0; for x in t.list { if x.at is .Done { n += 1 } }; n }
+
+fn Todos.place(t: Todos, id: u64) -> Option<u64> { for i in 0..t.list.len() { if t.list[i].id == id { return .Some(i) } }; .None }
+
+pub fn Todos.apply(mut t: Todos, ev: TodoEvent) {
+    match ev {
+        .Fold => { t.open = !t.open; t.editing = .None }
+        .Edit { id } => if t.place(id) is .Some(i) {
+            t.editing = .Some(id)
+            t.words = Writing.of(t.list[i].text.clone())
+            t.words.focused = true
+        }
+        .Cancel => t.editing = .None
+        .Words { ev: k } => {
+            if k is .Submit {
+                if t.editing is .Some(id) && t.place(id) is .Some(i) {
+                    let said = t.words.text.trim().clone()
+                    if said == "" { let _ = t.list.remove(i) catch { std.NotFound { .. } => return } } else { t.list[i].text = said }
+                }
+                t.editing = .None
+            } else { t.words.apply(k) }
+        }
+        .Add { ev: k } => {
+            if k is .Submit { let said = t.adding.sent(); if said.trim() != "" { t.push(said.trim(), .Upcoming) } } else { t.adding.apply(k) }
+        }
+        .Tick { id } => if t.place(id) is .Some(i) { t.list[i].at = if t.list[i].at is .Done { .Upcoming } else { .Done } }
+        .Remove { id } => {
+            let keep: Vec<Todo> = []
+            for x in t.list { if x.id != id { keep.push(x.clone()) } }
+            t.list = move keep
+        }
+        .Move { id, to } => if t.place(id) is .Some(from) {
+            let at = from
+            let end = std.num.min<u64>(to, t.list.len() - 1)
+            while at < end { t.list.swap(at, at + 1); at += 1 }
+            while at > end { t.list.swap(at, at - 1); at -= 1 }
+        }
+    }
+}
+
+/// The things a session means to do. A press on the words edits them, a press on the mark ticks
+/// them off, a drag on the grip moves them, and the last line adds one. Folded, it keeps the one
+/// under way and the count.
+pub fn todo_card<Msg>(mut v: Page<Msg>, key: str, t: Todos, send: |move TodoEvent| -> Msg) {
+    let n = t.list.len()
+    let done = t.done()
+    let now: Option<u64> = .None
+    for i in 0..n { if t.list[i].at is .Active && now is .None { now = .Some(i) } }
+    let tall = n.to_f32() * LINE_H + if t.fixed { 0.0 } else { LINE_H }
+    let room = folding(mut v, "${key}-room", t.open, tall)
+    tray(mut v, key, XS, 0.0) { mut v =>
+        let up = v.look
+        press_line(mut v, "head", "To-dos", LINE_H, false, 0.0, send(.Fold)) { mut v, warm =>
+            if n > 0 && done == n { tone_mark(mut v, "mark", .Done, ICON_MD, up) } else { draw_icon(mut v, "mark", .ListBullets, ICON_MD, up.muted()) }
+            draw_text(mut v, "t", "To-dos", .Body, .Semibold, up.ink(), up)
+            draw_text(mut v, "n", if n > 0 && done == n { "All done" } else { "${done} of ${n}" }, .Caption, .Normal, up.muted(), up)
+            raw_space(mut v)
+            if !t.open && now is .Some(i) { cut_line(mut v, "now", t.list[i].text, .Caption, .Normal, up.muted(), v.room * 0.5, up) }
+            chevron(mut v, t.open, warm, 14.0, up.muted())
+        }
+        folded(mut v, "list", t.open, room) { mut v => todo_rows(mut v, t, up, send) }
+    }
+}
+
+/// The room at the front of a row for its grip and its mark.
+priv const TODO_LEFT: f32 = 32.0
+
+priv fn todo_rows<Msg>(mut v: Page<Msg>, t: Todos, up: Look, send: |move TodoEvent| -> Msg) {
+    let n = t.list.len()
+    let width = v.room
+    raw_stack(mut v, "rows", ui.Box { h: .Fixed(n.to_f32() * LINE_H) }) { mut v =>
+        let me = raw_scope_id(v)
+        let held = raw_memo(v, me)
+        for turn in 0..n + 1 {
+            // The one in the hand is drawn last, over the others.
+            let i = if turn < n { turn } else if held is .Some(m) && t.place(noted(m)) is .Some(h) { h } else { continue }
+            let mine = held is .Some(m) && noted(m) == t.list[i].id
+            if mine && turn < n { continue }
+            let slot = i.to_f32() * LINE_H
+            let want = if mine && held is .Some(m) { std.num.clamp<f32>(m.at, 0.0, (n - 1).to_f32() * LINE_H) } else { slot }
+            let y = raw_spring(mut v, "y-${t.list[i].id}", want, if mine { AT_ONCE } else { MODERATE })
+            raw_col_at(mut v, "todo", t.list[i].id, ui.Box { h: .Fill, pad: ui.Insets { top: std.num.max<f32>(y, 0.0), ..ui.Insets.zero() } }) { mut v =>
+                raw_stack(mut v, "row", ui.Box { h: .Fixed(LINE_H) }) { mut v => todo_row(mut v, t, i, slot, me, mine, held is .Some(_), width, up, send) }
+            }
+        }
+    }
+    if !t.fixed {
+        raw_row(mut v, "add", ui.Box { h: .Fixed(LINE_H), align: .Center, pad: ui.Insets { left: MD, ..ui.Insets.zero() } }) { mut v =>
+            icon_cell(mut v, "plus", .Add, 14.0, ICON_MD, up.muted())
+            raw_spacer(mut v, "gap", .Fixed(TODO_LEFT - MD - ICON_MD), .Fixed(HAIR))
+            raw_within(mut v, width - TODO_LEFT - MD * 2.0) { mut v => text_area(mut v, "words", "Add a to-do", "Add a to-do", t.adding, AreaSpec { min_lines: 1, max_lines: 1, enter_sends: true, bare: true }, { move ev => send(.Add { ev: move ev }) }) }
+        }
+    }
+}
+
+priv fn todo_row<Msg>(mut v: Page<Msg>, t: Todos, i: u64, slot: f32, list: ui.Id, mine: bool, busy: bool, width: f32, up: Look, send: |move TodoEvent| -> Msg) {
+    let it: view Todo = t.list[i]
+    let id = it.id
+    let n = t.list.len()
+    let near = !t.fixed && (mine || (!busy && raw_hover_within(mut v, raw_scope_id(v))))
+    let bg = if mine { up.raise(2).surface() } else if near { up.hover() } else { ui.Color.clear() }
+    let fill = raw_style(mut v, ui.Style { bg: .Some(bg), radius: R_SM, transition: .Curve(FAST.enter) })
+    raw_rect(mut v, "fill", ui.Box { h: .Fill, style: fill })
+    raw_decorative(mut v)
+    if t.editing == .Some(id) {
+        raw_row(mut v, "edit", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: TODO_LEFT, ..ui.Insets.zero() } }) { mut v =>
+            raw_within(mut v, width - TODO_LEFT - MD) { mut v => text_area(mut v, "words", "To-do", "", t.words, AreaSpec { min_lines: 1, max_lines: 1, enter_sends: true, bare: true }, { move ev => send(.Words { ev: move ev }) }) }
+            raw_key(mut v, .Escape, ui.Mods {}, send(.Cancel))
+        }
+    } else {
+        raw_row(mut v, "words", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: TODO_LEFT, top: 0.0, right: MD, bottom: 0.0 } }) { mut v =>
+            raw_stack(mut v, "own", ui.Box { h: .Fill }) { mut v =>
+                if !t.fixed { hit(mut v, "Edit ${it.text}", R_XS, send(.Edit { id })) }
+                raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                    if !t.fixed { raw_decorative(mut v) }
+                    cut_line(mut v, "t", it.text, .Body, .Normal, if it.at is .Done { up.muted() } else { up.ink() }, width - TODO_LEFT - 56.0, up)
+                }
+            }
+        }
+    }
+    raw_row(mut v, "mark", ui.Box { w: .Fixed(TODO_LEFT), h: .Fill, align: .Center, pad: ui.Insets { left: MD, ..ui.Insets.zero() } }) { mut v =>
+        raw_stack(mut v, "tick", ui.Box.fixed(ICON_MD, ICON_MD)) { mut v =>
+            if !t.fixed { hit(mut v, if it.at is .Done { "Not done" } else { "Done" }, R_XS, send(.Tick { id })) }
+            match it.at {
+                .Done => draw_icon(mut v, "i", .Check, ICON_MD, up.muted())
+                .Active => draw_mark(mut v, "i", .Acting, ICON_MD, up)
+                .Failed => tone_mark(mut v, "i", .Error, ICON_MD, up)
+                .Upcoming => draw_open_ring(mut v, "i", ICON_MD, up.muted(), false)
+            }
+        }
+    }
+    if near && t.editing != .Some(id) {
+        raw_row(mut v, "acts", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: XS, ..ui.Insets.zero() } }) { mut v =>
+            tap(mut v, "off", "Remove ${it.text}", .Close, up.muted(), send(.Remove { id }))
+            raw_stack(mut v, "grip", ui.Box.fixed(24.0, 24.0)) { mut v =>
+                raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); draw_icon(mut v, "i", .Grip, 14.0, up.muted()) }
+                let start = raw_memo(v, list)
+                raw_on_drag_both(mut v) { ev =>
+                    let moved = ev.y - ev.start_y
+                    match ev.kind {
+                        .Start => (.None, .Some(Memo { id: list, at: slot, by: slot, text: "${id}" }), .None)
+                        .Move => {
+                            let from = match start { .Some(m) => m.by, .None => slot }
+                            let at = from + moved
+                            let to = std.num.clamp<f32>(std.f32.round(at / LINE_H), 0.0, (n - 1).to_f32()).to_u64()
+                            (if to != i { .Some(send(.Move { id, to })) } else { .None }, .Some(Memo { id: list, at, by: from, text: "${id}" }), .None)
+                        }
+                        .End | .Cancel => (.None, .Some(Memo { id: list, on: false }), .None)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Where a row of a [[todo_card]] is, by the id of its to-do.
+pub fn todo_id(card: Id, id: u64) -> Id { card.child("list").child("in").child("rows").child("todo").index(id).child("row") }
+/// The words of a row, which a press opens.
+pub fn todo_words(card: Id, id: u64) -> Id { todo_id(card, id).child("words").child("own").child("hit") }
+pub fn todo_tick(card: Id, id: u64) -> Id { todo_id(card, id).child("mark").child("tick").child("hit") }
+/// The field at the end that adds one, and the field a row turns into.
+pub fn todo_add(card: Id) -> Id { card.child("list").child("in").child("add").child("words").child("page") }
+pub fn todo_field(card: Id, id: u64) -> Id { todo_id(card, id).child("edit").child("words").child("page") }
+
+/// A command left running in the background.
+@derive(Eq)
+pub struct Job {
+    line: str
+    at: Ran = .Running
+    /// "12m 04s" so far, or how long it took.
+    took: str = ""
+    output: str = ""
+    /// It was told to stop and has not yet.
+    stopping: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum JobEvent {
+    /// Open or shut what job `i` wrote.
+    Open { i: u64 }
+    Stop { i: u64 }
+    StopAll
+}
+
+fn Job.said(j: Job) -> str {
+    if j.stopping { return "Stopping" }
+    match j.at { .Running => "Running ${j.took}", .Done => "Ended, exit 0 after ${j.took}", .Failed { code } => "Ended, exit ${code} after ${j.took}", .Stopped => "Stopped after ${j.took}" }
+}
+
+/// How many lines of a job show.
+priv const JOB_LINES: u64 = 8
+
+/// The commands a session left running, a row each. The one at `open` shows what it wrote and
+/// follows its end. From three that run on, one button stops them all.
+pub fn jobs<Msg>(mut v: Page<Msg>, key: str, list: [Job], open: Option<u64>, send: |JobEvent| -> Msg) {
+    let going: u64 = 0
+    for j in list { if j.at is .Running && !j.stopping { going += 1 } }
+    let width = v.room
+    let rooms: Vec<f32> = []
+    let lh = v.look.type_pt(.Caption) + XS
+    for i in 0..list.len() {
+        let n = std.num.min<u64>(std.num.max<u64>(line_count(list[i].output), 1), JOB_LINES)
+        rooms.push(folding(mut v, "${key}-${i}", open == .Some(i), n.to_f32() * lh + MD * 2.0 + 24.0 + SM))
+    }
+    tray(mut v, key, XS, 0.0) { mut v =>
+        let up = v.look
+        raw_row(mut v, "head", ui.Box { h: .Fixed(LINE_H), gap: MD, align: .Center, pad: ui.Insets { left: MD, right: XXS, ..ui.Insets.zero() } }) { mut v =>
+            draw_text(mut v, "t", "Background commands", .Body, .Semibold, up.ink(), up)
+            draw_text(mut v, "n", if going == 0 { "None running" } else { "${going} running" }, .Caption, .Normal, up.muted(), up)
+            raw_space(mut v)
+            if going > 2 { button(mut v, "all", "Stop all", .None, ButtonSpec { kind: .Ghost }, send(.StopAll)) }
+        }
+        for i in 0..list.len() {
+            let j: view Job = list[i]
+            raw_col_at(mut v, "job", i, ui.Box {}) { mut v =>
+                raw_stack(mut v, "top", ui.Box { h: .Fixed(LINE_H) }) { mut v =>
+                    let stops = j.at is .Running && !j.stopping
+                    press_line(mut v, "row", j.line, LINE_H, false, if stops { 24.0 } else { 0.0 }, send(.Open { i })) { mut v, warm =>
+                        match j.at {
+                            .Running => draw_mark(mut v, "mark", .Acting, ICON_MD, up)
+                            .Done => draw_icon(mut v, "mark", .Terminal, ICON_MD, up.muted())
+                            .Failed { .. } => tone_mark(mut v, "mark", .Error, ICON_MD, up)
+                            .Stopped => tone_mark(mut v, "mark", .Stopped, ICON_MD, up)
+                        }
+                        let mono = raw_style(mut v, ui.Style { font: up.mono(), color: .Some(up.ink()) })
+                        raw_text_box(mut v, "line", cut_to(mut v, j.line, up.mono(), width * 0.5), .Hug, .Hug, mono)
+                        raw_space(mut v)
+                        draw_text(mut v, "said", j.said(), .Caption, .Normal, if j.at is .Failed { .. } { up.danger_text() } else { up.muted() }, up)
+                        chevron(mut v, open == .Some(i), warm, 14.0, up.muted())
+                    }
+                    if stops { raw_row(mut v, "end", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: XXS, ..ui.Insets.zero() } }) { mut v => tap(mut v, "stop", "Stop ${j.line}", .Stop, up.danger_text(), send(.Stop { i })) } }
+                }
+                folded(mut v, "log", open == .Some(i), rooms[i]) { mut v =>
+                    raw_col(mut v, "pad", ui.Box { pad: ui.Insets { left: XS, top: XXS, right: XS, bottom: XS } }) { mut v =>
+                        raw_within(mut v, v.room - XS * 2.0) { mut v =>
+                            written(mut v, "out", j.output, JOB_LINES, up)
+                            let n = line_count(j.output)
+                            let foot = if j.at is .Running { "Following, ${counted(n, "line")}" } else if n > JOB_LINES { "Last ${JOB_LINES} of ${n} lines" } else { counted(n, "line") }
+                            raw_row(mut v, "foot", ui.Box { h: .Fixed(24.0), align: .Center, pad: ui.Insets { left: XS, ..ui.Insets.zero() } }) { mut v => draw_text(mut v, "t", foot, .Caption, .Normal, up.muted(), up) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The row of job `i`, and its Stop button.
+pub fn job_id(id: Id, i: u64) -> Id { id.child("job").index(i).child("top").child("row").child("hit") }
+pub fn job_stop(id: Id, i: u64) -> Id { id.child("job").index(i).child("top").child("end").child("stop").child("hit") }

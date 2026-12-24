@@ -1,0 +1,7 @@
+// Neither is known outside the Mac yet.
+float ichor_system_pinched(void) { return 0.0f; }
+void ichor_system_widen(void) {}
+void ichor_system_say(const unsigned char *text, unsigned long long len, unsigned long long urgent) { (void)text; (void)len; (void)urgent; }
+void ichor_system_menus(const unsigned char *text, unsigned long long len) { (void)text; (void)len; }
+void ichor_system_open_menu(const unsigned char *text, unsigned long long len) { (void)text; (void)len; }
+unsigned long long ichor_system_chosen(void) { return 0; }

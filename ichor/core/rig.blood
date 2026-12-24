@@ -11,11 +11,12 @@ pub struct Spot { x: f32, y: f32, w: f32, h: f32 }
 fn Spot.of(r: ui.Rect) -> Spot { Spot { x: r.x, y: r.y, w: r.w, h: r.h } }
 
 /// An app under test. Its state is `app.state`. The system is light here, whatever this computer is
-/// set to, until [[Rig.set_system]]. `drawn` counts the frames that had something to draw.
-pub struct Rig<S, Msg> { priv w: ui.Scene<Sent<Msg>>, priv sh: ui.FakeShell = ui.FakeShell {}, app: Held<S>, priv now: u64 = 500_000_000, priv beaten: u64 = 0, drawn: u64 = 0 }
+/// set to, until [[Rig.set_system]]. `drawn` counts the frames that had something to draw, and `said`
+/// has all that a screen reader was given to speak.
+pub struct Rig<S, Msg> { priv w: ui.Scene<Sent<Msg>>, priv sh: ui.FakeShell = ui.FakeShell {}, app: Held<S>, priv now: u64 = 500_000_000, priv beaten: u64 = 0, drawn: u64 = 0, said: Vec<str> = [] }
 
 pub fn Rig.new<S: App<Msg>, Msg: std.Clone + std.Storable>(move state: S, width: f32, height: f32) -> Rig<S, Msg> {
-    let r = Rig<S, Msg> { w: ui.Scene.open<Sent<Msg>>(4096, width, height), app: Held<S> { state: move state } }
+    let r = Rig<S, Msg> { w: ui.Scene.open<Sent<Msg>>(4096, width, height), app: held<S, Msg>(move state, .Light) }
     // Twice, as [[run]] does: what runs from the start is seen to on the second.
     r.frame()
     r.w.invalidate()
@@ -35,6 +36,9 @@ pub fn Rig.frame<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>)
     keep_running(mut r.w, r.now, mut r.beaten)
     r.w.input(mut r.app, .Tick { now_ns: r.now })
     if !(r.w.step(r.app, mut r.sh, ui.TestText.default_fractional()) is .Idle) { r.drawn += 1 }
+    let (again, words) = look_over<S, Msg>(mut r.app, mut r.w)
+    if again { r.w.invalidate() }
+    for s in words { r.said.push(s.words.clone()) }
 }
 
 /// Half a second, which is longer than any spring here.
@@ -54,9 +58,24 @@ pub fn Rig.draw_once<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, M
 
 fn Rig.put<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, ev: ui.Input) { r.w.input(mut r.app, ev); r.frame() }
 
+/// Picks row `i` of the app's own menu `name`, or of the one it asked the system to open.
+pub fn Rig.menu<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, name: str, i: u64) {
+    r.app.menu = .None
+    if App.from_menu(r.app.state, name, i) is .Some(msg) { let c = Cmds<Msg> { c: ui.Cmds.new<Sent<Msg>>() }; App.on(mut r.app.state, msg, mut c) }
+    r.redraw()
+}
+/// The name of the menu the app asked the system to open, until one of its rows is picked.
+pub fn Rig.menu_open<S, Msg>(r: Rig<S, Msg>) -> str { if r.app.menu is .Some(m) { m.name.clone() } else { "" } }
+
 pub fn Rig.move_to<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, x: f32, y: f32) { r.put(.Move { x, y }) }
 pub fn Rig.press_at<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, x: f32, y: f32) { r.put(.Down { x, y }) }
 pub fn Rig.release_at<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, x: f32, y: f32) { r.put(.Up { x, y }) }
+
+/// Turns the wheel over the middle of a part: up when `by` is below zero.
+pub fn Rig.scroll<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, id: Id, by: f32) {
+    let at = r.spot(id)
+    r.put(.Wheel { x: at.x + at.w * 0.5, y: at.y + at.h * 0.5, dy: by })
+}
 
 /// Clicks the middle of a part, which has to be on the page.
 pub fn Rig.click<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, id: Id) {
@@ -96,6 +115,9 @@ pub fn Rig.shown<S, Msg>(r: Rig<S, Msg>, id: Id) -> f32 {
     0.0
 }
 
+/// What the [[inspector]] tells about, in an app that inspects.
+pub fn Rig.inspected<S, Msg>(r: Rig<S, Msg>) -> Option<Inspected> { r.app.seen.clone() }
+
 /// Every value on the page that is not one of the system's: a corner, a size of text, a distance or
 /// a colour. It reads what was drawn, so a test that finds none has proof and not a promise. A
 /// colour a person picks is data and not design: name those a [[color_picker]] has on show in `own`.
@@ -107,17 +129,24 @@ pub fn Rig.strays<S: App<Msg>, Msg>(r: Rig<S, Msg>, own: [Hsv]) -> Vec<str> {
     let d: view ui.engine.Decl = r.w.slab.v.decl
     for i in 0..d.len() {
         let at = r.w.rect_of(d.id[i]) ?? ui.Rect.zero()
-        let gap = d.gap[i]
-        if gap != 0.0 && !spaced(gap) { out.push("gap ${gap}") }
-        let st: view ui.Style = d.styles[d.style[i].to_u64()]
-        let round = std.num.min<f32>(at.w, at.h) * 0.5
-        for c in [st.radius, (st.radii ?? ui.CornerRadii { tl: 0.0, tr: 0.0, br: 0.0, bl: 0.0 }).tl, (st.radii ?? ui.CornerRadii { tl: 0.0, tr: 0.0, br: 0.0, bl: 0.0 }).br] {
-            if c > XXS && !cornered(c) && std.f32.abs(c - round) > 0.6 { out.push("corner ${c}") }
-        }
-        if d.text_len[i] > 0u32 && d.font[i].size_pt > 0.0 && !typed(d.font[i].size_pt, look) { out.push("type ${d.font[i].size_pt}") }
-        for c in [st.bg, st.hover_bg, st.pressed_bg, st.color, st.hover_color, st.border] {
-            if c is .Some(ink) && ink.a > 0.0 && !among(known, ink) { out.push("colour ${ink.r} ${ink.g} ${ink.b} ${ink.a}") }
-        }
+        for x in node_strays(d, i, at.w, at.h, known, look) { out.push(x.clone()) }
+    }
+    out
+}
+
+/// What one node of a drawn page has that is no step of the system.
+priv fn node_strays(d: ui.engine.Decl, i: u64, w: f32, h: f32, known: [ui.Color], look: Look) -> Vec<str> {
+    let out: Vec<str> = []
+    if d.gap[i] != 0.0 && !spaced(d.gap[i]) { out.push("gap ${d.gap[i]}") }
+    let st: view ui.Style = d.styles[d.style[i].to_u64()]
+    let round = std.num.min<f32>(w, h) * 0.5
+    let radii = st.radii ?? ui.CornerRadii { tl: 0.0, tr: 0.0, br: 0.0, bl: 0.0 }
+    for c in [st.radius, radii.tl, radii.br] {
+        if c > XXS && !cornered(c) && std.f32.abs(c - round) > 0.6 { out.push("corner ${c}") }
+    }
+    if d.text_len[i] > 0u32 && d.font[i].size_pt > 0.0 && !typed(d.font[i].size_pt, look) { out.push("type ${d.font[i].size_pt}") }
+    for c in [st.bg, st.hover_bg, st.pressed_bg, st.color, st.hover_color, st.border] {
+        if c is .Some(ink) && ink.a > 0.0 && !among(known, ink) { out.push("colour ${ink.r} ${ink.g} ${ink.b} ${ink.a}") }
     }
     out
 }
@@ -138,6 +167,7 @@ priv fn palette(mode: Mode) -> Vec<ui.Color> {
     let bare = Look { mode }
     let out: Vec<ui.Color> = [ON_COLOR, ON_HUE, bare.accent_hot(), bare.marker()]
     let (brand, red) = (bare.accent_ink(), Hue.Red.fill())
+    for c in mark_colors(mode) { out.push(c) }
     for n in 0..=2u64 { out.push(darker(brand, n)); out.push(darker(red, n)) }
     for level in 1..=8u64 {
         for depth in 0..=2u64 {
@@ -167,7 +197,7 @@ pub struct Studio<S, Msg> { priv w: ui.Scene<Sent<Msg>>, priv sh: ui.Window, app
 pub fn Studio.new<S: App<Msg>, Msg: std.Clone + std.Storable>(move state: S, width: f32, height: f32, dir: str) -> Studio<S, Msg> needs { ui.WindowHost } {
     let sh = ui.Window.open(width, height, "Ichor", Look.new(App.theme(state).mode(.Light)).engine_theme(), .Headless {})
     let ok = sh.is_open()
-    Studio<S, Msg> { w: ui.Scene.open<Sent<Msg>>(4096, width, height), sh: move sh, app: Held<S> { state: move state }, dir: dir.clone(), failed: if ok { 0 } else { 1 } }
+    Studio<S, Msg> { w: ui.Scene.open<Sent<Msg>>(4096, width, height), sh: move sh, app: held<S, Msg>(move state, .Light), dir: dir.clone(), failed: if ok { 0 } else { 1 } }
 }
 
 pub fn Studio.close<S, Msg>(mut g: Studio<S, Msg>) needs { ui.WindowHost } { g.sh.close() }
@@ -178,6 +208,8 @@ pub fn Studio.frame<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S,
     g.w.input(mut g.app, .Tick { now_ns: g.now })
     let kind = g.w.step_host(g.app, mut g.sh)
     let _ = g.sh.present_offscreen(mut g.w, kind, false)
+    let (again, _) = look_over<S, Msg>(mut g.app, mut g.w)
+    if again { g.w.invalidate() }
 }
 
 pub fn Studio.settle<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>) needs { ui.WindowHost } { for _ in 0..60 { g.frame() } }
@@ -198,6 +230,10 @@ pub fn Studio.point<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S,
     if g.w.rect_of(id.raw) is .Some(r) { g.put(.Move { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 }) } else { g.fail() }
 }
 
+pub fn Studio.scroll<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>, id: Id, by: f32) needs { ui.WindowHost } {
+    let at = Spot.of(g.w.rect_of(id.raw) ?? ui.Rect.zero())
+    g.put(.Wheel { x: at.x + at.w * 0.5, y: at.y + at.h * 0.5, dy: by })
+}
 pub fn Studio.move_to<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>, x: f32, y: f32) needs { ui.WindowHost } { g.put(.Move { x, y }) }
 
 pub fn Studio.click_at<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>, x: f32, y: f32) needs { ui.WindowHost } {

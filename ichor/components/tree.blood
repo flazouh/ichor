@@ -1,0 +1,343 @@
+/// Files in their folders: what a project holds, or what a change touched. The [[Tree]] is a value
+/// you own. It is made once from the paths, and only the rows on show are drawn, so it can hold a
+/// whole project.
+namespace ichor
+
+/// One row of a [[Tree]]: a folder or a file.
+@derive(Eq)
+pub struct TreeNode {
+    /// What the row says: a name, or several when a folder holds one folder and nothing else.
+    name: str = ""
+    path: str = ""
+    level: u64 = 0
+    /// The file it stands for, counted in the list the tree was made from. A folder has none.
+    file: Option<u64> = .None
+    how: str = ""
+    added: u64 = 0
+    removed: u64 = 0
+    open: bool = true
+    /// The first row after it that is not in it.
+    priv end: u64 = 0
+    priv icon: Icon = .Folder
+    priv hue: Hue = .Gray
+}
+
+@derive(Eq)
+pub struct Tree {
+    nodes: Vec<TreeNode> = []
+    /// The file on show elsewhere, by its place in the list.
+    chosen: Option<u64> = .None
+    /// The row the keys are on.
+    at: u64 = 0
+    /// How many rows it stands tall, and it scrolls past them. Leave it out and it is as tall as it needs.
+    rows: Option<u64> = .None
+    /// How far it is scrolled, in rows.
+    top: f32 = 0.0
+}
+
+/// What happens to a [[Tree]]. Hand it to [[Tree.apply]].
+@derive(Copy, Eq)
+pub enum TreeEvent {
+    /// A row was pressed: a folder opens or shuts, a file is chosen.
+    Press { at: u64 }
+    /// The keys went to another row. Give [[tree_row]] the focus.
+    Step { at: u64 }
+    Fold { at: u64, open: bool }
+    Roll { by: f32 }
+    /// Every folder at once.
+    All { open: bool }
+}
+
+/// The tree of `files`, folders first and then by name. `how` and the line counts are left out for
+/// files that did not change.
+pub fn Tree.of(files: [Changed]) -> Tree {
+    let parts: Vec<Vec<str>> = []
+    let small: Vec<Vec<str>> = []
+    for f in files {
+        let (a, b): (Vec<str>, Vec<str>) = ([], [])
+        for p in f.path.split("/") { if p != "" { a.push(p.clone()); b.push(lower(p)) } }
+        parts.push(move a)
+        small.push(move b)
+    }
+    let order: Vec<u64> = []
+    for i in 0..files.len() { if parts[i].len() > 0 { order.push(i) } }
+    order = sorted_paths(order, small)
+    let nodes: Vec<TreeNode> = []
+    // The folders the last file stood in, as rows.
+    let over: Vec<u64> = []
+    let last: Option<u64> = .None
+    for i in order {
+        let deep = parts[i].len() - 1
+        let same: u64 = 0
+        if last is .Some(l) { while same < deep && same + 1 < parts[l].len() && parts[l][same] == parts[i][same] { same += 1 } }
+        while over.len() > same { shut_node(mut nodes, mut over) }
+        for d in same..deep {
+            let path = if over.len() > 0 { "${nodes[over[over.len() - 1]].path}/${parts[i][d]}" } else { parts[i][d].clone() }
+            over.push(nodes.len())
+            nodes.push(TreeNode { name: parts[i][d].clone(), path: move path, level: d })
+        }
+        let f: view Changed = files[i]
+        let (icon, hue) = file_icon(f.path)
+        nodes.push(TreeNode { name: parts[i][deep].clone(), path: f.path.clone(), level: deep, file: .Some(i), how: f.how.clone(), added: f.added, removed: f.removed, end: nodes.len() + 1, icon, hue })
+        last = .Some(i)
+    }
+    while over.len() > 0 { shut_node(mut nodes, mut over) }
+    Tree { nodes: joined_folders(nodes) }
+}
+
+/// The last open folder is complete: it knows where it ends and what changed in it.
+priv fn shut_node(mut nodes: Vec<TreeNode>, mut over: Vec<u64>) {
+    let at = over[over.len() - 1]
+    let _ = try { over.pop()? } catch { std.NotFound { .. } => return }
+    nodes[at].end = nodes.len()
+    let i = at + 1
+    while i < nodes.len() {
+        nodes[at].added += nodes[i].added
+        nodes[at].removed += nodes[i].removed
+        if nodes[i].how != "" || nodes[i].added + nodes[i].removed > 0 { nodes[at].how = "Changed" }
+        i = nodes[i].end
+    }
+}
+
+/// A folder that holds one folder and nothing else is one row with it.
+priv fn joined_folders(nodes: [TreeNode]) -> Vec<TreeNode> {
+    let out: Vec<TreeNode> = []
+    // How many rows went before each, to move the ends by, and how many levels are gone over it.
+    let gone: Vec<u64> = []
+    let n: u64 = 0
+    for i in 0..nodes.len() {
+        gone.push(n)
+        if joins_next(nodes, i) { n += 1 }
+    }
+    gone.push(n)
+    let less: Vec<(u64, u64)> = []
+    let name = ""
+    for i in 0..nodes.len() {
+        while less.len() > 0 && less[less.len() - 1].0 <= i { let _ = try { less.pop()? } catch { std.NotFound { .. } => break } }
+        if joins_next(nodes, i) {
+            name = "${name}${nodes[i].name}/"
+            less.push((nodes[i].end, 1))
+            continue
+        }
+        let it = nodes[i].clone()
+        it.name = "${name}${it.name}"
+        it.level -= less.len()
+        it.end -= gone[it.end]
+        out.push(move it)
+        name = ""
+    }
+    move out
+}
+
+priv fn joins_next(nodes: [TreeNode], i: u64) -> bool {
+    nodes[i].file is .None && i + 1 < nodes.len() && nodes[i + 1].file is .None && nodes[i + 1].end == nodes[i].end
+}
+
+/// Folders before files, then by name. Halves are sorted and merged, for lists of any length.
+priv fn sorted_paths(list: [u64], small: [Vec<str>]) -> Vec<u64> {
+    let now: Vec<u64> = []
+    for i in list { now.push(i) }
+    let n = now.len()
+    let width: u64 = 1
+    while width < n {
+        let next: Vec<u64> = []
+        let from: u64 = 0
+        while from < n {
+            let (mid, end) = (std.num.min<u64>(from + width, n), std.num.min<u64>(from + width * 2, n))
+            let (a, b) = (from, mid)
+            while a < mid || b < end {
+                let left = b >= end || (a < mid && !path_after(small[now[a]], small[now[b]]))
+                if left { next.push(now[a]); a += 1 } else { next.push(now[b]); b += 1 }
+            }
+            from = end
+        }
+        now = move next
+        width *= 2
+    }
+    move now
+}
+
+/// Whether `a` stands under `b`.
+priv fn path_after(a: [str], b: [str]) -> bool {
+    let d: u64 = 0
+    while d + 1 < a.len() && d + 1 < b.len() && a[d] == b[d] { d += 1 }
+    let (inner_a, inner_b) = (d + 1 < a.len(), d + 1 < b.len())
+    if inner_a != inner_b { return inner_b }
+    text_after(a[d], b[d])
+}
+
+priv fn text_after(a: str, b: str) -> bool {
+    let n = std.num.min<u64>(a.len(), b.len())
+    for i in 0..n { if a.byte(i) != b.byte(i) { return a.byte(i) > b.byte(i) } }
+    a.len() > b.len()
+}
+
+/// The rows on show, from the top.
+fn Tree.shown(t: Tree) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let i: u64 = 0
+    while i < t.nodes.len() {
+        out.push(i)
+        i = if t.nodes[i].file is .None && !t.nodes[i].open { t.nodes[i].end } else { i + 1 }
+    }
+    move out
+}
+
+/// The row of a file, by its place in the list.
+pub fn Tree.row_of(t: Tree, file: u64) -> Option<u64> {
+    for i in 0..t.nodes.len() { if t.nodes[i].file == .Some(file) { return .Some(i) } }
+    .None
+}
+
+/// Takes in what happened. Returns the file that was chosen, if one was.
+pub fn Tree.apply(mut t: Tree, ev: TreeEvent) -> Option<u64> {
+    match ev {
+        .Press { at } => if at < t.nodes.len() {
+            t.at = at
+            if t.nodes[at].file is .Some(f) { t.chosen = .Some(f); return .Some(f) }
+            t.nodes[at].open = !t.nodes[at].open
+        }
+        .Step { at } => if at < t.nodes.len() { t.at = at; t.keep() }
+        .Fold { at, open } => if at < t.nodes.len() { t.at = at; t.nodes[at].open = open; t.keep() }
+        .Roll { by } => t.top = t.held(t.top + by)
+        .All { open } => { for i in 0..t.nodes.len() { t.nodes[i].open = open }; t.top = 0.0; t.at = std.num.min<u64>(t.at, if t.nodes.len() > 0 { t.nodes.len() - 1 } else { 0 }); if !open { while t.nodes.len() > 0 && t.nodes[t.at].level > 0 { t.at -= 1 } } }
+    }
+    .None
+}
+
+/// Opens the folders over a file, chooses it and brings its row on show, for a file that was opened
+/// somewhere else.
+pub fn Tree.reveal(mut t: Tree, file: u64) {
+    let at = t.row_of(file) ?? return
+    for i in 0..at { if t.nodes[i].file is .None && t.nodes[i].end > at { t.nodes[i].open = true } }
+    t.at = at
+    t.chosen = .Some(file)
+    t.keep()
+}
+
+priv fn row_place(shown: [u64], at: u64) -> u64 { for i in 0..shown.len() { if shown[i] == at { return i } }; 0 }
+
+/// A scroll that stays in the list.
+fn Tree.held(t: Tree, top: f32) -> f32 {
+    let rows = t.rows ?? return 0.0
+    std.num.max<f32>(std.num.min<f32>(top, t.shown().len().to_f32() - rows.to_f32()), 0.0)
+}
+
+/// Scrolls as little as shows the row the keys are on.
+fn Tree.keep(mut t: Tree) {
+    let rows = t.rows ?? return
+    let i = row_place(t.shown(), t.at).to_f32()
+    t.top = t.held(std.num.max<f32>(std.num.min<f32>(t.top, i), i + 1.0 - rows.to_f32()))
+}
+
+priv const TREE_ROW: f32 = 24.0
+
+/// A row of a [[file_tree]], to give it the focus. `at` is a place in [[Tree.nodes]].
+pub fn tree_row(tree: Id, at: u64) -> Id { tree.child("rows").index(at).child("own").child("hit") }
+
+/// Where a row's own part starts: after the lines of its folders, at its chevron or its icon. Its
+/// fill, its ring and its press begin there.
+fn TreeNode.left(n: TreeNode) -> f32 { n.level.to_f32() * XL + if n.file is .None { 0.0 } else { LG } }
+
+priv fn tree_fill(n: TreeNode, i: u64, top: f32) -> ui.Rect { ui.Rect.new(n.left(), (i.to_f32() - top) * TREE_ROW + SEAM * 0.5, 0.0, TREE_ROW - SEAM) }
+
+/// Files in their folders. A folder opens and shuts, a file is chosen, and its row shows what
+/// happened to it. Up and Down go from row to
+/// row, Right and Left open and shut a folder or go in and out of it, Return chooses. When a
+/// [[TreeEvent.Step]] or a fold arrives, give [[tree_row]] of [[Tree.at]] the focus.
+pub fn file_tree<Msg>(mut v: Page<Msg>, key: str, t: Tree, send: |TreeEvent| -> Msg) {
+    let look = v.look
+    let shown = t.shown()
+    let n = shown.len()
+    let fits: u64 = t.rows ?? n
+    let top = t.held(t.top)
+    let first = std.f32.floor(top).to_u64()
+    let end = std.num.min<u64>(first + fits + 1, n)
+    let tall = std.num.min<u64>(fits, n).to_f32() * TREE_ROW
+    let width = v.room
+    // One row with a letter keeps its place free in all of them, so the counts stand in one column.
+    let letters = false
+    for it in t.nodes { if it.how != "" && !(it.file is .None && it.added + it.removed > 0) { letters = true; break } }
+    let clip = raw_style(mut v, ui.Style { clip_children: n > fits })
+    raw_stack(mut v, key, ui.Box { h: .Fixed(tall), style: clip }) { mut v =>
+        let id = Id { raw: raw_scope_id(v) }
+        let warm = raw_hover_within(mut v, id.raw)
+        let (lit, on): (Option<u64>, Option<u64>) = (.None, .None)
+        for i in first..end {
+            if raw_is_hovered(mut v, tree_row(id, shown[i]).raw) { lit = .Some(i) }
+            if t.nodes[shown[i]].file is .Some(f) && t.chosen == .Some(f) { on = .Some(i) }
+        }
+        glide(mut v, "lit", lit is .Some(_) && lit != on, if lit is .Some(i) { tree_fill(t.nodes[shown[i]], i, top) } else { ui.Rect.zero() }, R_SM, look.hover(), FAST)
+        if on is .Some(i) { glide(mut v, "on", true, tree_fill(t.nodes[shown[i]], i, top), R_SM, look.selected(), FAST) }
+        // What is above the edge hangs out over it, for a pad cannot be negative.
+        raw_col(mut v, "rows", ui.Box { h: .Fixed((end - first).to_f32() * TREE_ROW - (top - first.to_f32()) * TREE_ROW), justify: .End }) { mut v =>
+            for i in first..end {
+                raw_stack_ix(mut v, shown[i], ui.Box { h: .Fixed(TREE_ROW) }) { mut v => tree_face(mut v, t, shown, i, width, letters, warm, lit == .Some(i), look, send) }
+            }
+        }
+        if n > fits { scroll_thumb(mut v, "thumb", first, fits, n, tall) }
+        if n > fits {
+            raw_on_input(mut v) { move e => match e.kind {
+                .Wheel { dy, .. } => .Send(send(.Roll { by: dy / TREE_ROW }))
+                _ => .Pass
+            } }
+        }
+    }
+}
+
+/// One row: the lines of the folders it is in, its mark, its name and what happened to it.
+priv fn tree_face<Msg>(mut v: Page<Msg>, t: Tree, shown: [u64], i: u64, width: f32, letters: bool, warm: bool, lit: bool, look: Look, send: |TreeEvent| -> Msg) {
+    let at = shown[i]
+    let it: view TreeNode = t.nodes[at]
+    let folder = it.file is .None
+    let on = it.file is .Some(f) && t.chosen == .Some(f)
+    raw_col(mut v, "own", ui.Box { h: .Fill, pad: ui.Insets { left: it.left(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        hit(mut v, it.path, R_SM, send(.Press { at }))
+        raw_describe(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if folder { if it.open { "Open" } else { "Shut" } } else { it.how })
+        if i + 1 < shown.len() { raw_on_key(mut v, .Down, ui.Mods {}, send(.Step { at: shown[i + 1] })) }
+        if i > 0 { raw_on_key(mut v, .Up, ui.Mods {}, send(.Step { at: shown[i - 1] })) }
+        if folder && !it.open { raw_on_key(mut v, .Right, ui.Mods {}, send(.Fold { at, open: true })) }
+        else if folder && at + 1 < it.end { raw_on_key(mut v, .Right, ui.Mods {}, send(.Step { at: at + 1 })) }
+        if folder && it.open { raw_on_key(mut v, .Left, ui.Mods {}, send(.Fold { at, open: false })) }
+        else if it.level > 0 {
+            let up = at
+            while up > 0 && t.nodes[up].level >= it.level { up -= 1 }
+            raw_on_key(mut v, .Left, ui.Mods {}, send(.Step { at: up }))
+        }
+    }
+    let gone = it.how == "Removed"
+    let ink = if gone { look.muted() } else { look.ink() }
+    raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: XXS, top: 0.0, right: SM, bottom: 0.0 } }) { mut v =>
+        raw_decorative(mut v)
+        // The lines show while the pointer is in the tree, to follow a folder down.
+        let st = raw_style(mut v, ui.Style { opacity: if warm { 1.0 } else { 0.0 }, transition: .Curve(FAST.enter) })
+        let line = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Well)) })
+        raw_row(mut v, "deep", ui.Box { w: .Fixed(it.level.to_f32() * XL), h: .Fill, style: st }) { mut v =>
+            for d in 0..it.level {
+                raw_row_ix(mut v, d, ui.Box { w: .Fixed(XL), h: .Fill, justify: .Center }) { mut v => raw_rect(mut v, "line", ui.Box { w: .Fixed(HAIR), h: .Fill, style: line }) }
+            }
+        }
+        raw_row(mut v, "turn", ui.Box { w: .Fixed(XL), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            if folder { chevron(mut v, it.open, lit, ICON_SM, look.muted()) }
+        }
+        let faint = raw_style(mut v, ui.Style { opacity: if gone && it.icon.is_mark() { 0.5 } else { 1.0 } })
+        raw_row(mut v, "mark", ui.Box { w: .Fixed(14.0 + SM + XXS), style: faint }) { mut v => draw_icon(mut v, "icon", it.icon, 14.0, if gone { look.muted() } else { it.hue.mark(look) }) }
+        let counts = (it.added + it.removed > 0) && !(folder && it.open)
+        let word = if folder { "" } else { it.how }
+        let side = if counts { lines_w(mut v, it.added, it.removed, look) + MD } else { 0.0 } + if letters { XL } else { 0.0 }
+        let room = width - SM - XXS - (it.level + 1).to_f32() * XL - 14.0 - SM - XXS - side
+        draw_text(mut v, "name", cut_to(mut v, it.name, look.font(.Body, .Normal), room), .Body, .Normal, ink, look)
+        raw_space(mut v)
+        if counts { line_counts(mut v, "lines", it.added, it.removed) }
+        if !letters { return }
+        if word != "" {
+            let (letter, hue): (str, Hue) = match word { "Added" => ("A", .Green), "Removed" => ("D", .Red), "Renamed" => ("R", .Blue), "Binary" => ("B", .Gray), _ => ("M", .Amber) }
+            let face = raw_style(mut v, ui.Style { font: look.mono(), color: .Some(hue.mark(look)) })
+            raw_row(mut v, "how", ui.Box { w: .Fixed(XL), justify: .End }) { mut v => raw_text_box(mut v, "t", letter, .Hug, .Hug, face) }
+        } else if folder && !it.open && !counts && it.how != "" {
+            // Something in it changed, and nothing says how much.
+            let dot = raw_style(mut v, ui.Style { bg: .Some(Hue.Amber.mark(look)), radius: XXS })
+            raw_row(mut v, "how", ui.Box { w: .Fixed(XL), justify: .End, align: .Center }) { mut v => raw_rect(mut v, "dot", ui.Box { style: dot, ..ui.Box.fixed(XS, XS) }) }
+        } else { raw_row(mut v, "how", ui.Box.fixed(XL, HAIR)) { mut _v => } }
+    }
+}

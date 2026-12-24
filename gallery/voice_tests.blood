@@ -1,0 +1,126 @@
+/// Drives the pages of dictation, of recordings and of the app itself.
+namespace gallery
+
+test "a word is added, and one that is there already is refused" {
+    let h = stage(.WordList)
+    let list = demo(.WordList).child("list")
+    let n = h.app.state.d.voice.words.list.len()
+    h.click(list.child("top").child("add").child("hit"))
+    h.type_text("Glaze")
+    h.press("enter")
+    assert h.app.state.d.voice.words.list.len() == n + 1 && h.app.state.d.voice.words.list[0].written == "Glaze" || h.app.state.d.voice.words.list[n].written == "Glaze"
+    h.click(list.child("top").child("add").child("hit"))
+    h.type_text("Glaze")
+    h.press("enter")
+    assert h.app.state.d.voice.words.list.len() == n + 1 && h.app.state.d.voice.words.wrong != ""
+}
+
+test "stop on the overlay puts the words in" {
+    let h = stage(.Overlay)
+    h.settle()
+    h.click(ichor.overlay_stop(demo(.Overlay).child("over")))
+    assert h.app.state.d.voice.over.at is .Inserted
+}
+
+test "the menu bar opens its menu, and a language is picked in it" {
+    let h = stage(.BarMenu)
+    let bar = demo(.BarMenu).child("bar")
+    h.click(ichor.bar_menu_id(bar))
+    assert h.app.state.d.voice.bar_open.open
+    h.press("esc")
+    assert !h.app.state.d.voice.bar_open.open
+}
+
+test "setup waits until every permission is given" {
+    let h = stage(.VoiceSetup)
+    let setup = demo(.VoiceSetup).child("setup")
+    assert !h.app.state.d.voice.setup.done(0)
+    for i in 0..3 { h.app.state.d.voice.setup.granted[i] = .Allowed }
+    h.redraw()
+    h.click(ichor.setup_next(setup))
+    assert h.app.state.d.voice.setup.at == 1
+    h.click(ichor.setup_step_id(setup, 3))
+    assert h.app.state.d.voice.setup.at == 3
+}
+
+test "a recording is moved in with the keys and by pressing a line" {
+    let h = stage(.MeetingView)
+    let view = demo(.MeetingView).child("view")
+    let was = h.app.state.d.voice.player.at
+    h.click(ichor.speech_id(view.child("lines"), 0))
+    assert h.app.state.d.voice.player.at == 4.0 && was != 4.0
+    let bar = ichor.player_bar(view.child("tape").child("p"))
+    h.click(bar)
+    let now = h.app.state.d.voice.player.at
+    assert now > 100.0 && now < 150.0
+    h.press("right")
+    assert h.app.state.d.voice.player.at == now + 1.0
+}
+
+test "deleting dictations asks first, and Cancel has the focus" {
+    let h = stage(.Dictations)
+    let past = demo(.Dictations).child("all").child("past")
+    h.click(ichor.past_tick(past, 0))
+    h.click(ichor.past_tick(past, 2))
+    h.settle()
+    h.click(past.child("bar").child("r").child("delete").child("hit"))
+    h.settle()
+    assert h.app.state.d.voice.asks && h.app.state.d.voice.spoken.len() == 3
+    h.press("enter")
+    assert !h.app.state.d.voice.asks && h.app.state.d.voice.spoken.len() == 3
+    h.click(past.child("bar").child("r").child("delete").child("hit"))
+    h.settle()
+    h.click(ichor.confirm_go("gone"))
+    assert h.app.state.d.voice.spoken.len() == 1 && h.app.state.d.voice.spoken[0].app == "Notes"
+}
+
+test "a filter lets through what it says" {
+    let h = stage(.FilterBar)
+    let bar = demo(.FilterBar).child("bar")
+    h.click(ichor.filter_id(bar, 0))
+    h.settle()
+    h.click(ichor.filter_option(bar, 0, 1))
+    assert passing(h.app.state.d.voice.spoken, h.app.state.d.voice.filters) == [0, 2] || passing(h.app.state.d.voice.spoken, h.app.state.d.voice.filters) == [1]
+}
+
+test "a key that is not known is refused, and a known one opens the licence" {
+    let h = stage(.Licence)
+    let go = demo(.Licence).child("licence").child("give").child("row").child("go").child("hit")
+    h.app.state.d.voice.typed = "nope"
+    h.redraw()
+    h.click(go)
+    assert h.app.state.d.voice.check is .Unknown && h.app.state.d.voice.licence is .Free
+    h.app.state.d.voice.typed = "EXAMPLE-0000-TEST"
+    h.redraw()
+    h.click(go)
+    assert h.app.state.d.voice.licence is .Paid { .. }
+}
+
+test "a report leaves the recording out until it is asked for" {
+    let h = stage(.ProblemReport)
+    let r = demo(.ProblemReport).child("report")
+    assert !h.app.state.d.voice.report.tape && h.app.state.d.voice.report.log
+    h.click(r.child("with").child("tape").child("hit"))
+    assert h.app.state.d.voice.report.tape
+}
+
+test "Escape goes on recording" {
+    let h = stage(.QuitConfirm)
+    h.click(demo(.QuitConfirm).child("ask").child("hit"))
+    assert h.app.state.d.voice.quits
+    h.settle()
+    h.press("esc")
+    assert !h.app.state.d.voice.quits
+}
+
+test "a key shown on a button works" {
+    let h = stage(.InsertUndo)
+    h.press("mod+alt+r")
+    assert h.app.state.d.voice.raw
+    h.app.state.d.voice.export.apply(.Toggle)
+    h.app.state.go(.MeetingView)
+    h.redraw()
+    h.settle()
+    h.press("esc")
+    assert !h.app.state.d.voice.export.open
+}

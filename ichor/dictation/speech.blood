@@ -1,0 +1,264 @@
+/// What was said: playing it, reading it, and everything dictated so far.
+namespace ichor
+
+priv fn two_digits(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+/// "4:07", and "1:04:07" once there are hours.
+pub fn playtime(seconds: u64) -> str {
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
+    if h > 0 { "${h}:${two_digits(m)}:${two_digits(s)}" } else { "${m}:${two_digits(s)}" }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Sound { Paused, Playing, Loading, Missing }
+
+/// A recording and where it is, in seconds.
+@derive(Copy, Eq)
+pub struct Player { length: f32, at: f32 = 0.0, sound: Sound = .Paused }
+
+@derive(Copy, Eq)
+pub enum PlayerEvent { Play, Pause, Seek { to: f32 } }
+
+pub fn Player.apply(mut p: Player, ev: PlayerEvent) {
+    match ev {
+        .Play => { if p.at >= p.length { p.at = 0.0 }; p.sound = .Playing }
+        .Pause => p.sound = .Paused
+        .Seek { to } => p.at = std.num.clamp<f32>(to, 0.0, p.length)
+    }
+}
+
+/// Plays a recording and moves in it: press or drag the bar, or step with the arrows.
+pub fn player<Msg>(mut v: Page<Msg>, key: str, p: Player, send: |PlayerEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    if p.sound is .Missing { raw_row(mut v, key, ui.Box { h: .Fixed(LINE_H), align: .Center }) { mut v => trouble_line(mut v, "none", .Stopped, "The recording was not kept", look) }; return }
+    let end = playtime(p.length.to_u64())
+    let words = std.num.max<f32>(words_w(mut v, end, .Caption, .Normal, look), words_w(mut v, "0:00", .Caption, .Normal, look))
+    let w = std.num.max<f32>(width - 24.0 - words * 2.0 - MD * 3.0, XXXL)
+    raw_row(mut v, key, ui.Box { h: .Fixed(LINE_H), gap: MD, align: .Center }) { mut v =>
+        let on = p.sound is .Playing
+        if p.sound is .Loading { raw_col(mut v, "wait", ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(24.0, 24.0) }) { mut v => tone_mark(mut v, "m", .Working, 14.0, look) } }
+        else { tap(mut v, "play", if on { "Pause" } else { "Play" }, if on { .Pause } else { .Play }, look.ink(), send(if on { .Pause } else { .Play })) }
+        raw_row(mut v, "now", ui.Box { w: .Fixed(words), justify: .End }) { mut v => draw_text(mut v, "t", playtime(p.at.to_u64()), .Caption, .Normal, look.ink(), look) }
+        raw_stack(mut v, "bar", ui.Box.fixed(w, LINE_H)) { mut v =>
+            let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+            let share = if p.length > 0.0 { ui.clamp01(p.at / p.length) } else { 0.0 }
+            let thick = raw_spring(mut v, "thick", if warm { SM } else { XS }, FAST)
+            raw_canvas_static(mut v, "line", ui.Size { w, h: LINE_H }) { mut c =>
+                let (a, b, y) = (SM, w - SM, LINE_H * 0.5)
+                let x = a + (b - a) * share
+                c.line(ui.canvas.Pt.new(a, y), ui.canvas.Pt.new(b, y), ui.canvas.StrokeStyle { width: thick, ink: look.tint(.Well), caps: ui.CAP_ROUND })
+                if share > 0.002 { c.line(ui.canvas.Pt.new(a, y), ui.canvas.Pt.new(x, y), ui.canvas.StrokeStyle { width: thick, ink: look.accent_ink(), caps: ui.CAP_ROUND }) }
+                c.line(ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(x + 0.02, y), ui.canvas.StrokeStyle { width: MD + thick - XS, ink: look.ink(), caps: ui.CAP_ROUND })
+            }
+            raw_decorative(mut v)
+            hit(mut v, "Recording", R_SM, send(.Seek { to: p.at }))
+            raw_describe(mut v, 0, "${playtime(p.at.to_u64())} of ${end}")
+            raw_on_drag_both(mut v) { ev =>
+                if ev.kind is .Cancel { return (.None, .None, .None) }
+                let to = ui.clamp01((ev.x - ev.rect.x - SM) / std.num.max<f32>(ev.rect.w - SM * 2.0, 1.0)) * p.length
+                (.Some(send(.Seek { to })), .None, .None)
+            }
+            for (k, by) in [(ui.KeyIn.Left, -1.0f32), (ui.KeyIn.Right, 1.0f32), (ui.KeyIn.PageDown, -10.0f32), (ui.KeyIn.PageUp, 10.0f32), (ui.KeyIn.Home, -100_000.0f32), (ui.KeyIn.End, 100_000.0f32)] { raw_on_key(mut v, k, ui.Mods {}, send(.Seek { to: std.num.clamp<f32>(p.at + by, 0.0, p.length) })) }
+        }
+        draw_text(mut v, "end", end, .Caption, .Normal, look.muted(), look)
+    }
+}
+
+/// The button and the bar of a [[player]].
+pub fn player_id(id: Id) -> Id { id.child("play").child("hit") }
+pub fn player_bar(id: Id) -> Id { id.child("bar").child("hit") }
+
+/// One stretch of speech: who said it, when, in seconds from the start, and what.
+@derive(Eq)
+pub struct Speech {
+    who: Person
+    at: u64
+    text: str
+    marked: bool = false
+    /// Its words are still coming.
+    live: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum SpeechEvent { Seek { i: u64 }, Rename { i: u64 } }
+
+/// What was said, in turns. `playing` is the one the recording is on, and `find` lights every place
+/// it is in. A press on a line goes there, and a press on a name asks to change it.
+pub fn transcript<Msg>(mut v: Page<Msg>, key: str, list: [Speech], playing: Option<u64>, find: str, send: |SpeechEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    let side = CHIP_H + MD
+    raw_col(mut v, key, ui.Box { gap: XXS }) { mut v =>
+        for i in 0..list.len() {
+            let s: view Speech = list[i]
+            // The one who goes on speaking is not named again.
+            let again = i > 0 && list[i - 1].who.name == s.who.name
+            raw_col_ix(mut v, i, ui.Box { pad: ui.Insets { top: if again || i == 0 { 0.0 } else { SM }, ..ui.Insets.zero() } }) { mut v =>
+                if !again {
+                    raw_row(mut v, "who", ui.Box { h: .Fixed(24.0), gap: MD, align: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+                        draw_avatar(mut v, "face", s.who, .Sm, true, look)
+                        raw_stack(mut v, "name", ui.Box { w: .Hug, h: .Fixed(20.0) }) { mut v =>
+                            let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+                            hit(mut v, "Rename ${s.who.name}", R_XS, send(.Rename { i }))
+                            raw_row(mut v, "t", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v => raw_decorative(mut v); draw_text(mut v, "n", s.who.name, .Body, .Semibold, if warm { look.muted() } else { look.ink() }, look) }
+                        }
+                        draw_text(mut v, "at", playtime(s.at), .Caption, .Normal, look.muted(), look)
+                    }
+                }
+                let room = width - side - MD * 2.0 - if s.marked { XXL } else { 0.0 }
+                let tall = prose_height(mut v, s.text, .Body, room, look) + SM
+                press_line(mut v, "row", "${s.who.name}, ${playtime(s.at)}. ${s.text}", tall, playing == .Some(i), 0.0, send(.Seek { i })) { mut v, _warm =>
+                    raw_spacer(mut v, "in", .Fixed(side - MD), .Fill)
+                    draw_found(mut v, "words", s.text, find, if s.live { look.muted() } else { look.ink() }, room, look)
+                    if s.marked { draw_icon(mut v, "mark", .Bookmark, ICON_MD, Hue.Amber.mark(look)) }
+                }
+            }
+        }
+    }
+}
+
+/// Line `i` of a [[transcript]], and the name over it.
+pub fn speech_id(id: Id, i: u64) -> Id { id.index(i).child("row").child("hit") }
+pub fn speech_name(id: Id, i: u64) -> Id { id.index(i).child("who").child("name").child("hit") }
+
+/// [[draw_lines]] with every place that `find` is in lit from behind.
+priv fn draw_found<Msg>(mut v: Page<Msg>, key: str, s: str, find: str, ink: ui.Color, width: f32, look: Look) {
+    let word = lower(find.trim())
+    if word == "" { draw_lines(mut v, key, s, .Body, ink, width, look); return }
+    let font = look.font(.Body, .Normal)
+    let laid = lay_out(mut v, s, font, width)
+    let st = raw_style(mut v, ui.Style { font, color: .Some(ink) })
+    let lit = raw_style(mut v, ui.Style { bg: .Some(look.selected()), radius: R_XS })
+    raw_col(mut v, key, ui.Box { w: .Fixed(width) }) { mut v =>
+        for i in 0..laid.lines.len() {
+            let line: view str = s[laid.lines[i].from..laid.lines[i].to]
+            raw_stack_ix(mut v, i, ui.Box { h: .Fixed(line_pt(.Body)) }) { mut v =>
+                let low = lower(line)
+                let from: u64 = 0
+                while place_of(low[from..low.len()], word) is .Some(k) {
+                    let a = from + k
+                    let x = raw_measure_text(mut v, line[0..a], font)
+                    let w = raw_measure_text(mut v, line[a..a + word.len()], font)
+                    raw_row_at(mut v, "lit", a, ui.Box { h: .Fill, pad: ui.Insets { left: x, ..ui.Insets.zero() } }) { mut v => raw_rect(mut v, "r", ui.Box { style: lit, ..ui.Box.fixed(w, line_pt(.Body)) }) }
+                    from = a + word.len()
+                }
+                raw_row(mut v, "t", ui.Box { h: .Fill, align: .Center }) { mut v => raw_text_box(mut v, "w", line, .Fill, .Hug, st) }
+            }
+        }
+    }
+}
+
+/// Something dictated: the words as they were put in, and as they were heard.
+@derive(Eq)
+pub struct Spoken { app: str, day: str, time: str, words: str, raw: str, seconds: u64 }
+
+/// How a [[dictations]] list stands: which entry is open, which are ticked, and its player.
+@derive(Eq)
+pub struct Past { open: Option<u64> = .None, ticked: Vec<u64> = [], player: Player = Player { length: 0.0 }, asks: Vec<u64> = [] }
+
+@derive(Copy, Eq)
+pub enum PastEvent {
+    Open { i: u64 }
+    Tick { i: u64 }
+    Untick
+    Play { ev: PlayerEvent }
+    /// Take the words, cleaned up or as heard.
+    Copy { i: u64, raw: bool }
+    Again { i: u64 }
+    /// Asks first: `asks` holds what would go, for a [[confirm_delete]].
+    Delete { i: u64 }
+    DeleteTicked
+    Unlock
+}
+
+pub fn Past.apply(mut p: Past, ev: PastEvent, list: [Spoken]) {
+    match ev {
+        .Open { i } => { p.open = if p.open == .Some(i) { .None } else { .Some(i) }; p.player = Player { length: list[i].seconds.to_f32() } }
+        .Tick { i } => flip(mut p.ticked, i)
+        .Untick => p.ticked = []
+        .Play { ev } => p.player.apply(ev)
+        .Delete { i } => p.asks = [i]
+        .DeleteTicked => p.asks = p.ticked.clone()
+        _ => {}
+    }
+}
+
+/// Everything dictated, by day. `rows` are the entries a [[filter_bar]] lets through. One opens in
+/// place on both forms of its words and the recording.
+pub fn dictations<Msg>(mut v: Page<Msg>, key: str, list: [Spoken], rows: [u64], p: Past, locked: bool, send: |PastEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    raw_col(mut v, key, ui.Box { gap: XXS }) { mut v =>
+        if locked { past_locked(mut v, look, send(.Unlock)); return }
+        if list.len() == 0 { nothing(mut v, "What you dictate shows here, on this machine only", look); return }
+        if rows.len() == 0 { nothing(mut v, "Nothing matches", look) }
+        if p.ticked.len() > 0 {
+            tray(mut v, "bar", SM, 0.0) { mut v =>
+                raw_row(mut v, "r", ui.Box { gap: SM, align: .Center, pad: ui.Insets { left: XS, ..ui.Insets.zero() } }) { mut v =>
+                    draw_text(mut v, "n", "${p.ticked.len()} selected", .Body, .Semibold, v.look.ink(), v.look)
+                    raw_space(mut v)
+                    button(mut v, "none", "Select none", .None, ButtonSpec { kind: .Ghost }, send(.Untick))
+                    button(mut v, "delete", "Delete", .Some(.Delete), ButtonSpec {}, send(.DeleteTicked))
+                }
+            }
+        }
+        let day = ""
+        for i in rows {
+            let s: view Spoken = list[i]
+            if s.day != day { day = s.day.clone(); raw_col(mut v, "day-${i}", ui.Box { pad: ui.Insets.xy(MD, 0.0) }) { mut v => small_head(mut v, "h", s.day, "", look) } }
+            raw_col_ix(mut v, i, ui.Box {}) { mut v => past_row(mut v, s, i, p, width, look, send) }
+        }
+    }
+}
+
+priv fn past_locked<Msg>(mut v: Page<Msg>, look: Look, move msg: Msg) {
+    raw_col(mut v, "locked", ui.Box { gap: MD, align: .Center, pad: ui.Insets.all(XXL) }) { mut v =>
+        draw_icon(mut v, "i", .Lock, ICON_XL, look.muted())
+        draw_text(mut v, "t", "Your history is locked", .Body, .Semibold, look.ink(), look)
+        button(mut v, "open", "Unlock", .None, ButtonSpec {}, move msg)
+    }
+}
+
+priv fn past_row<Msg>(mut v: Page<Msg>, s: Spoken, i: u64, p: Past, width: f32, look: Look, send: |PastEvent| -> Msg) {
+    let open = p.open == .Some(i)
+    let ticked = has(p.ticked, i)
+    raw_stack(mut v, "head", ui.Box { h: .Fixed(LINE_H) }) { mut v =>
+        let warm = raw_hover_within(mut v, raw_scope_id(v))
+        let tools = warm || open
+        press_line(mut v, "row", s.words, LINE_H, open || ticked, 0.0, send(.Open { i })) { mut v, _warm =>
+            raw_spacer(mut v, "tick", .Fixed(XL), .Fill)
+            raw_row(mut v, "at", ui.Box { w: .Fixed(34.0), align: .Center }) { mut v => draw_text(mut v, "t", s.time, .Caption, .Normal, look.muted(), look) }
+            cut_line(mut v, "t", if open { s.app } else { s.words }, .Body, if open { .Semibold } else { .Normal }, look.ink(), width - XL - 72.0 - if tools { 96.0 } else { 110.0 }, look)
+            raw_space(mut v)
+            if !tools { draw_text(mut v, "app", s.app, .Caption, .Normal, look.muted(), look) }
+        }
+        raw_row(mut v, "box", ui.Box { w: .Fixed(XL + MD), h: .Fill, align: .Center, pad: ui.Insets { left: SM, ..ui.Insets.zero() } }) { mut v => raw_col(mut v, "c", ui.Box { w: .Fixed(XXL) }) { mut v => checkbox(mut v, "b", "", if ticked { .On } else { .Off }, send(.Tick { i })) } }
+        if tools {
+            raw_row(mut v, "end", ui.Box { h: .Fill, gap: XXS, align: .Center, justify: .End, pad: ui.Insets { right: XS, ..ui.Insets.zero() } }) { mut v =>
+                tap(mut v, "copy", "Copy", .Copy, look.ink(), send(.Copy { i, raw: false }))
+                tap(mut v, "again", "Insert again", .Undo, look.ink(), send(.Again { i }))
+                tap(mut v, "delete", "Delete", .Delete, look.ink(), send(.Delete { i }))
+            }
+        }
+    }
+    feel(mut v)
+    if !open { return }
+    let room = width - XL - MD * 3.0
+    let half = (room - XL) * 0.5
+    raw_col(mut v, "body", ui.Box { gap: MD, pad: ui.Insets { left: XL + MD * 2.0, top: SM, right: MD, bottom: MD } }) { mut v =>
+        raw_row(mut v, "both", ui.Box { gap: XL }) { mut v =>
+            raw_col(mut v, "clean", ui.Box { w: .Fixed(half) }) { mut v => small_head(mut v, "h", "Put in", "", look); draw_lines(mut v, "t", s.words, .Body, look.ink(), half, look) }
+            raw_col(mut v, "raw", ui.Box { w: .Fixed(half) }) { mut v => small_head(mut v, "h", "Heard", "", look); draw_lines(mut v, "t", s.raw, .Body, look.muted(), half, look) }
+        }
+        raw_row(mut v, "foot", ui.Box { gap: MD, align: .Center }) { mut v =>
+            raw_within(mut v, room - 120.0) { mut v => raw_col(mut v, "p", ui.Box { w: .Fixed(room - 120.0) }) { mut v => player(mut v, "player", p.player, { ev => send(.Play { ev }) }) } }
+            button(mut v, "raw", "Copy as heard", .None, ButtonSpec { kind: .Ghost }, send(.Copy { i, raw: true }))
+        }
+    }
+}
+
+/// Entry `i` of [[dictations]], its box, and the tools at its end: "copy", "again" or "delete".
+pub fn past_id(id: Id, i: u64) -> Id { id.index(i).child("head").child("row").child("hit") }
+pub fn past_tick(id: Id, i: u64) -> Id { id.index(i).child("head").child("box").child("c").child("b").child("hit") }
+pub fn past_tool(id: Id, i: u64, tool: str) -> Id { id.index(i).child("head").child("end").child(tool).child("hit") }

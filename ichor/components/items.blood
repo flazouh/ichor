@@ -1,0 +1,132 @@
+/// One line of a list of settings or of a library, which most rows with a state are drawn with.
+namespace ichor
+
+/// What stands on an [[item_row]].
+@derive(Eq)
+pub struct Item {
+    label: str
+    /// A muted word right after the label.
+    word: str = ""
+    /// A quiet line under it, and what it says about how things stand.
+    note: str = ""
+    tone: Option<Tone> = .None
+    icon: Option<Icon> = .None
+    hue: Option<Hue> = .None
+    /// A badge in place of the icon.
+    mark: Option<Project> = .None
+    /// Muted words at the end, with a mark of their own.
+    end: str = ""
+    end_tone: Option<Tone> = .None
+    /// It cannot be used now.
+    off: bool = false
+}
+
+/// A thing to do with an [[Item]]. The `main` one is the reason the reader came.
+@derive(Eq)
+pub struct ItemAct { label: str, icon: Option<Icon> = .None, main: bool = false, quiet: bool = false, off: bool = false }
+
+@derive(Copy, Eq)
+pub enum ItemEvent { Open, Act { i: u64 }, More }
+
+/// How an [[item_row]] behaves: whether the row itself is pressed, is the one chosen, and has more
+/// to offer behind three dots.
+@derive(Copy, Eq)
+pub struct ItemSpec { opens: bool = false, on: bool = false, more: bool = false }
+
+priv fn button_w<Msg>(mut v: Page<Msg>, a: ItemAct, look: Look) -> f32 {
+    let m = look.metrics()
+    m.pad_x * 2.0 + words_w(mut v, a.label, .Body, .Semibold, look) + if a.icon is .Some(_) { m.icon + m.gap } else { 0.0 }
+}
+
+/// A mark, a name with a quiet line under it, and what can be done at the end. Both lines end in
+/// dots where room runs out.
+@inline
+pub fn item_row<Msg>(mut v: Page<Msg>, key: str, it: Item, acts: [ItemAct], spec: ItemSpec, send: |ItemEvent| -> Msg) {
+    let says: Vec<Msg> = []
+    for i in 0..acts.len() + 2 { says.push(send(item_event(i, acts.len()))) }
+    draw_item(mut v, key, it, acts, spec, mut says)
+}
+
+/// The events of an item, the last on it first, so that each part takes its own off the end.
+priv fn item_event(i: u64, n: u64) -> ItemEvent { if i == 0 { .More } else if i > n { .Open } else { .Act { i: n - i } } }
+
+priv fn next_said<Msg>(mut says: Vec<Msg>) -> Option<Msg> { try { .Some(says.pop()?) } catch { NotFound { .. } => .None } }
+
+priv fn draw_item<Msg>(mut v: Page<Msg>, key: str, it: Item, acts: [ItemAct], spec: ItemSpec, mut says: Vec<Msg>) {
+    let look = v.look
+    let width = v.room
+    let h: f32 = if it.note != "" { 44.0 } else { 36.0 }
+    let end: f32 = MD
+    if it.end != "" { end += words_w(mut v, it.end, .Caption, .Normal, look) + MD + if it.end_tone is .Some(_) { XL + XXS } else { 0.0 } }
+    for a in acts { end += button_w(mut v, a, look) + SM }
+    if spec.more { end += LINE_H + SM }
+    let badge = if it.mark is .Some(_) || it.icon is .Some(_) { 24.0 + MD } else { 0.0 }
+    let room = width - end - badge - MD
+    let ink = if it.off { look.muted() } else { look.ink() }
+    raw_stack(mut v, key, ui.Box { h: .Fixed(h) }) { mut v =>
+        let warm = spec.opens && !it.off && raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        let fill = raw_style(mut v, ui.Style { bg: .Some(if spec.on { look.selected() } else if warm { look.hover() } else { ui.Color.clear() }), radius: R_MD, transition: .Curve(FAST.enter) })
+        raw_rect(mut v, "fill", ui.Box { h: .Fill, style: fill })
+        raw_decorative(mut v)
+        if next_said(mut says) is .Some(msg) && spec.opens && !it.off {
+            hit(mut v, it.label, R_MD, move msg)
+            raw_describe(mut v, if spec.on { ui.SELECTABLE | ui.SELECTED } else { 0 }, if it.note != "" { it.note.clone() } else { it.end.clone() })
+        }
+        raw_row(mut v, "face", ui.Box { h: .Fill, gap: MD, align: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+            if spec.opens { raw_decorative(mut v) }
+            if it.mark is .Some(p) { draw_project(mut v, "mark", p, .Md, look) } else if it.icon is .Some(icon) { icon_cell(mut v, "icon", icon, ICON_LG, 24.0, if it.off { look.muted() } else { look.hued(it.hue, look.ink()) }) }
+            raw_col(mut v, "words", ui.Box { w: .Hug }) { mut v =>
+                raw_row(mut v, "top", ui.Box { w: .Hug, gap: SM, align: .Center }) { mut v =>
+                    let word = if it.word == "" { 0.0 } else { words_w(mut v, it.word, .Caption, .Normal, look) + SM }
+                    cut_line(mut v, "label", it.label, .Body, .Semibold, ink, room - word, look)
+                    if it.word != "" { draw_text(mut v, "word", it.word, .Caption, .Normal, look.muted(), look) }
+                }
+                if it.note != "" {
+                    raw_row(mut v, "under", ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v =>
+                        if it.tone is .Some(t) { tone_mark(mut v, "tone", t, ICON_SM, look) }
+                        cut_line(mut v, "note", it.note, .Caption, .Normal, look.muted(), room - if it.tone is .Some(_) { XL } else { 0.0 }, look)
+                    }
+                }
+            }
+        }
+        raw_row(mut v, "ends", ui.Box { h: .Fill, gap: SM, align: .Center, justify: .End, pad: ui.Insets { right: MD, ..ui.Insets.zero() } }) { mut v =>
+            if it.end != "" {
+                raw_row(mut v, "end", ui.Box { w: .Hug, gap: XS, align: .Center, pad: ui.Insets { right: XXS, ..ui.Insets.zero() } }) { mut v =>
+                    if spec.opens { raw_decorative(mut v) }
+                    if it.end_tone is .Some(t) { tone_mark(mut v, "tone", t, 14.0, look) }
+                    draw_text(mut v, "t", it.end, .Caption, .Normal, look.muted(), look)
+                }
+            }
+            for i in 0..acts.len() {
+                let a: view ItemAct = acts[i]
+                if next_said(mut says) is .Some(msg) { button(mut v, "act-${i}", a.label, a.icon, ButtonSpec { kind: if a.main { .Primary } else if a.quiet { .Ghost } else { .Secondary }, disabled: a.off }, move msg) }
+            }
+            if next_said(mut says) is .Some(msg) && spec.more { icon_button(mut v, "more", "More on ${it.label}", .More, ButtonSpec { kind: .Ghost }, move msg) }
+        }
+    }
+}
+
+/// Where things stand in an [[item_row]]: the row, its act `i`, and its three dots.
+pub fn item_id(id: Id) -> Id { id.child("hit") }
+pub fn item_act(id: Id, i: u64) -> Id { id.child("ends").child("act-${i}").child("hit") }
+pub fn item_more(id: Id) -> Id { id.child("ends").child("more").child("hit") }
+
+/// An [[item_row]] on a card of its own, for one thing that needs the reader.
+@inline
+pub fn item_card<Msg>(mut v: Page<Msg>, key: str, it: Item, acts: [ItemAct], send: |ItemEvent| -> Msg) {
+    let says: Vec<Msg> = []
+    for i in 0..acts.len() + 2 { says.push(send(item_event(i, acts.len()))) }
+    draw_item_card(mut v, key, it, acts, mut says)
+}
+
+priv fn draw_item_card<Msg>(mut v: Page<Msg>, key: str, it: Item, acts: [ItemAct], mut says: Vec<Msg>) {
+    tray(mut v, key, XS, 0.0) { mut v => draw_item(mut v, "row", it, acts, ItemSpec {}, mut says) }
+}
+
+/// What went wrong, in a word or a sentence, with its mark.
+priv fn trouble_line<Msg>(mut v: Page<Msg>, key: str, t: Tone, said: str, look: Look) {
+    raw_row(mut v, key, ui.Box { gap: SM, align: .Center }) { mut v =>
+        tone_mark(mut v, "m", t, ICON_SM, look)
+        draw_text(mut v, "t", said, .Caption, .Normal, look.ink(), look)
+    }
+}

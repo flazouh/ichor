@@ -1,0 +1,146 @@
+/// The pages of sessions: their rows, their cards and what stands round them.
+namespace gallery
+
+@derive(Eq)
+pub enum DeskDemo {
+    Rows { ev: ichor.SessionsEvent }
+    App { i: u64 }
+    Update
+    Updated { at: ichor.Update }
+    Agents { ev: ichor.AgentEvent }
+}
+
+pub struct DeskDemos {
+    rows: ichor.Sessions = ichor.Sessions { chosen: .Some(3), open: [4] }
+    app: u64 = 0
+    update: ichor.Update = .Ready
+    agents: Vec<ichor.Agent> = crew()
+    rest: bool = false
+}
+
+fn crew() -> Vec<ichor.Agent> {
+    [
+        ichor.Agent { name: "Migration plan", at: .NeedsYou, took: "2m" }
+        ichor.Agent { name: "Token refresh test", doing: "Running the tests", added: 48, removed: 6, took: "1m 12s" }
+        ichor.Agent { name: "Redirect trace", at: .Done, doing: "Found the lost header", took: "41s" }
+        ichor.Agent { name: "Read the logs", at: .Done, doing: "Read 3 files", took: "12s" }
+    ]
+}
+
+fn desk_facts() -> Vec<ichor.Fact> {
+    [
+        ichor.Fact { label: "Machine", value: "Mac mini", icon: .Some(.Desktop) }
+        ichor.Fact { label: "Branch", value: "refresh-early", icon: .Some(.Branch) }
+        ichor.Fact { label: "Model", value: "Opus" }
+        ichor.Fact { label: "Started", value: "2h ago" }
+    ]
+}
+
+fn redirect() -> ichor.Session {
+    ichor.Session {
+        title: "Fix the sign-in redirect loop"
+        project: ichor.Project { name: "Ichor" }
+        at: .NeedsYou
+        why: "Approve the migration plan before it runs."
+        age: "2m"
+        pull: .Some(ichor.Pull { number: 842, title: "Stop the redirect loop", checks: .Failed { n: 2 } })
+        files: ["auth/refresh.rs", "auth/session.rs", "auth/redirect.rs", "web/login.tsx", "web/routes.ts", "docs/auth.md"]
+        added: 212
+        removed: 48
+        agents: crew()
+        facts: desk_facts()
+    }
+}
+
+/// A session in one of the ways a row can stand.
+fn session_in(k: str) -> ichor.Session {
+    let ichor_ = ichor.Project { name: "Ichor" }
+    match k {
+        "Checks failing" => ichor.Session { title: "Fix the sign-in redirect", project: ichor_, at: .Working, age: "2m", pull: .Some(ichor.Pull { number: 842, title: "", checks: .Failed { n: 2 } }) }
+        "Review waiting" => ichor.Session { title: "Account divider", project: ichor_, at: .Done, age: "25m", pull: .Some(ichor.Pull { number: 118, title: "", checks: .Passed, verdict: .Waiting }) }
+        "Ready to merge" => ichor.Session { title: "Setup for new accounts", project: ichor_, at: .Done, age: "1h", pull: .Some(ichor.Pull { number: 836, title: "", checks: .Passed, verdict: .Approved }) }
+        "Checks running" => ichor.Session { title: "Move sessions over", project: ichor_, at: .Working, age: "now", pull: .Some(ichor.Pull { number: 839, title: "", checks: .Running }) }
+        "Only changes" => ichor.Session { title: "Canvas and layers", project: ichor_, at: .Waiting, age: "6m", added: 1204, removed: 31 }
+        "With agents" => ichor.Session { title: "Sidebar rows", project: ichor_, at: .Working, age: "now", agents: crew() }
+        "Needs you" => ichor.Session { title: "Refund flow", project: ichor_, at: .NeedsYou, age: "5m" }
+        "Held" => ichor.Session { title: "Release 0.42", project: ichor_, at: .Held, age: "4m" }
+        "Failed" => ichor.Session { title: "Invoice export", project: ichor_, at: .Failed, age: "3h" }
+        "Offline" => ichor.Session { title: "Push tokens", project: ichor_, at: .Offline, age: "1d" }
+        _ => ichor.Session { title: "Session expiry", project: ichor_, age: "2d" }
+    }
+}
+
+fn desk_sessions() -> Vec<ichor.Session> {
+    let out: Vec<ichor.Session> = [redirect(), session_in("Checks running"), session_in("Held"), session_in("Ready to merge"), session_in("With agents")]
+    let web = ichor.Project { name: "Web", icon: .Some(.Globe) }
+    out[3].project = web.clone()
+    out[4].project = web.clone()
+    let last = session_in("Offline")
+    last.project = move web
+    out.push(move last)
+    out
+}
+
+fn apps() -> Vec<ichor.RailApp> {
+    [
+        ichor.RailApp { name: "Sessions", icon: .Some(.Message), combo: "mod+1" }
+        ichor.RailApp { name: "Mail", icon: .Some(.Mail), count: 4, combo: "mod+2" }
+        ichor.RailApp { name: "Tasks", icon: .Some(.Board), urgent: true, combo: "mod+3" }
+        ichor.RailApp { name: "Calendar", icon: .Some(.Calendar), combo: "mod+4" }
+        ichor.RailApp { name: "Recipes" }
+        ichor.RailApp { name: "Meetings", icon: .Some(.Mic), off: true }
+    ]
+}
+
+fn a_detail(k: str) -> ichor.Details {
+    let files: Vec<ichor.Changed> = [ichor.Changed { path: "auth/session.rs", added: 17, removed: 3 }, ichor.Changed { path: "auth/token.rs", added: 9, removed: 1 }]
+    match k {
+        "Just begun" => ichor.Details { facts: desk_facts() }
+        "Waits for you" => ichor.Details { waits: ["Approve the migration plan", "Choose where tokens live"], facts: desk_facts() }
+        _ => ichor.Details { waits: ["Approve the migration plan"], facts: desk_facts(), goal: "Nobody is signed out while they work.", todos: ichor.Todos.of(TODOS, 2).list, files, services: [ichor.Service { name: "npm run dev", at: "localhost:3000" }, ichor.Service { name: "Storybook", on: false }] }
+    }
+}
+
+fn desk_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
+    match p {
+        .SessionRows => ichor.session_list(mut v, "rows", [session_in(k)], ichor.Sessions { chosen: if k == "Chosen" { .Some(0) } else { .None } }, { _ => .Nothing })
+        .SessionCard => ichor.session_card(mut v, "card", if k == "All of it" { redirect() } else { session_in(k) })
+        .SessionBar => ichor.session_bar(mut v, "bar", if k == "Ready to merge" { let s = session_in(k); s.added = 76; s.removed = 7; s } else if k == "With a pull request" { redirect() } else { session_in(k) }, { _ => .Nothing })
+        .Agents => ichor.agent_rows(mut v, "agents", crew(), k == "Finished ones open", { _ => .Nothing })
+        .Details => ichor.details_panel(mut v, "details", a_detail(k), { _ => .Nothing })
+        .AppRail => {
+            let one = match k { "Open" | "Rest" => ichor.RailApp { name: "Sessions", icon: .Some(.Message) }, "Needs you" => ichor.RailApp { name: "Tasks", icon: .Some(.Board), urgent: true }, "New" => ichor.RailApp { name: "Mail", icon: .Some(.Mail), count: 4 }, "No icon" => ichor.RailApp { name: "Recipes" }, _ => ichor.RailApp { name: "Meetings", icon: .Some(.Mic), off: true } }
+            ichor.app_rail(mut v, "rail", [move one], if k == "Open" { 0 } else { 9 }, { _ => .Nothing }) { mut _v => }
+        }
+        _ => ichor.app_update(mut v, "update", match k { "Downloading" => .Downloading { share: 0.42 }, "Ready" => .Ready, "Restarting" => .Restarting, _ => .Failed }, .Nothing)
+    }
+}
+
+fn desk_live(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
+    let r: view DeskDemos = d.desk
+    match p {
+        .SessionRows => ichor.column(mut v, "side", ichor.Flow { gap: .Xs }) { mut v =>
+            let list = desk_sessions()
+            ichor.session_head(mut v, "head", "Sessions", list, r.rows, { ev => .Demo(.Desk { ev: .Rows { ev } }) })
+            ichor.session_list(mut v, "rows", list, r.rows, { ev => .Demo(.Desk { ev: .Rows { ev } }) })
+        }
+        .SessionCard => ichor.session_card(mut v, "card", redirect())
+        .SessionBar => ichor.session_bar(mut v, "bar", desk_sessions()[3], { _ => .Nothing })
+        .Agents => ichor.agent_rows(mut v, "agents", r.agents, r.rest, { ev => .Demo(.Desk { ev: .Agents { ev } }) })
+        .Details => ichor.details_panel(mut v, "details", a_detail(""), { _ => .Nothing })
+        .AppRail => ichor.frame(mut v, "edge", .Md) { mut v =>
+            ichor.app_rail(mut v, "rail", apps(), r.app, { i => .Demo(.Desk { ev: .App { i } }) }) { mut v => ichor.icon_button(mut v, "set", "Settings", .Settings, ichor.ButtonSpec { kind: .Ghost }, .Nothing) }
+        }
+        _ => ichor.app_update(mut v, "update", r.update, .Demo(.Desk { ev: .Update }))
+    }
+}
+
+fn DeskDemos.apply(mut r: DeskDemos, ev: DeskDemo, mut cmds: ichor.Cmds<Msg>) {
+    match ev {
+        .Rows { ev: e } => r.rows.apply(e)
+        .App { i } => r.app = i
+        .Update => { r.update = .Restarting; cmds.after(std.time.seconds(2), .Demo(.Desk { ev: .Updated { at: .Ready } })) }
+        .Updated { at } => r.update = at
+        .Agents { ev: e } => match e { .Stop { i } => { r.agents[i].at = .Held; r.agents[i].doing = "Stopped" }, .Rest => r.rest = !r.rest, _ => {} }
+    }
+}

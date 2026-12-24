@@ -13,15 +13,21 @@ Each is a closed set, and an app picks from it by name. The Foundations pages of
 | `Tint` | Hover, Field, FieldHot, Selected, Fill, Well, Press, Bold |
 | `Motion` | Fast 80 ms, Moderate 160 ms, Reveal 220 ms, Slow 240 ms |
 | `Hue` | Gray, Blue, Green, Amber, Orange, Red, Pink, Purple, Teal, Cyan |
-| `Icon` | 94 rounded, filled icons in 12, 16, 18 and 20 pt |
+| `Icon` | 94 rounded, filled icons in 12, 16, 18 and 20 pt, and a mark for each of 29 languages and 38 frameworks and tools in the colours of its project |
 
-There is one density, the compact one. An app picks from `Space`, `Span`, `Role`, `Weight`, `Ink`, `Hue` and `Icon`.
+There is one density, the compact one. Every window zooms from 75% to 200% in steps of 5% with ⌘+, ⌘− and ⌘0 or a pinch,
+and two clicks on an empty place do what they do on a title bar. An app that keeps the size says so in
+`App.zoom` and `App.zoomed`. An app picks from `Space`, `Span`, `Role`, `Weight`, `Ink`, `Hue` and `Icon`.
 A hue is a full fill under dark ink, or the ink of an icon on a neutral surface, never a tint under itself. Corners, tints, surfaces and
 motion are picked by the parts, and an app has no way to name one in a call.
 
-![The 94 icons with their names](images/icons.png)
+![The icons and the marks of languages and frameworks, with their names](images/icons.png)
 
-To add an icon, name it in `tools/icons.py` and run it on a copy of Hugeicons' free set. `--add` keeps the icons that are there and adds the new ones.
+To add an icon, name it in `tools/icons.py` and run it on a copy of Hugeicons' free set. `--add` keeps the icons that are there and adds the new ones; run `tools/languages.py` after it. What the set lacks is drawn in `tools/drawings`: a closed path is filled, and an open one is cut out of what it crosses.
+
+The marks of the languages are drawn in `tools/languages.py`, with the colours of each project. To add one, draw it there, run it, and give
+the language its file names in `ichor/text/language.blood`. Every part that names a file then
+shows it.
 
 ## Rules
 

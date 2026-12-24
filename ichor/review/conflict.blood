@@ -1,0 +1,158 @@
+/// A file that two branches changed in the same places, and the choice between them.
+namespace ichor
+
+/// Which side of a conflict stays.
+@derive(Copy, Eq, Show)
+pub enum KeptSide { Open, Ours, Theirs, Both }
+
+/// One place where two branches differ: what each says there, and what they are called.
+@derive(Eq)
+pub struct Clash { line: u64, ours: str, theirs: str, our_name: str = "Ours", their_name: str = "Theirs" }
+
+/// A stretch of a file, and the clash that ends it, if one does.
+@derive(Eq)
+priv struct Stretch { text: str = "", any: bool = false, clash: Option<u64> = .None }
+
+/// A file with the marks that git leaves in it, taken apart. [[read_conflicts]] makes it.
+@derive(Eq)
+pub struct Conflicted { path: str, clashes: Vec<Clash> = [], priv parts: Vec<Stretch> = [] }
+
+priv fn add_line(mut to: str, mut any: bool, line: str) { if any { to.push("\n") }; to.push(line); any = true }
+priv fn name_after(line: str, or: str) -> str { let t = line[7..line.len()].trim(); if t == "" { or.clone() } else { t.clone() } }
+
+/// Reads a file with the marks `<<<<<<<`, `=======` and `>>>>>>>` in it. The common base that some
+/// put between `|||||||` and `=======` is passed over. Marks that do not close are left as text.
+pub fn read_conflicts(path: str, text: str) -> Conflicted {
+    let out = Conflicted { path: path.clone() }
+    let lines: Vec<str> = []
+    for l in text.split("\n") { lines.push(l.clone()) }
+    let now = Stretch {}
+    let i: u64 = 0
+    while i < lines.len() {
+        let end: Option<u64> = if lines[i].starts_with("<<<<<<<") { clash_end(lines, i) } else { .None }
+        if end is .Some(e) {
+            let c = Clash { line: i + 1, ours: "", theirs: "", our_name: name_after(lines[i], "Ours"), their_name: name_after(lines[e], "Theirs") }
+            let (a, b): (bool, bool) = (false, false)
+            let part: u64 = 0
+            for k in i + 1..e {
+                if lines[k].starts_with("|||||||") { part = 1; continue }
+                if lines[k].starts_with("=======") && part < 2 { part = 2; continue }
+                if part == 0 { add_line(mut c.ours, mut a, lines[k]) } else if part == 2 { add_line(mut c.theirs, mut b, lines[k]) }
+            }
+            now.clash = .Some(out.clashes.len())
+            out.clashes.push(move c)
+            out.parts.push(std.mem.replace(mut now, Stretch {}))
+            i = e + 1
+            continue
+        }
+        add_line(mut now.text, mut now.any, lines[i])
+        i += 1
+    }
+    if now.any { out.parts.push(move now) }
+    move out
+}
+
+/// The line that closes the marks opened on line `at`.
+priv fn clash_end(lines: [str], at: u64) -> Option<u64> {
+    let half = false
+    for k in at + 1..lines.len() {
+        if lines[k].starts_with("<<<<<<<") { return .None }
+        if lines[k].starts_with("=======") { half = true }
+        if lines[k].starts_with(">>>>>>>") { return if half { .Some(k) } else { .None } }
+    }
+    .None
+}
+
+priv fn picked_side(picks: [KeptSide], i: u64) -> KeptSide { if i < picks.len() { picks[i] } else { .Open } }
+
+/// How many places still wait for a choice.
+pub fn Conflicted.left(c: Conflicted, picks: [KeptSide]) -> u64 {
+    let n: u64 = 0
+    for i in 0..c.clashes.len() { if picked_side(picks, i) is .Open { n += 1 } }
+    n
+}
+
+/// The file with every choice made, ready to be written. It has no answer while one is open.
+pub fn Conflicted.settled(c: Conflicted, picks: [KeptSide]) -> Option<str> {
+    if c.left(picks) > 0 { return .None }
+    let out = ""
+    let any = false
+    for p in c.parts {
+        if p.any { add_line(mut out, mut any, p.text) }
+        if p.clash is .Some(i) {
+            let at = picked_side(picks, i)
+            let x: view Clash = c.clashes[i]
+            if at is .Ours | .Both && x.ours != "" { add_line(mut out, mut any, x.ours) }
+            if at is .Theirs | .Both && x.theirs != "" { add_line(mut out, mut any, x.theirs) }
+        }
+    }
+    .Some(move out)
+}
+
+@derive(Copy, Eq, Show)
+pub enum ConflictEvent {
+    /// Keep that side of clash `i`. `.Open` takes the choice back.
+    Pick { i: u64, side: KeptSide }
+    /// Every choice is made and the reader is done with the file.
+    Done
+}
+
+/// Every place where two branches clash in a file: both sides under each other, and a choice for
+/// each. What was chosen stands alone, with the way back. Once none is open the file can be marked
+/// as settled; [[Conflicted.settled]] is what to write.
+pub fn conflict_view<Msg>(mut v: Page<Msg>, key: str, c: Conflicted, picks: [KeptSide], send: |ConflictEvent| -> Msg) {
+    let look = v.look
+    let left = c.left(picks)
+    let n = c.clashes.len()
+    let width = v.room
+    raw_col(mut v, key, ui.Box { gap: LG }) { mut v =>
+        raw_row(mut v, "head", ui.Box { h: .Fixed(look.metrics().control), gap: MD, align: .Center }) { mut v =>
+            draw_file(mut v, "icon", c.path, ICON_MD, look)
+            cut_line(mut v, "path", c.path, .Body, .Semibold, look.ink(), width * 0.5, look)
+            raw_space(mut v)
+            draw_text(mut v, "left", if n == 0 { "No conflicts" } else if left == 0 { "All settled" } else { "${left} of ${n} left" }, .Caption, .Normal, look.muted(), look)
+            if n > 0 { button(mut v, "done", "Mark as resolved", .None, ButtonSpec { kind: .Primary, disabled: left > 0 }, send(.Done)) }
+        }
+        for i in 0..n { raw_col_at(mut v, "clash", i, ui.Box {}) { mut v => clash_face(mut v, c, i, picked_side(picks, i), send) } }
+    }
+}
+
+/// A button of clash `i` in a [[conflict_view]]: "ours", "theirs", "both" or "back".
+pub fn conflict_button(view_: Id, i: u64, name: str) -> Id { view_.child("clash").index(i).child("card").child("head").child(name).child("hit") }
+pub fn conflict_done(view_: Id) -> Id { view_.child("head").child("done").child("hit") }
+
+priv fn clash_face<Msg>(mut v: Page<Msg>, c: Conflicted, i: u64, at: KeptSide, send: |ConflictEvent| -> Msg) {
+    let x: view Clash = c.clashes[i]
+    let tongue = tongue_of(c.path)
+    tray(mut v, "card", MD, MD) { mut v =>
+        let up = v.look
+        raw_row(mut v, "head", ui.Box { h: .Fixed(up.metrics().control), gap: SM, align: .Center, pad: ui.Insets { left: XS, ..ui.Insets.zero() } }) { mut v =>
+            draw_text(mut v, "line", "Line ${x.line}", .Caption, .Normal, up.muted(), up)
+            raw_space(mut v)
+            if at is .Open {
+                button(mut v, "both", "Keep both", .None, ButtonSpec { kind: .Ghost }, send(.Pick { i, side: .Both }))
+                button(mut v, "ours", "Keep ours", .None, ButtonSpec {}, send(.Pick { i, side: .Ours }))
+                button(mut v, "theirs", "Keep theirs", .None, ButtonSpec {}, send(.Pick { i, side: .Theirs }))
+            } else { button(mut v, "back", "Undo", .Some(.Undo), ButtonSpec { kind: .Ghost }, send(.Pick { i, side: .Open })) }
+        }
+        if at is .Open | .Ours | .Both { clash_side(mut v, "a", if at is .Open { "Ours" } else { "Kept from ours" }, x.our_name, x.ours, .Blue, tongue, up) }
+        if at is .Open | .Theirs | .Both { clash_side(mut v, "b", if at is .Open { "Theirs" } else { "Kept from theirs" }, x.their_name, x.theirs, .Purple, tongue, up) }
+    }
+}
+
+priv fn clash_side<Msg>(mut v: Page<Msg>, key: str, whose: str, name: str, text: str, hue: Hue, tongue: Tongue, up: Look) {
+    let width = v.room
+    let line: f32 = up.type_pt(.Caption) + XS
+    let st = raw_style(mut v, ui.Style { bg: .Some(up.tint(.Field)), radius: R_MD, clip_children: true })
+    raw_col(mut v, key, ui.Box { gap: XS, style: st, pad: ui.Insets.xy(LG, MD) }) { mut v =>
+        raw_row(mut v, "who", ui.Box { h: .Fixed(line_pt(.Caption)), gap: SM, align: .Center }) { mut v =>
+            draw_dot(mut v, "dot", MD, hue.mark(up))
+            draw_text(mut v, "t", whose, .Caption, .Semibold, up.ink(), up)
+            if name != whose { cut_line(mut v, "name", name, .Caption, .Normal, up.muted(), width * 0.5, up) }
+        }
+        if text == "" { draw_text(mut v, "none", "These lines are removed", .Caption, .Normal, up.muted(), up) } else {
+            let set = set_code(mut v, text, false, width, up)
+            draw_code_lines(mut v, set, line, tongue, up)
+        }
+    }
+}

@@ -1,0 +1,88 @@
+/// Finding things in a list, and asking before some of them go for good.
+namespace ichor
+
+/// One way to narrow a list: "App", with the apps as options.
+@derive(Eq)
+pub struct Filter { name: str, options: Vec<str>, chosen: Option<u64> = .None }
+
+/// What a [[filter_bar]] holds. Pass every event to `apply`.
+@derive(Eq)
+pub struct Filters {
+    find: str = ""
+    list: Vec<Filter> = []
+    /// The one whose options are open, and the state of that list.
+    at: u64 = 0
+    menu: Popup = Popup {}
+}
+
+@derive(Eq)
+pub enum FilterEvent { Find { text: str }, Open { i: u64 }, Menu { ev: RowEvent }, Clear }
+
+pub fn Filters.apply(mut f: Filters, ev: FilterEvent) {
+    match ev {
+        .Find { text } => f.find = text.clone()
+        .Clear => { f.find = ""; f.menu = Popup {}; for i in 0..f.list.len() { f.list[i].chosen = .None } }
+        .Open { i } => { let shut = f.at == i && f.menu.open; f.at = i; f.menu = Popup { open: !shut } }
+        .Menu { ev } => match ev {
+            // The first row takes the filter off.
+            .Pick { i: k } => { f.list[f.at].chosen = if k == 0 { .None } else { .Some(k - 1) }; f.menu = Popup {} }
+            .Popup { ev } => f.menu.apply(ev)
+        }
+    }
+}
+
+pub fn Filters.busy(f: Filters) -> bool {
+    if f.find != "" { return true }
+    for i in f.list { if i.chosen is .Some(_) { return true } }
+    false
+}
+
+/// A search with filters beside it. `count` is how many they let through, shown while any is on.
+pub fn filter_bar<Msg>(mut v: Page<Msg>, key: str, f: Filters, what: str, count: u64, send: |move FilterEvent| -> Msg) {
+    let look = v.look
+    raw_row(mut v, key, ui.Box { gap: SM, align: .Center }) { mut v =>
+        raw_col(mut v, "find", ui.Box {}) { mut v => input_search(mut v, "field", what, .Search, "Search ${what}", f.find, { move t => send(.Find { text: move t }) }) }
+        if f.busy() {
+            draw_text(mut v, "n", if count == 0 { "Nothing found" } else { "${count} found" }, .Caption, .Normal, look.muted(), look)
+            button(mut v, "clear", "Clear", .None, ButtonSpec { kind: .Ghost }, send(.Clear))
+        }
+        for i in 0..f.list.len() {
+            raw_stack(mut v, "f-${i}", ui.Box { w: .Hug, h: .Fixed(look.metrics().control) }) { mut v =>
+                let open = f.menu.open && f.at == i
+                let one: view Filter = f.list[i]
+                menu_button(mut v, "button", if one.chosen is .Some(k) { one.options[k] } else { one.name }, .None, open, look, send(.Open { i }))
+                let grow = opening(mut v, "grow", open)
+                if open { filter_options(mut v, one, f.menu, grow, look, send) }
+            }
+        }
+    }
+}
+
+priv fn filter_options<Msg>(mut v: Page<Msg>, f: Filter, p: Popup, grow: f32, look: Look, send: |move FilterEvent| -> Msg) {
+    let up = look.float()
+    let items: Vec<MenuItem> = [MenuItem { label: "Any" }]
+    for o in f.options { items.push(MenuItem { label: o.clone() }) }
+    let on = match f.chosen { .Some(k) => k + 1, .None => 0 }
+    panel(mut v, .Bottom, look.metrics().control, Span.Sm.pt(), grow, up) { mut v =>
+        raw_key(mut v, .Escape, ui.Mods {}, send(.Menu { ev: .Popup { ev: .Close } }))
+        menu_rows(mut v, "menu", items, found(items, ""), p, ListLook { width: Span.Sm.pt(), eager: false }, "", up, { k => k == on }, { move ev => send(.Menu { ev: move ev }) })
+    }
+}
+
+/// The button of filter `i`, and a row of its open list. Row 0 takes the filter off.
+pub fn filter_id(id: Id, i: u64) -> Id { id.child("f-${i}").child("button").child("hit") }
+pub fn filter_option(id: Id, i: u64, row: u64) -> Id { id.child("f-${i}").child("drop").child("float").child("panel").child("menu").child("rows").index(row).child("hit") }
+
+/// The question before something is deleted for good. `lost` says what goes and what stays. Give
+/// [[confirm_cancel]] the focus when it opens, so that a stray Enter deletes nothing.
+pub fn confirm_delete<Msg: std.Clone>(mut v: Page<Msg>, key: str, open: bool, title: str, lost: str, label: str, move close: Msg, move go: Msg) {
+    dialog(mut v, key, open, title, lost, close.clone()) { mut v =>
+        button(mut v, "cancel", "Cancel", .None, ButtonSpec {}, close.clone())
+        button(mut v, "go", label, .None, ButtonSpec { kind: .Danger }, go.clone())
+    }
+}
+
+/// The two answers of a [[confirm_delete]] that the app draws at the root of its page.
+pub fn confirm_cancel(key: str) -> Id { answers(key).child("cancel").child("hit") }
+pub fn confirm_go(key: str) -> Id { answers(key).child("go").child("hit") }
+priv fn answers(key: str) -> Id { root().child(key).child("centre").child("float").child("panel").child("actions") }

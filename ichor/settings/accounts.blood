@@ -1,0 +1,343 @@
+/// Who the reader is to the companies whose assistants they use, and the keys to a workspace.
+namespace ichor
+
+/// How an account stands.
+@derive(Eq)
+pub enum Signed {
+    In
+    /// The browser is asking.
+    Waiting
+    /// The browser asks for this code.
+    Code { code: str }
+    Out
+    Expired
+    Broke
+    Limited { until: str }
+    Failed { why: str }
+    /// It belongs to another machine.
+    Remote { on: str }
+}
+
+/// An account, how it stands and how much of its plan is left.
+@derive(Eq)
+pub struct Account {
+    mark: Project
+    name: str
+    at: Signed = .In
+    list: Vec<Allowance> = []
+    /// New sessions use it.
+    chosen: bool = false
+    /// Its new name, while it is being changed.
+    draft: Option<str> = .None
+}
+
+@derive(Eq)
+pub enum AccountEvent { SignIn, Cancel, Choose, More, Type { text: str }, Save }
+
+fn Account.tone(a: Account) -> Tone {
+    match a.at { .In => .Done, .Waiting | .Code { .. } => .Working, .Out | .Remote { .. } => .Stopped, .Expired | .Broke | .Limited { .. } => .Warning, .Failed { .. } => .Error }
+}
+
+fn Account.said(a: Account) -> str {
+    match a.at {
+        .In => "Signed in"
+        .Waiting => "Waiting for the browser"
+        .Code { code } => "Type ${code} in the browser"
+        .Out => "Signed out"
+        .Expired => "Signed out after a while"
+        .Broke => "Out of credit"
+        .Limited { until } => "Limited until ${until}"
+        .Failed { why } => why.clone()
+        .Remote { on } => "Managed on ${on}"
+    }
+}
+
+priv fn account_act(a: Account) -> Vec<ItemAct> {
+    match a.at {
+        .In => if a.chosen { [] } else { [ItemAct { label: "Use for new sessions" }] }
+        .Waiting | .Code { .. } => [ItemAct { label: "Cancel" }]
+        .Out | .Expired => [ItemAct { label: "Sign in" }]
+        .Failed { .. } => [ItemAct { label: "Try again", icon: .Some(.Refresh) }]
+        _ => []
+    }
+}
+
+/// An account in the settings: how it stands, the windows of its plan, and the one thing to do.
+pub fn account_row<Msg: std.Clone>(mut v: Page<Msg>, key: str, a: Account, send: |move AccountEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    if a.draft is .Some(name) {
+        raw_row(mut v, key, ui.Box { h: .Fixed(44.0), gap: MD, align: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+            draw_project(mut v, "mark", a.mark, .Md, look)
+            raw_col(mut v, "name", ui.Box {}) { mut v => entry(mut v, "box", "Name", "Name", name, EntrySpec {}, look, { move t => send(.Type { text: move t }) }) }
+            button(mut v, "cancel", "Cancel", .None, ButtonSpec { kind: .Ghost }, send(.Cancel))
+            button_keys(mut v, "save", "Save", .None, "enter", ButtonSpec { kind: .Primary, disabled: name == "" }, send(.Save))
+        }
+        return
+    }
+    let waits = a.at is .Waiting | .Code { .. }
+    let again = a.at is .In
+    raw_col(mut v, key, ui.Box { pad: ui.Insets { bottom: if a.list.len() > 0 { MD } else { 0.0 }, ..ui.Insets.zero() } }) { mut v =>
+        let it = Item { label: a.name.clone(), word: if a.chosen { "New sessions" } else { "" }, note: a.said(), tone: .Some(a.tone()), mark: .Some(a.mark.clone()) }
+        item_row(mut v, "row", it, account_act(a), ItemSpec { more: !waits }, { ev => match ev { .More => send(.More), _ => if waits { send(.Cancel) } else if again { send(.Choose) } else { send(.SignIn) } } })
+        if a.list.len() > 0 {
+            let side = MD + 24.0 + MD
+            let n = a.list.len().to_f32()
+            let each = (width - side - MD - XL * (n - 1.0)) / n
+            raw_row(mut v, "windows", ui.Box { gap: XL, pad: ui.Insets { left: side, right: MD, ..ui.Insets.zero() } }) { mut v =>
+                for i in 0..a.list.len() { raw_col_ix(mut v, i, ui.Box { w: .Fixed(each) }) { mut v => raw_within(mut v, each) { mut v => allowance(mut v, "a", a.list[i]) } } }
+            }
+        }
+    }
+}
+
+/// An account as a chip: its ring says how much is used, and words only what matters most.
+pub fn account_chip<Msg>(mut v: Page<Msg>, key: str, a: Account) {
+    let look = v.look
+    let p = Plan { mark: a.mark.clone(), list: a.list.clone() }
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Fill)), radius: R_SM })
+    raw_row(mut v, key, ui.Box { w: .Hug, h: .Fixed(36.0), gap: SM, align: .Center, style: st, pad: ui.Insets { left: XS, right: MD, ..ui.Insets.zero() } }) { mut v =>
+        if a.list.len() > 0 { quota_ring(mut v, "ring", p) } else { icon_room(mut v, a.mark, look) }
+        draw_text(mut v, "name", a.name, .Body, .Semibold, look.ink(), look)
+        if p.worst() is .Some(i) {
+            let w: view Allowance = a.list[i]
+            if a.at is .In { draw_text(mut v, "used", percent(w.used ?? 0.0), .Caption, .Normal, look.muted(), look) }
+            if w.going() is .Ahead { draw_text(mut v, "pace", "Ahead of pace", .Caption, .Normal, look.muted(), look) }
+        }
+        if !(a.at is .In) {
+            tone_mark(mut v, "tone", a.tone(), ICON_SM, look)
+            draw_text(mut v, "said", a.said(), .Caption, .Normal, look.muted(), look)
+        }
+    }
+}
+
+priv fn icon_room<Msg>(mut v: Page<Msg>, mark: Project, look: Look) {
+    raw_row(mut v, "mark", ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(LINE_H, LINE_H) }) { mut v => draw_project(mut v, "m", mark, .Sm, look) }
+}
+
+/// How far the reader is with a new account.
+@derive(Eq)
+pub enum Adding {
+    Choose
+    /// What to do first, a sentence for each step.
+    Steps { list: Vec<str> }
+    Browser
+    Code { wrong: str }
+    Key { wrong: str }
+    Checking
+    Done
+}
+
+/// The state of [[add_account]]. The app moves `at` on as the provider answers.
+pub struct NewAccount { who: u64 = 0, at: Adding = .Choose, code: str = "", secret: Writing = Writing {}, shown: bool = false }
+
+@derive(Eq)
+pub enum AddEvent { Who { i: u64 }, SignIn, Type { text: str }, Write { ev: Stroke }, Show, Paste, Check, GetKey, Cancel, Done }
+
+/// What the part can do alone. `.Who`, `.SignIn`, `.Check`, `.Paste` and `.GetKey` are the app's.
+pub fn NewAccount.apply(mut n: NewAccount, ev: AddEvent) {
+    match ev {
+        .Who { i } => n.who = i
+        .Type { text } => n.code = text.clone()
+        .Write { ev } => n.secret.apply(ev)
+        .Show => n.shown = !n.shown
+        .Cancel | .Done => n = NewAccount {}
+        _ => {}
+    }
+}
+
+/// Adds an account in place: pick who, then what that one asks for, on one line where it can be.
+pub fn add_account<Msg>(mut v: Page<Msg>, key: str, whose: [Project], n: NewAccount, send: |move AddEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    raw_col(mut v, key, ui.Box { gap: MD }) { mut v =>
+        if n.at is .Choose {
+            raw_row(mut v, "who", ui.Box { gap: SM, align: .Center }) { mut v =>
+                for i in 0..whose.len() { mark_button(mut v, "p-${i}", whose[i], look, send(.Who { i })) }
+                button(mut v, "cancel", "Cancel", .None, ButtonSpec { kind: .Ghost }, send(.Cancel))
+            }
+            return
+        }
+        raw_row(mut v, "line", ui.Box { gap: MD, align: .Center, h: .Fixed(LINE_H) }) { mut v =>
+            if n.who < whose.len() {
+                draw_project(mut v, "mark", whose[n.who], .Sm, look)
+                draw_text(mut v, "name", whose[n.who].name, .Body, .Semibold, look.ink(), look)
+            }
+            match n.at {
+                .Browser | .Checking => {
+                    tone_mark(mut v, "m", .Working, 14.0, look)
+                    draw_text(mut v, "said", if n.at is .Browser { "Waiting for the browser" } else { "Checking the key" }, .Body, .Normal, look.muted(), look)
+                    button(mut v, "cancel", "Cancel", .None, ButtonSpec { kind: .Ghost }, send(.Cancel))
+                }
+                .Done => {
+                    tone_mark(mut v, "m", .Done, 14.0, look)
+                    draw_text(mut v, "said", "Key accepted", .Body, .Normal, look.muted(), look)
+                    button(mut v, "done", "Done", .None, ButtonSpec {}, send(.Done))
+                }
+                _ => {}
+            }
+        }
+        match n.at {
+            .Steps { list } => {
+                raw_col(mut v, "steps", ui.Box { gap: XS }) { mut v =>
+                    for i in 0..list.len() {
+                        raw_row_ix(mut v, i, ui.Box { gap: SM }) { mut v =>
+                            draw_text(mut v, "n", "${i + 1}.", .Body, .Normal, look.muted(), look)
+                            draw_lines(mut v, "t", list[i], .Body, look.muted(), width - XXL, look)
+                        }
+                    }
+                }
+                raw_row(mut v, "acts", ui.Box { w: .Hug, gap: SM }) { mut v =>
+                    button(mut v, "in", "Sign in", .None, ButtonSpec { kind: .Primary }, send(.SignIn))
+                    button(mut v, "cancel", "Cancel", .None, ButtonSpec { kind: .Ghost }, send(.Cancel))
+                }
+            }
+            .Code { wrong } => {
+                raw_row(mut v, "ask", ui.Box { gap: SM, align: .Center }) { mut v =>
+                    raw_col(mut v, "code", ui.Box {}) { mut v => entry(mut v, "box", "Code", "Code from the browser", n.code, EntrySpec { bad: wrong != "" }, look, { move t => send(.Type { text: move t }) }) }
+                    button(mut v, "enter", "Enter", .None, ButtonSpec { kind: .Primary, disabled: n.code == "" }, send(.Check))
+                    button(mut v, "cancel", "Cancel", .None, ButtonSpec { kind: .Ghost }, send(.Cancel))
+                }
+                if wrong != "" { trouble_line(mut v, "wrong", .Error, wrong, look) }
+            }
+            .Key { wrong } => {
+                input_secret(mut v, "secret", "API key", "Paste the key", n.secret, n.shown, if wrong != "" { .Error { text: wrong.clone() } } else { .None }, send(.Show), { move ev => send(.Write { ev: move ev }) })
+                raw_row(mut v, "acts", ui.Box { gap: SM }) { mut v =>
+                    button(mut v, "check", "Check key", .None, ButtonSpec { kind: .Primary, disabled: n.secret.text == "" }, send(.Check))
+                    button(mut v, "paste", "Paste", .None, ButtonSpec {}, send(.Paste))
+                    button(mut v, "get", "Get a key", .Some(.Open), ButtonSpec { kind: .Ghost }, send(.GetKey))
+                    button(mut v, "cancel", "Cancel", .None, ButtonSpec { kind: .Ghost }, send(.Cancel))
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A button with a badge on it, for picking who.
+priv fn mark_button<Msg>(mut v: Page<Msg>, key: str, p: Project, look: Look, move msg: Msg) {
+    let w = words_w(mut v, p.name, .Body, .Semibold, look) + XXL + MD * 2.0 + XS
+    raw_stack(mut v, key, ui.Box.fixed(w, LINE_H)) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        surface(mut v, w, LINE_H, look.metrics().radius, if warm { look.tint(.Well) } else { look.tint(.Fill) }, look.tint(.Press))
+        hit(mut v, p.name, look.metrics().radius, move msg)
+        raw_row(mut v, "face", ui.Box { h: .Fill, gap: SM, align: .Center, justify: .Center }) { mut v =>
+            raw_decorative(mut v)
+            draw_project(mut v, "m", p, .Sm, look)
+            draw_text(mut v, "t", p.name, .Body, .Semibold, look.ink(), look)
+        }
+    }
+}
+
+/// Who is signed in, and a list that opens over them: their accounts, the settings, the way out.
+/// `items` are the rows, `chosen` the account in use.
+pub fn account_menu<Msg>(mut v: Page<Msg>, key: str, who: Person, detail: str, items: [MenuItem], chosen: u64, p: Popup, send: |move RowEvent| -> Msg) {
+    let look = v.look
+    raw_stack(mut v, key, ui.Box { h: .Fixed(40.0) }) { mut v =>
+        person_row(mut v, "who", who, detail, send(.Popup { ev: .Toggle }))
+        let grow = opening(mut v, "grow", p.open)
+        if p.open {
+            let up = look.float()
+            let rows = found(items, "")
+            panel(mut v, .Top, 40.0, Span.Sm.pt(), grow, up) { mut v =>
+                raw_key(mut v, .Escape, ui.Mods {}, send(.Popup { ev: .Close }))
+                menu_rows(mut v, "menu", items, rows, p, ListLook { width: Span.Sm.pt(), eager: false }, "", up, { i => i == chosen }, send)
+            }
+        }
+    }
+}
+
+/// A key that lets the reader into a workspace, kept by one of their devices.
+@derive(Eq)
+pub struct Passkey { name: str, added: str, here: bool = false, at: Keeping = .Kept }
+
+@derive(Copy, Eq, Show)
+pub enum Keeping { Kept, Removing, Stuck }
+
+@derive(Copy, Eq)
+pub enum PasskeyEvent { Add, Recover, Remove { i: u64 } }
+
+/// The passkeys of a workspace. `trouble` says why they could not be read.
+pub fn passkeys<Msg>(mut v: Page<Msg>, key: str, list: [Passkey], trouble: str, send: |PasskeyEvent| -> Msg) {
+    let look = v.look
+    raw_col(mut v, key, ui.Box { gap: XS }) { mut v =>
+        raw_row(mut v, "head", ui.Box { h: .Fixed(LINE_H), gap: SM, align: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+            draw_text(mut v, "t", "Passkeys", .Body, .Semibold, look.ink(), look)
+            raw_space(mut v)
+            button(mut v, "recover", "Recover access", .None, ButtonSpec { kind: .Ghost }, send(.Recover))
+            button(mut v, "add", "Add", .Some(.Add), ButtonSpec {}, send(.Add))
+        }
+        if trouble != "" { raw_row(mut v, "bad", ui.Box { pad: ui.Insets.xy(MD, 0.0) }) { mut v => trouble_line(mut v, "why", .Error, trouble, look) } }
+        else if list.len() == 0 { raw_row(mut v, "none", ui.Box { pad: ui.Insets.xy(MD, 0.0) }) { mut v => draw_text(mut v, "t", "No passkeys for this workspace yet.", .Body, .Normal, look.muted(), look) } }
+        for i in 0..list.len() {
+            let k: view Passkey = list[i]
+            let it = Item { label: k.name.clone(), icon: .Some(.Key), note: if k.at is .Stuck { "It could not be removed. Try again." } else { "Added ${k.added}" }, tone: if k.at is .Stuck { .Some(.Error) } else { .None }
+                end: if k.here { "In use" } else if k.at is .Removing { "Removing" } else { "" }, end_tone: if k.here { .Some(.Done) } else if k.at is .Removing { .Some(.Working) } else { .None } }
+            let acts: Vec<ItemAct> = if k.here || k.at is .Removing { [] } else { [ItemAct { label: "Remove", icon: .Some(.Delete), quiet: true }] }
+            raw_col_ix(mut v, i, ui.Box {}) { mut v => item_row(mut v, "row", it, acts, ItemSpec {}, { _ => send(.Remove { i }) }) }
+        }
+    }
+}
+
+/// Where the making of a workspace's key stands.
+@derive(Eq)
+pub enum KeyStep {
+    Make
+    /// This device cannot keep one.
+    Cannot
+    Confirming
+    /// The groups of the key that brings access back, shown once.
+    Show { groups: Vec<str>, copied: bool }
+    /// The reader types the last group, to prove they kept it.
+    Last { text: str, wrong: bool }
+}
+
+@derive(Eq)
+pub enum KeyEvent { Make, Later, Copy, Saved, Type { text: str }, Back, Finish }
+
+/// The card that makes a workspace's key and shows, once, the way back in.
+pub fn passkey_card<Msg>(mut v: Page<Msg>, key: str, place: str, at: KeyStep, send: |move KeyEvent| -> Msg) {
+    tray(mut v, key, XL, MD) { mut v =>
+        let look = v.look
+        let width = v.room
+        let title = match at { .Show { .. } => "Save your recovery key", .Last { .. } => "Type the last group of the key", _ => "Make your passkey" }
+        draw_text(mut v, "t", title, .Body, .Semibold, look.ink(), look)
+        match at {
+            .Make => draw_lines(mut v, "d", "It signs every change to who can open ${place}. Your system asks you to confirm twice.", .Body, look.muted(), width, look)
+            .Cannot => trouble_line(mut v, "d", .Error, "This device cannot keep passkeys. Use one with a screen lock.", look)
+            .Confirming => raw_row(mut v, "d", ui.Box { gap: SM, align: .Center }) { mut v => tone_mark(mut v, "m", .Working, 14.0, look); draw_text(mut v, "t", "Waiting for you to confirm", .Body, .Normal, look.muted(), look) }
+            .Show { groups, .. } => {
+                draw_lines(mut v, "d", "You see it only once. Keep it somewhere safe: it is the way back in if you lose your passkey.", .Body, look.muted(), width, look)
+                recovery_groups(mut v, groups, width, look)
+            }
+            .Last { text, wrong } => {
+                raw_col(mut v, "last", ui.Box { w: .Fixed(Span.Xs.pt()) }) { mut v => entry(mut v, "box", "Last group", "Five letters", text, EntrySpec { bad: wrong }, look, { move t => send(.Type { text: move t }) }) }
+                if wrong { trouble_line(mut v, "bad", .Error, "It does not match. Look at the key you saved.", look) }
+            }
+        }
+        raw_row(mut v, "acts", ui.Box { gap: SM, justify: .End }) { mut v =>
+            match at {
+                .Make => { button(mut v, "later", "Later", .None, ButtonSpec {}, send(.Later)); button(mut v, "make", "Make the key", .None, ButtonSpec { kind: .Primary }, send(.Make)) }
+                .Cannot | .Confirming => button(mut v, "later", if at is .Cannot { "Later" } else { "Cancel" }, .None, ButtonSpec {}, send(.Later))
+                .Show { copied, .. } => { button(mut v, "copy", if copied { "Copied" } else { "Copy" }, .None, ButtonSpec {}, send(.Copy)); button(mut v, "saved", "I saved it", .None, ButtonSpec { kind: .Primary }, send(.Saved)) }
+                .Last { text, .. } => { button(mut v, "back", "Back", .None, ButtonSpec {}, send(.Back)); button(mut v, "done", "Done", .None, ButtonSpec { kind: .Primary, disabled: text == "" }, send(.Finish)) }
+            }
+        }
+    }
+}
+
+/// Four groups to a line, each in a well of its own, so the eye keeps its place.
+priv fn recovery_groups<Msg>(mut v: Page<Msg>, groups: [str], width: f32, look: Look) {
+    let each = (width - MD * 3.0) / 4.0
+    let well = raw_style(mut v, ui.Style { bg: .Some(look.field()), radius: R_SM })
+    let ink = raw_style(mut v, ui.Style { font: look.mono(), color: .Some(look.ink()) })
+    raw_col(mut v, "groups", ui.Box { gap: MD }) { mut v =>
+        for r in 0..(groups.len() + 3) / 4 {
+            raw_row_ix(mut v, r, ui.Box { gap: MD }) { mut v =>
+                for k in r * 4..std.num.min<u64>(r * 4 + 4, groups.len()) {
+                    raw_row_ix(mut v, k, ui.Box { style: well, align: .Center, justify: .Center, ..ui.Box.fixed(each, 24.0) }) { mut v => raw_text_box(mut v, "t", groups[k], .Hug, .Hug, ink) }
+                }
+            }
+        }
+    }
+}

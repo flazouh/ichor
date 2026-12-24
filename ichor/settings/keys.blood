@@ -1,0 +1,277 @@
+/// Shortcuts: hearing one, looking them up, changing them and bringing them from another app.
+namespace ichor
+
+/// The words of a key that was pressed, such as "mod+shift+p", "" for one that has no name.
+priv fn combo_of(key: ui.KeyIn, m: ui.Mods) -> str {
+    let name = match key {
+        .Tab => "tab", .Enter => "enter", .Escape => "esc", .Backspace | .Delete => "del", .Space => "space"
+        .Home => "home", .End => "end", .PageUp => "pgup", .PageDown => "pgdn"
+        .Left => "left", .Right => "right", .Up => "up", .Down => "down"
+        .F { n } => "f${n}"
+        .Char { ch } => if ch > 32u32 && ch < 127u32 {
+            let b = std.bytes.Bytes.with_capacity(1)
+            b.push_byte(ch.to_f64().to_u8())
+            lower(std.text.from_utf8_lossy(b.view_of()))
+        } else { "" }
+        _ => ""
+    }
+    if name == "" { return "" }
+    "${held_words(m)}${name}"
+}
+
+/// The words of the keys that are held, each with its "+".
+priv fn held_words(m: ui.Mods) -> str { "${if m.ctrl { "ctrl+" } else { "" }}${if m.opt { "alt+" } else { "" }}${if m.shift { "shift+" } else { "" }}${if m.cmd { "mod+" } else { "" }}" }
+
+/// A shortcut that is being set. `on` holds it once set, and `takes` who else uses it.
+@derive(Eq)
+pub struct KeyHearing { on: str = "", hearing: bool = false, held: str = "", takes: str = "", plain: bool = false }
+
+@derive(Eq)
+pub enum HearEvent { Start, Held { keys: str }, Heard { combo: str }, Clear, Stop }
+
+pub fn KeyHearing.apply(mut k: KeyHearing, ev: HearEvent) {
+    match ev {
+        .Start => { k.hearing = true; k.held = ""; k.plain = false }
+        .Held { keys } => k.held = keys.clone()
+        // A letter alone would be typed all day.
+        .Heard { combo } => if combo.contains("+") || combo.len() > 1 { k.on = combo.clone(); k.hearing = false; k.held = ""; k.plain = false } else { k.plain = true; k.held = "" }
+        .Clear => k = KeyHearing {}
+        .Stop => { k.hearing = false; k.held = ""; k.plain = false }
+    }
+}
+
+/// Hears the next shortcut that is pressed. Escape keeps the one before and Delete clears it.
+pub fn key_recorder<Msg>(mut v: Page<Msg>, key: str, label: str, k: KeyHearing, send: |move HearEvent| -> Msg) {
+    let look = v.look
+    let w = Span.Sm.pt()
+    raw_col(mut v, key, ui.Box { gap: SM }) { mut v =>
+        raw_stack(mut v, "box", ui.Box.fixed(w, LINE_H)) { mut v =>
+            let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+            let fill = raw_style(mut v, ui.Style { bg: .Some(if warm || k.hearing { look.field_hot() } else { look.field() }), radius: look.metrics().radius, transition: .Curve(FAST.enter) })
+            raw_rect(mut v, "fill", ui.Box { h: .Fill, style: fill })
+            hit(mut v, label, look.metrics().radius, send(if k.hearing { .Stop } else { .Start }))
+            raw_describe(mut v, 0, if k.hearing { "Press a shortcut" } else if k.on == "" { "Not set" } else { k.on.clone() })
+            if k.hearing { hear(mut v, send) }
+            raw_row(mut v, "face", ui.Box { h: .Fill, gap: SM, align: .Center, pad: ui.Insets { left: MD, right: XXS, ..ui.Insets.zero() } }) { mut v =>
+                raw_decorative(mut v)
+                draw_icon(mut v, "i", .Keyboard, ICON_MD, if k.hearing { look.accent_ink() } else { look.muted() })
+                if k.hearing && k.held != "" { keys(mut v, "held", k.held[0..k.held.len() - 1]) }
+                else if k.hearing { draw_text(mut v, "t", "Press a shortcut", .Body, .Normal, look.muted(), look) }
+                else if k.on == "" { draw_text(mut v, "t", "Not set", .Body, .Normal, look.muted(), look) }
+                else { keys(mut v, "keys", k.on) }
+            }
+            if k.on != "" && !k.hearing {
+                raw_row(mut v, "end", ui.Box { h: .Fill, justify: .End, align: .Center, pad: ui.Insets { right: XXS, ..ui.Insets.zero() } }) { mut v => draw_cross(mut v, "clear", "Clear ${label}", 24.0, send(.Clear)) }
+            }
+        }
+        if k.plain { trouble_line(mut v, "note", .Warning, "Hold another key with it.", look) }
+        else if k.hearing { draw_text(mut v, "note", "Esc keeps the one before, Delete clears it.", .Caption, .Normal, look.muted(), look) }
+        else if k.takes != "" { trouble_line(mut v, "note", .Warning, "${k.takes} uses it too.", look) }
+    }
+}
+
+/// Where a [[key_recorder]] hears keys, for `Cmds.focus` when it starts.
+pub fn key_recorder_id(id: Id) -> Id { id.child("box").child("hit") }
+
+priv fn hear<Msg>(mut v: Page<Msg>, send: |move HearEvent| -> Msg) {
+    raw_on_input(mut v) { move e =>
+        match e.kind {
+            .Key { key, .. } => {
+                let bare = !e.mods.cmd && !e.mods.ctrl && !e.mods.opt && !e.mods.shift
+                if key is .Tab && bare { return .Pass }
+                if key is .Escape && bare { return .Send(send(.Stop)) }
+                if key is .Backspace | .Delete && bare { return .Send(send(.Clear)) }
+                let combo = combo_of(key, e.mods)
+                if combo == "" { .Pass } else { .Send(send(.Heard { combo })) }
+            }
+            .Mods => .Send(send(.Held { keys: held_words(e.mods) }))
+            _ => .Pass
+        }
+    }
+}
+
+/// A command and the shortcut it has, "" for none.
+@derive(Eq)
+pub struct Binding { label: str, group: str = "", combo: str = "" }
+
+/// The state of [[keymap]].
+pub struct Keymap {
+    list: Vec<Binding> = []
+    find: str = ""
+    /// Look a command up by pressing its shortcut.
+    by: KeyHearing = KeyHearing {}
+    pressing: bool = false
+    /// The command whose shortcut is being changed.
+    at: Option<u64> = .None
+    next: KeyHearing = KeyHearing {}
+    /// The shortcut that was just heard belongs to this one already.
+    clash: Option<u64> = .None
+}
+
+@derive(Eq)
+pub enum KeymapEvent {
+    Find { text: str }
+    ByPress
+    Hear { ev: HearEvent }
+    Edit { i: u64 }
+    Next { ev: HearEvent }
+    /// Move the shortcut here, take it from both, or leave it.
+    Replace
+    Both
+    Leave
+}
+
+pub fn Keymap.shows(k: Keymap, b: Binding) -> bool {
+    if k.pressing { return k.by.on == "" || b.combo == k.by.on }
+    matches(b.label, k.find) || matches(b.group, k.find)
+}
+
+pub fn Keymap.apply(mut k: Keymap, ev: KeymapEvent) {
+    match ev {
+        .Find { text } => k.find = text.clone()
+        .ByPress => { k.pressing = !k.pressing; k.by = KeyHearing { hearing: k.pressing } }
+        .Hear { ev } => { k.by.apply(ev); if ev is .Stop && k.by.on == "" { k.pressing = false } }
+        .Edit { i } => { k.at = .Some(i); k.clash = .None; k.next = KeyHearing { on: k.list[i].combo.clone(), hearing: true } }
+        .Next { ev } => {
+            k.next.apply(ev)
+            let i = k.at ?? return
+            match ev {
+                .Stop => { k.at = .None; k.next = KeyHearing {} }
+                .Clear => { k.list[i].combo = ""; k.at = .None }
+                .Heard { .. } => {
+                    if k.next.hearing { return }
+                    for o in 0..k.list.len() { if o != i && k.list[o].combo == k.next.on { k.clash = .Some(o) } }
+                    if k.clash is .None { k.list[i].combo = k.next.on.clone(); k.at = .None }
+                }
+                _ => {}
+            }
+        }
+        .Replace => {
+            if k.clash is .Some(o) { k.list[o].combo = "" }
+            if k.at is .Some(i) { k.list[i].combo = k.next.on.clone() }
+            k.at = .None
+            k.clash = .None
+        }
+        .Both => {
+            if k.clash is .Some(o) { k.list[o].combo = "" }
+            if k.at is .Some(i) { k.list[i].combo = "" }
+            k.at = .None
+            k.clash = .None
+        }
+        .Leave => { k.at = .None; k.clash = .None }
+    }
+}
+
+/// Every command with its shortcut. Find one by its name, or by pressing the shortcut. A click on a
+/// row hears a new one, and one that is taken asks what to do.
+pub fn keymap<Msg>(mut v: Page<Msg>, key: str, k: Keymap, send: |move KeymapEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    raw_col(mut v, key, ui.Box { gap: SM }) { mut v =>
+        raw_row(mut v, "top", ui.Box { gap: SM, align: .Start }) { mut v =>
+            raw_col(mut v, "find", ui.Box {}) { mut v =>
+                if k.pressing { raw_within(mut v, width - 220.0) { mut v => key_recorder(mut v, "press", "The shortcut to look up", k.by, { move ev => send(.Hear { ev: move ev }) }) } }
+                else { input_search(mut v, "field", "commands", .Search, "Search commands", k.find, { move t => send(.Find { text: move t }) }) }
+            }
+            button(mut v, "way", if k.pressing { "Search by name" } else { "Search by shortcut" }, .Some(if k.pressing { .Search } else { .Keyboard }), ButtonSpec {}, send(.ByPress))
+        }
+        if k.at is .Some(i) && k.clash is .Some(o) { clash_bar(mut v, k.next.on, k.list[o].label, k.list[i].label, send) }
+        let group = ""
+        let any = false
+        for i in 0..k.list.len() {
+            let b: view Binding = k.list[i]
+            if !k.shows(b) { continue }
+            any = true
+            if b.group != group { group = b.group.clone(); raw_col(mut v, "g-${i}", ui.Box { pad: ui.Insets.xy(MD, 0.0) }) { mut v => small_head(mut v, "h", b.group, "", look) } }
+            if k.at == .Some(i) && k.clash is .None {
+                raw_row(mut v, "edit", ui.Box { gap: MD, pad: ui.Insets.xy(MD, XS) }) { mut v =>
+                    raw_row(mut v, "name", ui.Box { h: .Fixed(LINE_H), align: .Center }) { mut v => cut_line(mut v, "t", b.label, .Body, .Normal, look.ink(), width * 0.5, look) }
+                    raw_within(mut v, Span.Sm.pt()) { mut v => key_recorder(mut v, "next", "The shortcut of ${b.label}", k.next, { move ev => send(.Next { ev: move ev }) }) }
+                }
+            } else {
+                raw_col_ix(mut v, i, ui.Box {}) { mut v =>
+                    press_line(mut v, "row", b.label, LINE_H, k.at == .Some(i), 0.0, send(.Edit { i })) { mut v, warm =>
+                        cut_line(mut v, "t", b.label, .Body, .Normal, look.ink(), width * 0.6, look)
+                        raw_space(mut v)
+                        if b.combo != "" { keys(mut v, "k", b.combo) } else { draw_text(mut v, "k", if warm { "Set one" } else { "None" }, .Caption, .Normal, look.muted(), look) }
+                    }
+                }
+            }
+        }
+        if !any { nothing(mut v, "No command matches", look) }
+    }
+}
+
+/// Where a [[keymap]] hears keys: the one looked up, and the one being set.
+pub fn keymap_press(id: Id) -> Id { key_recorder_id(id.child("top").child("find").child("press")) }
+pub fn keymap_next(id: Id) -> Id { key_recorder_id(id.child("edit").child("next")) }
+pub fn keymap_row(id: Id, i: u64) -> Id { id.index(i).child("row").child("hit") }
+
+priv fn clash_bar<Msg>(mut v: Page<Msg>, combo: str, has: str, wants: str, send: |move KeymapEvent| -> Msg) {
+    tray(mut v, "clash", MD, 0.0) { mut v =>
+        let up = v.look
+        let width = v.room
+        raw_row(mut v, "row", ui.Box { gap: MD, align: .Center }) { mut v =>
+            tone_mark(mut v, "m", .Warning, ICON_MD, up)
+            keys(mut v, "k", combo)
+            cut_line(mut v, "t", "${has} has it. Move it to ${wants}?", .Body, .Normal, up.ink(), width - 340.0, up)
+            raw_space(mut v)
+            button(mut v, "leave", "Cancel", .None, ButtonSpec { kind: .Ghost }, send(.Leave))
+            button(mut v, "both", "Turn both off", .None, ButtonSpec {}, send(.Both))
+            button(mut v, "move", "Move it", .None, ButtonSpec { kind: .Primary }, send(.Replace))
+        }
+    }
+}
+
+/// Another app whose shortcuts can be used here. `file` is where they are, "" when not found.
+@derive(Eq)
+pub struct KeySource { name: str, file: str = "" }
+
+@derive(Copy, Eq)
+pub enum KeySourceEvent { Preview { i: u64 }, Choose { i: u64 }, Cancel }
+
+/// The apps on this machine to bring shortcuts from.
+pub fn key_sources<Msg>(mut v: Page<Msg>, key: str, list: [KeySource], send: |KeySourceEvent| -> Msg) {
+    raw_col(mut v, key, ui.Box {}) { mut v =>
+        for i in 0..list.len() {
+            let s: view KeySource = list[i]
+            let acts: Vec<ItemAct> = [ItemAct { label: "Choose a file", quiet: true }]
+            if s.file != "" { acts.push(ItemAct { label: "Preview" }) }
+            raw_col_ix(mut v, i, ui.Box {}) { mut v => item_row(mut v, "row", Item { label: s.name.clone(), word: s.file.clone() }, acts, ItemSpec {}, { ev => send(if ev is .Act { i: 1 } { .Preview { i } } else { .Choose { i } }) }) }
+        }
+        raw_row(mut v, "acts", ui.Box { justify: .End, pad: ui.Insets.xy(MD, SM) }) { mut v => button(mut v, "cancel", "Cancel", .None, ButtonSpec { kind: .Ghost }, send(.Cancel)) }
+    }
+}
+
+/// A shortcut of another app: the command it had there, and the one it goes to here, "" for none.
+@derive(Eq)
+pub struct KeyMove { from: str, combo: str, to: str = "" }
+
+/// What bringing shortcuts over would do, before it is done.
+pub fn key_moves<Msg>(mut v: Page<Msg>, key: str, file: str, list: [KeyMove], move cancel: Msg, move apply: Msg) {
+    let look = v.look
+    let width = v.room
+    let n: u64 = 0
+    for m in list { if m.to != "" { n += 1 } }
+    let ink = raw_style(mut v, ui.Style { font: look.mono(), color: .Some(look.ink()) })
+    let from = width * 0.42
+    let caps: f32 = 96.0
+    raw_col(mut v, key, ui.Box {}) { mut v =>
+        raw_row(mut v, "head", ui.Box { h: .Fixed(LINE_H), gap: MD, align: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+            chip(mut v, "file", Chip { label: file.clone() })
+            draw_text(mut v, "n", if n == list.len() { "${n} to bring" } else { "${n} to bring, ${list.len() - n} with no match" }, .Caption, .Normal, look.muted(), look)
+        }
+        for i in 0..list.len() {
+            let m: view KeyMove = list[i]
+            raw_row_ix(mut v, i, ui.Box { h: .Fixed(LINE_H), align: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+                raw_row(mut v, "from", ui.Box { w: .Fixed(from) }) { mut v => raw_text_box(mut v, "t", cut_to(mut v, m.from, look.mono(), from - MD), .Hug, .Hug, ink) }
+                raw_row(mut v, "caps", ui.Box { w: .Fixed(caps) }) { mut v => keys(mut v, "k", m.combo) }
+                cut_line(mut v, "to", if m.to == "" { "No match" } else { m.to.clone() }, .Body, .Normal, if m.to == "" { look.muted() } else { look.ink() }, width - from - caps - XL, look)
+            }
+        }
+        raw_row(mut v, "acts", ui.Box { gap: SM, justify: .End, pad: ui.Insets { top: MD, right: MD, ..ui.Insets.zero() } }) { mut v =>
+            button(mut v, "cancel", "Cancel", .None, ButtonSpec { kind: .Ghost }, move cancel)
+            button(mut v, "go", "Bring ${n} over", .None, ButtonSpec { kind: .Primary, disabled: n == 0 }, move apply)
+        }
+    }
+}

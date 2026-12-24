@@ -2,10 +2,12 @@
 namespace gallery
 
 /// Whether the example draws its own surface instead of standing in a card.
-fn Part.bare(p: Part) -> bool { p is .Sidebar | .Tip | .Changed | .Diff | .Review | .Helpers | .Server | .Browser | .Terminal | .Goal | .Suggestions }
+fn Part.bare(p: Part) -> bool { p is .Sidebar | .Tip | .Changed | .Files | .Diff | .Review | .Helpers | .Server | .Browser | .Terminal | .Goal | .Suggestions | .Todos | .Jobs | .Permission | .Failure | .Limit | .ChangeView | .MergeBox | .FullApp }
 
 fn live(s: State, p: Part, mut v: ichor.Page<Msg>) {
     let d: view Demos = s.d
+    if p.is_ide() { ide_live(d, p, mut v); return }
+    if p.is_small() { small_live(d, p, mut v); return }
     match p.family() {
         .Some(0) | .Some(1) => live_fields(s, p, mut v)
         .Some(2) => live_choices(s, p, mut v)
@@ -18,6 +20,19 @@ fn live(s: State, p: Part, mut v: ichor.Page<Msg>) {
         .Some(9) => live_composer(d, p, mut v)
         .Some(10) => live_talk(d, p, mut v)
         .Some(11) => live_work(d, p, mut v)
+        .Some(12) => run_live(d, p, mut v)
+        .Some(13) => desk_live(d, p, mut v)
+        .Some(14) => change_live(d, p, mut v)
+        .Some(15) => change_live(d, p, mut v)
+        .Some(16) => pref_live(d, p, mut v)
+        .Some(17) => pref_live(d, p, mut v)
+        .Some(18) => pref_live(d, p, mut v)
+        .Some(19) => pref_live(d, p, mut v)
+        .Some(20) => voice_live(d, p, mut v)
+        .Some(21) => voice_live(d, p, mut v)
+        .Some(22) => voice_live(d, p, mut v)
+        .Some(23) => small_live(d, p, mut v)
+        .Some(24) => start_live(d, p, mut v)
         _ => {}
     }
 }
@@ -34,6 +49,7 @@ fn live_fields(s: State, p: Part, mut v: ichor.Page<Msg>) {
             ichor.tooltip(mut v, "a", "Copy link", "mod+l", .Bottom) { mut v => ichor.icon_button(mut v, "b", "Copy link", .Link, ichor.ButtonSpec {}, .Nothing) }
             ichor.tooltip(mut v, "b", "More", "", .Bottom) { mut v => ichor.icon_button(mut v, "b", "More", .More, ichor.ButtonSpec { kind: .Ghost }, .Nothing) }
         }
+        .SplitButton => ichor.split_button(mut v, "b", [ichor.MenuItem { label: "Squash and merge" }, ichor.MenuItem { label: "Merge commit" }, ichor.MenuItem { label: "Rebase and merge" }], d.change.way, d.change.ways, .Primary, { move ev => .Demo(.Change { ev: .Ways { ev: move ev } }) }, .Nothing)
         .Toolbar => ichor.toolbar(mut v, "tools", toolbox(d.tools, false), { i => .Demo(.Tool { i }) }, { i => .Demo(.ToolFocus { i }) })
         .Input => ichor.input(mut v, "email", "Email", "you@example.com", s.email, .Hint { text: "We only write about releases." }, { move t => .Email(move t) })
         .InputGroup => {
@@ -41,6 +57,7 @@ fn live_fields(s: State, p: Part, mut v: ichor.Page<Msg>) {
             ichor.input_group(mut v, "who", fields, { move ev => .Demo(.Group { ev: move ev }) })
         }
         .Secret => ichor.input_secret(mut v, "pass", "Passphrase", "Four words", d.secret, d.unmasked, .None, .Demo(.Unmask), { move ev => .Demo(.Secret { ev: move ev }) })
+        .FilterBar => voice_live(d, p, mut v)
         .Search => ichor.input_search(mut v, "find", "Projects", .Search, "Find a project", d.find, { move t => .Demo(.Find { text: move t }) })
         .CopyField => ichor.input_copy(mut v, "add", "Command", "blood add ichor", d.copied == .Some(0), .Demo(.Copy { what: 0 }))
         .TextArea => ichor.text_area(mut v, "bio", "About", "Say something", d.bio, ichor.AreaSpec { min_lines: 4 }, { move ev => .Demo(.Bio { ev: move ev }) })
@@ -108,6 +125,7 @@ fn live_menus(s: State, p: Part, mut v: ichor.Page<Msg>) {
             ichor.tooltip(mut v, "tip", "Copy link", "mod+l", .Bottom) { mut v => ichor.icon_button(mut v, "copy", "Copy link", .Link, ichor.ButtonSpec {}, .Nothing) }
             ichor.tooltip(mut v, "share", "Share", "", .Bottom) { mut v => ichor.icon_button(mut v, "b", "Share", .Share, ichor.ButtonSpec {}, .Nothing) }
         }
+        .ConfirmDelete => voice_live(d, p, mut v)
         .Dialog => ichor.row(mut v, "acts", ichor.Flow { main: .Center }) { mut v => ichor.button(mut v, "delete", "Delete project", .None, ichor.ButtonSpec { kind: .Danger }, .Ask) }
         .News => ichor.row(mut v, "acts", ichor.Flow { main: .Center }) { mut v => ichor.button(mut v, "open", "See what is new", .Some(.Magic), ichor.ButtonSpec {}, .Demo(.OpenNews)) }
         .Changelog => ichor.row(mut v, "acts", ichor.Flow { main: .Center }) { mut v => ichor.button(mut v, "open", "Open the changelog", .Some(.ListBullets), ichor.ButtonSpec {}, .Demo(.OpenLog)) }
@@ -143,7 +161,9 @@ fn live_content(s: State, p: Part, mut v: ichor.Page<Msg>) {
         }
         .Accordion => ichor.accordion(mut v, "list", sections(), s.fold, { i => .Fold(i) })
         .Table => plain_table(mut v)
+        .Chart => ichor.column_chart(mut v, "day", "message", "messages", hours(24, 23, 0))
         .DataTable => ichor.data_table(mut v, "grid", "Deployments", columns(), d.rows, d.grid, grid_spec(), row_menu(), { move ev => .Demo(.Table { ev: move ev }) }) { mut v => row_acts(mut v) }
+        .ItemRow | .ItemCard => pref_state(p, "Note", mut v)
         .SettingRow => {
             setting(mut v, 0, "Open at login", "Start with the computer.", d)
             setting(mut v, 1, "Keep the window on top", "", d)
@@ -164,6 +184,10 @@ fn live_content(s: State, p: Part, mut v: ichor.Page<Msg>) {
         .Formatted => ichor.column(mut v, "all", ichor.Flow { gap: .Md }) { mut v =>
             ichor.formatted(mut v, "text", PULL, d.took, { ev => .Demo(.Read { ev }) })
             if d.went != "" { ichor.text(mut v, "went", "Opens ${d.went}", .Caption, .Normal, .Muted) }
+        }
+        .Project => {
+            ichor.project_picker(mut v, "pick", d.runs.project, { ev => .Demo(.Runs { ev: .Project { ev } }) })
+            ichor.row(mut v, "line", ichor.Flow { gap: .Sm }) { mut v => for p in projects() { ichor.project_chip(mut v, p.name, p) } }
         }
         .Avatar => ichor.row(mut v, "all", ichor.Flow { w: .Hug, gap: .Xl, cross: .Center }) { mut v =>
             ichor.avatar(mut v, "one", TEAM[0], .Lg)
@@ -187,6 +211,8 @@ fn live_feedback(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
             ichor.button(mut v, "bad", "Error", .None, ichor.ButtonSpec {}, .Demo(.Toast { status: .Error }))
         }
         .Tip => ichor.tip(mut v, "tip", ichor.TipSpec { title: "Try the command menu", detail: "Every page here is one search away. Press Command and K anywhere.", mark: .Some(.Magic), action: "Open it", sky: true }, .Demo(.Command { ev: .Toggle }), .Nothing)
+        .Skeleton => ichor.skeleton(mut v, "wait", 3)
+        .Empty => ichor.empty_state(mut v, "none", .Inbox, "No tasks yet", "What you plan shows here.") { mut v => ichor.button(mut v, "new", "New task", .Some(.Add), ichor.ButtonSpec {}, .Nothing) }
         .Progress | .Ring => {
             if p is .Ring { ichor.progress_ring(mut v, "ring", "Uploading", .Some(d.share)) } else { ichor.progress(mut v, "up", "Uploading 8 files", .Some(d.share)) }
             ichor.button(mut v, "go", "Move it on", .None, ichor.ButtonSpec {}, .Demo(.Advance))
@@ -228,6 +254,7 @@ fn live_agent(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
 
 fn live_composer(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
     match p {
+        .RunSettings => ichor.run_settings(mut v, "run", d.start.run, { ev => .Demo(.Start { ev: .Run { ev } }) })
         .Composer => ichor.input_message(mut v, "say", "Ask for a change", d.say, d.files, mentions(), ["Explain the failing test", "Write the changelog"], ichor.ComposerSpec {}, .Nothing, { i => .Demo(.Unfile { i }) }, { move ev => .Demo(.Say { ev: move ev }) }) { mut v =>
             ichor.icon_button(mut v, "clip", "Attach a file", .Attach, ichor.ButtonSpec { kind: .Ghost }, .Nothing)
         }
@@ -298,6 +325,13 @@ fn live_work(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
         .Review => ichor.column(mut v, "threads", ichor.Flow { gap: .Lg }) { mut v =>
             for i in 0..d.reviews.len() { ichor.review_thread(mut v, "thread-${i}", i, d.reviews[i], { move ev => .Demo(.Reviewed { ev: move ev }) }) }
         }
+        .Files => ichor.frame(mut v, "pull", .Xl) { mut v =>
+            ichor.side_wide(mut v, "side", .None) { mut v => ichor.file_tree(mut v, "tree", d.tree, { ev => .Demo(.Tree { ev }) }) }
+            ichor.scroll(mut v, "page") { mut v =>
+                let i = d.tree.chosen ?? 0
+                ichor.file_diff(mut v, "file-${i}", d.pulls[i], d.looks[i], [], { move ev => .Demo(.Look { i, ev: move ev }) })
+            }
+        }
         .Diff => ichor.column(mut v, "files", ichor.Flow { gap: .Md }) { mut v =>
             ichor.tabs(mut v, "sides", ["One column", "Side by side"], if d.diffs[0].split { 1 } else { 0 }, { i => .Demo(.Sides { i }) })
             for i in 0..2u64 { ichor.file_diff(mut v, "file-${i}", d.patches[i], d.diffs[i], d.threads[i], { move ev => .Demo(.Diff { i, ev: move ev }) }) }
@@ -311,4 +345,15 @@ fn live_work(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
         }
         _ => ichor.helpers(mut v, "helpers", helpers(false), d.folds[4], .Demo(.Chat { i: 4 }))
     }
+}
+
+/// `n` hours of messages. Those before `from` were not counted, and `going` is the one under way.
+fn hours(n: u64, going: u64, from: u64) -> Vec<ichor.Bar> {
+    let out: Vec<ichor.Bar> = []
+    for i in 0..n {
+        let h = i % 24
+        let count = if h < 7 { h % 2 } else { (h * 37 + i * 5) % 41 + (if h == 15 { 40 } else { 0 }) }
+        out.push(ichor.Bar { label: "${h}:00", name: "${h}:00 to ${h + 1}:00", count: if i < from { .None } else { .Some(count) }, going: i == going })
+    }
+    move out
 }

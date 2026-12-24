@@ -51,9 +51,10 @@ pub fn button<Msg>(mut v: Page<Msg>, key: str, label: str, icon: Option<Icon>, s
     press_box(mut v, key, label, icon, label, "", spec, look, move msg)
 }
 
-/// A button that shows its shortcut at the end, as "mod+enter". Bind it with [[on_shortcut]].
-pub fn button_keys<Msg>(mut v: Page<Msg>, key: str, label: str, icon: Option<Icon>, combo: str, spec: ButtonSpec, move msg: Msg) {
+/// A button that shows its shortcut at the end, as "mod+enter", and answers to it.
+pub fn button_keys<Msg: std.Clone>(mut v: Page<Msg>, key: str, label: str, icon: Option<Icon>, combo: str, spec: ButtonSpec, move msg: Msg) {
     let look = v.look
+    if !spec.disabled && !spec.loading { on_shortcut(mut v, combo, msg.clone()) }
     press_box(mut v, key, label, icon, label, combo, spec, look, move msg)
 }
 

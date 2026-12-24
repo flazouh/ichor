@@ -1,0 +1,144 @@
+/// A window that an app draws itself, inside its page: what the system does for a real one.
+namespace ichor
+
+/// Where a [[window_border]] stands and how large it is. Pass every [[FrameEvent]] to `apply`.
+@derive(Copy, Eq)
+pub struct WindowFrame {
+    priv x: f32 = 0.0
+    priv y: f32 = 0.0
+    priv w: f32
+    priv h: f32
+    /// It is the one in use. Another one casts less of a shadow.
+    active: bool = true
+    /// It fills its place: no corners, no shadow and no edge to drag.
+    full: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum FrameEdge { Left, Right, Top, Bottom, TopLeft, TopRight, BottomLeft, BottomRight }
+priv const FRAME_EDGES: [FrameEdge; 8] = [.Left, .Right, .Top, .Bottom, .TopLeft, .TopRight, .BottomLeft, .BottomRight]
+
+fn FrameEdge.is_left(e: FrameEdge) -> bool { e is .Left | .TopLeft | .BottomLeft }
+fn FrameEdge.is_right(e: FrameEdge) -> bool { e is .Right | .TopRight | .BottomRight }
+fn FrameEdge.is_top(e: FrameEdge) -> bool { e is .Top | .TopLeft | .TopRight }
+fn FrameEdge.is_bottom(e: FrameEdge) -> bool { e is .Bottom | .BottomLeft | .BottomRight }
+
+@derive(Copy, Eq)
+pub enum FrameEvent {
+    /// Its strip was pressed or dragged there.
+    Move { x: f32, y: f32 }
+    /// An edge was dragged until it was this large.
+    Size { edge: FrameEdge, w: f32, h: f32 }
+    /// Two presses on its strip, or its button.
+    Fill
+    /// The app takes it off the page.
+    Close
+}
+
+priv const FRAME_LEAST_W: f32 = 200.0
+priv const FRAME_LEAST_H: f32 = 104.0
+/// The strip at the top, as high as a [[title_bar]].
+priv const FRAME_STRIP: f32 = 40.0
+
+pub fn WindowFrame.of(w: Span, h: Span) -> WindowFrame { WindowFrame { w: std.num.max<f32>(w.pt(), FRAME_LEAST_W), h: std.num.max<f32>(h.pt(), FRAME_LEAST_H) } }
+
+/// How large it is, in whole points.
+pub fn WindowFrame.size(f: WindowFrame) -> (u64, u64) { (whole(f.w), whole(f.h)) }
+pub fn WindowFrame.place(f: WindowFrame) -> (u64, u64) { (whole(f.x), whole(f.y)) }
+
+/// The edge across from the one that is dragged stays where it is.
+pub fn WindowFrame.apply(mut f: WindowFrame, ev: FrameEvent) {
+    match ev {
+        .Fill => f.full = !f.full
+        .Close => {}
+        .Move { x, y } => { f.active = true; f.x = std.num.max<f32>(x, 0.0); f.y = std.num.max<f32>(y, 0.0) }
+        .Size { edge, w, h } => {
+            f.active = true
+            let (right, foot) = (f.x + f.w, f.y + f.h)
+            f.w = std.num.max<f32>(w, FRAME_LEAST_W)
+            f.h = std.num.max<f32>(h, FRAME_LEAST_H)
+            if edge.is_left() { f.w = std.num.min<f32>(f.w, right); f.x = right - f.w }
+            if edge.is_top() { f.h = std.num.min<f32>(f.h, foot); f.y = foot - f.h }
+        }
+    }
+}
+
+/// The border of a window that is drawn in the page, `room` tall: its corners, its shadow, a strip
+/// with its title to move it by and eight edges to size it by. Two presses on the strip fill the
+/// room. `body` is drawn under the strip.
+pub fn window_border<Msg>(mut v: Page<Msg>, key: str, title: str, f: WindowFrame, room: Span, send: |FrameEvent| -> Msg, body: |mut Page<Msg>| -> ()) {
+    let up = v.look.raise(2)
+    let (w, h) = if f.full { (v.room, room.pt()) } else { (std.num.min<f32>(f.w, v.room), std.num.min<f32>(f.h, room.pt())) }
+    let x = if f.full { 0.0 } else { std.num.min<f32>(f.x, v.room - w) }
+    let y = if f.full { 0.0 } else { std.num.min<f32>(f.y, room.pt() - h) }
+    // The room is the colour of a page, so a window stands out from it in both themes.
+    let floor = raw_style(mut v, ui.Style { bg: .Some(Look { level: 1, ..v.look }.surface()), radius: R_LG, clip_children: true })
+    raw_stack(mut v, key, ui.Box { h: .Fixed(room.pt()), style: floor }) { mut v =>
+        raw_col(mut v, "at", ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y, ..ui.Insets.zero() } }) { mut v =>
+            let st = raw_style(mut v, frame_style(f, up))
+            raw_stack(mut v, "frame", ui.Box { style: st, ..ui.Box.fixed(w, h) }) { mut v =>
+                raw_col(mut v, "in", ui.Box { h: .Fill }) { mut v =>
+                    raw_standing(mut v, up, w) { mut v =>
+                        frame_strip(mut v, title, f, x, y, send)
+                        body(mut v)
+                    }
+                }
+                if !f.full { frame_edges(mut v, w, h, send) }
+            }
+        }
+    }
+}
+
+/// An edge of a [[window_border]], and the strip that moves it.
+pub fn frame_edge(id: Id, e: FrameEdge) -> Id { id.child("at").child("frame").child("edge-${e}").child("grip").child("grab") }
+pub fn frame_grab(id: Id) -> Id { id.child("at").child("frame").child("in").child("strip").child("grab") }
+/// `"fill"` or `"close"`.
+pub fn frame_act(id: Id, act: str) -> Id { id.child("at").child("frame").child("in").child("strip").child("head").child(act).child("hit") }
+
+priv fn frame_style(f: WindowFrame, up: Look) -> ui.Style {
+    if f.full { return ui.Style { bg: .Some(up.surface()), clip_children: true } }
+    let deep = Look { level: if f.active { 8 } else { 2 }, ..up }.solid(R_LG)
+    ui.Style { bg: .Some(up.surface()), clip_children: true, transition: .Curve(MODERATE.enter), ..deep }
+}
+
+priv fn frame_strip<Msg>(mut v: Page<Msg>, title: str, f: WindowFrame, x: f32, y: f32, send: |FrameEvent| -> Msg) {
+    raw_stack(mut v, "strip", ui.Box { h: .Fixed(FRAME_STRIP) }) { mut v =>
+        let id = raw_scope_id(v).child("moved")
+        let from = if raw_memo(v, id) is .Some(m) { (m.at, m.by) } else { (x, y) }
+        raw_rect(mut v, "grab", ui.Box.fill())
+        raw_on_drag_both(mut v) { ev =>
+            let to: Option<Msg> = if ev.kind is .Move && !f.full { .Some(send(.Move { x: from.0 + ev.x - ev.start_x, y: from.1 + ev.y - ev.start_y })) } else { .None }
+            (move to, if ev.kind is .Start { .Some(Memo { id, at: x, by: y }) } else if ev.kind is .Move { .None } else { .Some(Memo { id, on: false }) }, .None)
+        }
+        raw_on_input(mut v) { move e => if e.kind is .Down { button, clicks } && button is .Left && clicks == 2u32 { .Send(send(.Fill)) } else { .Pass } }
+        let look = v.look
+        raw_row(mut v, "head", ui.Box { h: .Fill, gap: XS, align: .Center, pad: ui.Insets { left: LG, right: SM, ..ui.Insets.zero() } }) { mut v =>
+            cut_line(mut v, "t", title, .Body, .Semibold, if f.active { look.ink() } else { look.muted() }, v.room - 100.0, look)
+            raw_space(mut v)
+            icon_button(mut v, "fill", if f.full { "Make smaller" } else { "Fill" }, if f.full { .Compress } else { .Expand }, ButtonSpec { kind: .Ghost }, send(.Fill))
+            icon_button(mut v, "close", "Close", .Close, ButtonSpec { kind: .Ghost }, send(.Close))
+        }
+    }
+}
+
+priv fn frame_edges<Msg>(mut v: Page<Msg>, w: f32, h: f32, send: |FrameEvent| -> Msg) {
+    for e in FRAME_EDGES {
+        let (across, along) = (e.is_left() || e.is_right(), e.is_top() || e.is_bottom())
+        // A corner is larger than an edge, as it is harder to hit.
+        let size = if across && along { LG } else { SM }
+        let hold = ui.Box { h: .Fill, align: if e.is_right() { .End } else { .Start }, justify: if e.is_bottom() { .End } else { .Start } }
+        raw_col(mut v, "edge-${e}", hold) { mut v =>
+            raw_stack(mut v, "grip", ui.Box { w: if across { .Fixed(size) } else { .Fill }, h: if along { .Fixed(size) } else { .Fill } }) { mut v =>
+                let id = raw_scope_id(v).child("sized")
+                let from = if raw_memo(v, id) is .Some(m) { (m.at, m.by) } else { (w, h) }
+                raw_rect(mut v, "grab", ui.Box.fill())
+                raw_on_drag_both(mut v) { ev =>
+                    let dx = if e.is_left() { ev.start_x - ev.x } else if e.is_right() { ev.x - ev.start_x } else { 0.0 }
+                    let dy = if e.is_top() { ev.start_y - ev.y } else if e.is_bottom() { ev.y - ev.start_y } else { 0.0 }
+                    let to: Option<Msg> = if ev.kind is .Move { .Some(send(.Size { edge: e, w: from.0 + dx, h: from.1 + dy })) } else { .None }
+                    (move to, if ev.kind is .Start { .Some(Memo { id, at: w, by: h }) } else if ev.kind is .Move { .None } else { .Some(Memo { id, on: false }) }, .None)
+                }
+            }
+        }
+    }
+}

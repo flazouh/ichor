@@ -1,0 +1,319 @@
+/// Small parts that most apps need somewhere: links, marks, steps, pages and codes.
+namespace ichor
+
+/// Words that lead somewhere. `away` marks one that leaves the app.
+pub fn link<Msg>(mut v: Page<Msg>, key: str, label: str, away: bool, move msg: Msg) {
+    let look = v.look
+    let w = words_w(mut v, label, .Body, .Normal, look) + if away { ICON_SM + XS } else { 0.0 }
+    raw_stack(mut v, key, ui.Box.fixed(w, CHIP_H)) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        hit(mut v, label, R_XS, move msg)
+        raw_row(mut v, "face", ui.Box { h: .Fill, gap: XS, align: .Center }) { mut v =>
+            raw_decorative(mut v)
+            draw_text(mut v, "t", label, .Body, .Normal, look.link_ink(), look)
+            if away { draw_icon(mut v, "i", .Open, ICON_SM, look.link_ink()) }
+        }
+        let line = raw_style(mut v, ui.Style { bg: .Some(look.link_ink()), opacity: if warm { 1.0 } else { 0.0 }, transition: .Curve(FAST.enter) })
+        raw_col(mut v, "under", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { bottom: XXS, ..ui.Insets.zero() } }) { mut v => raw_decorative(mut v); raw_rect(mut v, "r", ui.Box { h: .Fixed(HAIR), style: line }) }
+    }
+}
+
+/// A button that stays down: it is on or off, and says so by its fill and its weight.
+pub fn toggle<Msg>(mut v: Page<Msg>, key: str, label: str, icon: Option<Icon>, on: bool, move msg: Msg) {
+    let look = v.look
+    let m = look.metrics()
+    let w = words_w(mut v, label, .Body, .Semibold, look) + m.pad_x * 2.0 + if icon is .Some(_) { m.icon + m.gap - XS } else { 0.0 }
+    raw_stack(mut v, key, ui.Box.fixed(w, m.control)) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        surface(mut v, w, m.control, m.radius, if on { look.tint(.Well) } else if warm { look.hover() } else { ui.Color.clear() }, look.tint(.Press))
+        hit(mut v, label, m.radius, move msg)
+        raw_describe_switch(mut v, on)
+        raw_row(mut v, "face", ui.Box { h: .Fill, gap: m.gap, align: .Center, justify: .Center }) { mut v =>
+            raw_decorative(mut v)
+            let ink = if on || warm { look.ink() } else { look.muted() }
+            if icon is .Some(i) { draw_icon(mut v, "i", i, m.icon, ink) }
+            draw_text(mut v, "t", label, .Body, .Semibold, ink, look)
+        }
+    }
+}
+
+/// Actions that belong together, on one surface. For views to choose from use [[tabs]].
+pub fn button_group<Msg>(mut v: Page<Msg>, key: str, acts: [IconTab], press: |u64| -> Msg) {
+    let look = v.look
+    let m = look.metrics()
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Fill)), radius: m.radius })
+    raw_row(mut v, key, ui.Box { w: .Hug, h: .Fixed(m.control), style: st, align: .Center }) { mut v =>
+        for i in 0..acts.len() {
+            if i > 0 { let line = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Press)) }); raw_col_at(mut v, "line", i, ui.Box { w: .Hug }) { mut v => raw_decorative(mut v); raw_rect(mut v, "r", ui.Box { style: line, ..ui.Box.fixed(HAIR, XL) }) } }
+            let w = words_w(mut v, acts[i].label, .Body, .Semibold, look) + m.pad_x * 2.0 + m.icon + m.gap - XS
+            raw_stack_ix(mut v, i, ui.Box.fixed(w, m.control)) { mut v =>
+                let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+                surface(mut v, w, m.control, m.radius, if warm { look.tint(.Well) } else { ui.Color.clear() }, look.tint(.Press))
+                hit(mut v, acts[i].label, m.radius, press(i))
+                raw_row(mut v, "face", ui.Box { h: .Fill, gap: m.gap, align: .Center, justify: .Center }) { mut v =>
+                    raw_decorative(mut v)
+                    draw_icon(mut v, "i", acts[i].icon, m.icon, look.ink())
+                    draw_text(mut v, "t", acts[i].label, .Body, .Semibold, look.ink(), look)
+                }
+            }
+        }
+    }
+}
+
+pub fn group_id(id: Id, i: u64) -> Id { id.index(i).child("hit") }
+
+/// A word something is filed under, with a cross to take it off.
+pub fn tag<Msg>(mut v: Page<Msg>, key: str, label: str, hue: Hue, move off: Msg) {
+    let look = v.look
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.selected()), radius: R_SM })
+    raw_row(mut v, key, ui.Box { w: .Hug, h: .Fixed(24.0), gap: SM, align: .Center, style: st, pad: ui.Insets { left: MD, right: XXS, ..ui.Insets.zero() } }) { mut v =>
+        draw_dot(mut v, "dot", MD, hue.mark(look))
+        draw_text(mut v, "t", label, .Caption, .Normal, look.ink(), look)
+        draw_cross(mut v, "off", "Take off ${label}", 20.0, move off)
+    }
+}
+
+/// A line between two things, with a word on it if there is one to say.
+pub fn separator<Msg>(mut v: Page<Msg>, key: str, label: str = "") {
+    let look = v.look
+    let line = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Well)) })
+    raw_row(mut v, key, ui.Box { h: .Fixed(XL), gap: LG, align: .Center }) { mut v =>
+        raw_decorative(mut v)
+        raw_rect(mut v, "a", ui.Box { h: .Fixed(HAIR), style: line })
+        if label != "" { draw_text(mut v, "t", label, .Caption, .Normal, look.muted(), look); raw_rect(mut v, "b", ui.Box { h: .Fixed(HAIR), style: line }) }
+    }
+}
+
+/// A few parts that belong together, on a surface with its name over it.
+@inline
+pub fn group_box<Msg>(mut v: Page<Msg>, key: str, title: str, note: str, body: |mut Page<Msg>| -> ()) {
+    raw_col(mut v, key, ui.Box { gap: XS }) { mut v =>
+        small_head(mut v, "head", title, note, v.look)
+        tray(mut v, "in", LG, MD) { mut v => body(mut v) }
+    }
+}
+
+/// Words with a light that runs over them, while what they name is still going on.
+pub fn shimmer<Msg>(mut v: Page<Msg>, key: str, text: str) { let look = v.look; draw_lit(mut v, key, text, .Body, .Normal, look) }
+
+/// A number whose digits roll when it changes.
+pub fn rolling<Msg>(mut v: Page<Msg>, key: str, n: u64) {
+    let look = v.look
+    let said = "${n}"
+    let h = line_pt(.Title)
+    let w = words_w(mut v, "0", .Title, .Semibold, look)
+    let clip = raw_style(mut v, ui.Style { clip_children: true })
+    raw_row(mut v, key, ui.Box { w: .Hug }) { mut v =>
+        for i in 0..said.len() {
+            // Counted from the right, so that a digit keeps its place when one more comes before it.
+            raw_col_at(mut v, "place", said.len() - 1 - i, ui.Box { style: clip, ..ui.Box.fixed(w, h) }) { mut v =>
+                raw_decorative(mut v)
+                let at = raw_spring(mut v, "at", (said.byte(i) - 48u8).to_f32(), SLOW)
+                raw_col(mut v, "reel", ui.Box { h: .Fixed((10.0 - at) * h), justify: .End }) { mut v =>
+                    for d in 0..10u64 { raw_col_ix(mut v, d, ui.Box { h: .Fixed(h), align: .Center }) { mut v => draw_text(mut v, "t", "${d}", .Title, .Semibold, look.ink(), look) } }
+                }
+            }
+        }
+    }
+    raw_describe(mut v, 0, said)
+}
+
+/// One to five stars. Pressing the last one that is lit takes the answer back.
+pub fn rating<Msg>(mut v: Page<Msg>, key: str, name: str, at: u64, pick: |u64| -> Msg) {
+    let look = v.look
+    raw_row(mut v, key, ui.Box { w: .Hug, h: .Fixed(LINE_H) }) { mut v =>
+        let all = raw_scope_id(v)
+        let over: Option<u64> = .None
+        for i in 0..5u64 { if v.pose is .None && raw_is_hovered(mut v, all.index(i).child("hit")) || v.pose == .Some(.Hover) && i == 3 { over = .Some(i + 1) } }
+        let lit = over ?? at
+        for i in 0..5u64 {
+            raw_stack_ix(mut v, i, ui.Box.fixed(LINE_H, LINE_H)) { mut v =>
+                hit(mut v, "${name}: ${i + 1} of 5", R_SM, pick(if at == i + 1 { 0 } else { i + 1 }))
+                raw_describe(mut v, if at == i + 1 { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                raw_on_key(mut v, .Right, ui.Mods {}, pick(std.num.min<u64>(at + 1, 5)))
+                raw_on_key(mut v, .Left, ui.Mods {}, pick(if at > 0 { at - 1 } else { 0 }))
+                raw_col(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); draw_icon(mut v, "i", .Star, ICON_LG, if i < lit { Hue.Amber.mark(look) } else { look.tint(.Press) }) }
+            }
+        }
+    }
+}
+
+pub fn rating_id(id: Id, i: u64) -> Id { id.index(i).child("hit") }
+
+/// The steps of a task in a row: those that are done, the one that is on, and those to come. A step
+/// that is done opens again when it is pressed. `wrong` marks the one that is on.
+pub fn steps<Msg>(mut v: Page<Msg>, key: str, names: [str], at: u64, wrong: bool, pick: |u64| -> Msg) {
+    let look = v.look
+    let n = names.len()
+    let size: f32 = 20.0
+    raw_row(mut v, key, ui.Box { gap: MD, align: .Center }) { mut v =>
+        for i in 0..n {
+            if i > 0 {
+                let line = raw_style(mut v, ui.Style { bg: .Some(if i <= at { look.tint(.Bold) } else { look.tint(.Well) }), transition: .Curve(FAST.enter) })
+                raw_col_at(mut v, "line", i, ui.Box {}) { mut v => raw_decorative(mut v); raw_rect(mut v, "r", ui.Box { h: .Fixed(HAIR), style: line }) }
+            }
+            let w = size + SM + words_w(mut v, names[i], .Body, .Semibold, look) + MD * 2.0
+            raw_stack_ix(mut v, i, ui.Box.fixed(w, LINE_H)) { mut v =>
+                let past = i < at
+                let warm = past && raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+                if past { surface(mut v, w, LINE_H, R_SM, if warm { look.hover() } else { ui.Color.clear() }, look.selected()); hit(mut v, "${names[i]}, done", R_SM, pick(i)) }
+                raw_row(mut v, "face", ui.Box { h: .Fill, gap: SM, align: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+                    if past { raw_decorative(mut v) } else { raw_describe(mut v, 0, if i == at { "${names[i]}, now" } else { "${names[i]}, to come" }) }
+                    if past { tone_mark(mut v, "done", .Done, size, look) } else if i == at && wrong { tone_mark(mut v, "wrong", .Error, size, look) } else {
+                        let disc = raw_style(mut v, ui.Style { bg: .Some(if i == at { look.accent_ink() } else { look.tint(.Fill) }), radius: size * 0.5 })
+                        raw_col(mut v, "n", ui.Box { style: disc, align: .Center, justify: .Center, ..ui.Box.fixed(size, size) }) { mut v => draw_text(mut v, "t", "${i + 1}", .Micro, .Semibold, if i == at { ON_COLOR } else { look.muted() }, look) }
+                    }
+                    draw_text(mut v, "t", names[i], .Body, if i == at { .Semibold } else { .Normal }, if i == at || warm { look.ink() } else { look.muted() }, look)
+                }
+            }
+        }
+    }
+}
+
+pub fn step_id(id: Id, i: u64) -> Id { id.index(i).child("hit") }
+
+/// The pages to show out of `n`, counted from 0, with a gap where some are left out. The first, the
+/// last and those beside the one on show are always there, and there are never more than seven places.
+pub fn page_places(n: u64, at: u64) -> Vec<Option<u64>> {
+    let out: Vec<Option<u64>> = []
+    if n <= 7 { for i in 0..n { out.push(.Some(i)) }; return out }
+    let (from, to): (u64, u64) = if at < 4 { (1, 5) } else if at + 4 >= n { (n - 5, n - 1) } else { (at - 1, at + 2) }
+    out.push(.Some(0))
+    if from > 1 { out.push(.None) }
+    for i in from..to { out.push(.Some(i)) }
+    if to < n - 1 { out.push(.None) }
+    out.push(.Some(n - 1))
+    out
+}
+
+/// Goes through a long list a page at a time. Pages count from 0 here, and from 1 on show.
+pub fn pagination<Msg>(mut v: Page<Msg>, key: str, n: u64, at: u64, pick: |u64| -> Msg) {
+    let look = v.look
+    let cell = LINE_H + XS
+    let shown = page_places(n, at)
+    raw_row(mut v, key, ui.Box { w: .Hug, h: .Fixed(LINE_H), gap: XS }) { mut v =>
+        icon_button(mut v, "back", "The page before", .ChevronLeft, ButtonSpec { kind: .Ghost, disabled: at == 0 }, pick(if at > 0 { at - 1 } else { 0 }))
+        raw_stack(mut v, "pages", ui.Box.fixed(cell * shown.len().to_f32(), LINE_H)) { mut v =>
+            let all = raw_scope_id(v).child("cells")
+            let (lit, warm, on): (u64, bool, u64) = (0, false, 0)
+            for i in 0..shown.len() { if shown[i] is .Some(p) { if p == at { on = i } else if raw_is_hovered(mut v, all.index(i).child("hit")) { lit = i; warm = true } } }
+            glide(mut v, "lit", warm, ui.Rect.new(cell * lit.to_f32(), 0.0, cell, LINE_H), R_SM, look.hover(), FAST)
+            stretch(mut v, "on", n > 0, ui.Rect.new(cell * on.to_f32(), 0.0, cell, LINE_H), R_SM, look.selected())
+            raw_row(mut v, "cells", ui.Box { h: .Fill }) { mut v =>
+                for i in 0..shown.len() {
+                    raw_stack_ix(mut v, i, ui.Box.fixed(cell, LINE_H)) { mut v =>
+                        if shown[i] is .Some(p) { hit(mut v, "Page ${p + 1} of ${n}", R_SM, pick(p)); raw_describe(mut v, if p == at { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "") }
+                        raw_col(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                            raw_decorative(mut v)
+                            if shown[i] is .Some(p) { draw_text(mut v, "t", "${p + 1}", .Body, if p == at { .Semibold } else { .Normal }, if p == at { look.ink() } else { look.muted() }, look) }
+                            else { draw_icon(mut v, "gap", .More, ICON_SM, look.muted()) }
+                        }
+                    }
+                }
+            }
+        }
+        icon_button(mut v, "on", "The page after", .ChevronRight, ButtonSpec { kind: .Ghost, disabled: at + 1 >= n }, pick(std.num.min<u64>(at + 1, std.num.max<u64>(n, 1) - 1)))
+    }
+}
+
+/// Place `i` of a [[pagination]], a gap being a place too.
+pub fn page_id(id: Id, i: u64) -> Id { id.child("pages").child("cells").index(i).child("hit") }
+
+/// `t` with only its first `n` digits, for a code that came with spaces or a dash in it.
+pub fn code_digits(t: str, n: u64) -> str {
+    let out = ""
+    for i in 0..t.len() { if t.byte(i) >= 48u8 && t.byte(i) <= 57u8 && out.len() < n { out.push(t[i..i + 1]) } }
+    out
+}
+
+/// A code that was sent to the reader, a digit in each box. It takes a pasted one whole. `wrong`
+/// says why the last one was refused.
+pub fn code_entry<Msg>(mut v: Page<Msg>, key: str, label: str, code: str, n: u64, wrong: str, send: |move str| -> Msg) {
+    let look = v.look
+    let (w, h): (f32, f32) = (36.0, 44.0)
+    let total = n.to_f32() * (w + SM) - SM
+    raw_col(mut v, key, ui.Box { w: .Fixed(total), gap: SM }) { mut v =>
+        raw_stack(mut v, "boxes", ui.Box.fixed(total, h)) { mut v =>
+            raw_row(mut v, "cells", ui.Box { gap: SM }) { mut v =>
+                raw_decorative(mut v)
+                for i in 0..n {
+                    let st = raw_style(mut v, ui.Style { bg: .Some(if i == code.len() { look.tint(.Well) } else { look.field() }), radius: R_MD, border_w: if wrong != "" { 1.0 } else { 0.0 }, border: if wrong != "" { .Some(look.danger_text()) } else { .None }, transition: .Curve(FAST.enter) })
+                    raw_col_ix(mut v, i, ui.Box { style: st, align: .Center, justify: .Center, ..ui.Box.fixed(w, h) }) { mut v => if i < code.len() { draw_text(mut v, "t", code[i..i + 1], .Title, .Semibold, look.ink(), look) } }
+                }
+            }
+            let clear = ui.Color.clear()
+            let st = raw_style(mut v, ui.Style { font: look.font(.Body, .Normal), color: .Some(clear), caret_ink: .Some(clear), bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear), radius: R_MD })
+            if v.pose is .None { raw_field(mut v, "field", label, code, ui.FieldSpec { h: .Fixed(h), style: st }, { move t => send(code_digits(t, n)) }) }
+        }
+        if wrong != "" { trouble_line(mut v, "wrong", .Error, wrong, look) }
+    }
+}
+
+pub fn code_field(id: Id) -> Id { id.child("boxes").child("field") }
+
+/// A time of day, in minutes from midnight. Its hours and its minutes take the arrow keys, and
+/// digits as they are typed.
+pub fn time_field<Msg>(mut v: Page<Msg>, key: str, label: str, at: u64, send: |u64| -> Msg) {
+    let look = v.look
+    let m = look.metrics()
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.field()), radius: m.radius })
+    let w = words_w(mut v, "00", .Body, .Normal, look) + SM
+    raw_row(mut v, key, ui.Box { w: .Hug, h: .Fixed(m.control), gap: XXS, align: .Center, style: st, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+        for i in 0..2u64 {
+            let (now, most, step): (u64, u64, u64) = if i == 0 { (at / 60, 24, 60) } else { (at % 60, 60, 1) }
+            let rest = at - now * step
+            if i == 1 { draw_text(mut v, "dots", ":", .Body, .Normal, look.muted(), look) }
+            raw_stack_ix(mut v, i, ui.Box.fixed(w, CHIP_H)) { mut v =>
+                let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+                surface(mut v, w, CHIP_H, R_XS, if warm { look.selected() } else { ui.Color.clear() }, look.tint(.Press))
+                hit(mut v, "${label}, ${if i == 0 { "hours" } else { "minutes" }}", R_XS, send(at))
+                raw_describe(mut v, 0, two_digits(now))
+                raw_on_key(mut v, .Up, ui.Mods {}, send(rest + (now + 1) % most * step))
+                raw_on_key(mut v, .Down, ui.Mods {}, send(rest + (now + most - 1) % most * step))
+                for d in 0..10u64 { let next = now % 10 * 10 + d; raw_on_key(mut v, .Char { ch: 48u32 + d.to_u32() }, ui.Mods {}, send(rest + if next < most { next } else { d } * step)) }
+                raw_col(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); draw_text(mut v, "t", two_digits(now), .Body, .Normal, look.ink(), look) }
+            }
+        }
+        draw_icon(mut v, "i", .Clock, 14.0, look.muted())
+    }
+}
+
+/// The hours of a [[time_field]], or its minutes.
+pub fn time_part(id: Id, minutes: bool) -> Id { id.index(if minutes { 1 } else { 0 }).child("hit") }
+
+/// Was it any good. A thumb down asks what was wrong, and the words are up to the reader.
+@derive(Eq)
+pub struct Feedback { good: Option<bool> = .None, why: Vec<u64> = [], words: str = "", sent: bool = false }
+
+@derive(Eq)
+pub enum FeedbackEvent { Vote { good: bool }, Why { i: u64 }, Type { text: str }, Send }
+
+pub fn Feedback.apply(mut f: Feedback, ev: FeedbackEvent) {
+    match ev {
+        .Vote { good } => { let again = f.good == .Some(good); f = Feedback { good: if again { .None } else { .Some(good) } } }
+        .Why { i } => flip(mut f.why, i)
+        .Type { text } => f.words = text.clone()
+        .Send => f.sent = true
+    }
+}
+
+pub fn feedback<Msg>(mut v: Page<Msg>, key: str, f: Feedback, reasons: [str], send: |move FeedbackEvent| -> Msg) {
+    let look = v.look
+    raw_col(mut v, key, ui.Box { gap: SM }) { mut v =>
+        raw_row(mut v, "thumbs", ui.Box { w: .Hug, gap: XXS, align: .Center }) { mut v =>
+            tap(mut v, "up", "Good answer", .ThumbUp, if f.good == .Some(true) { look.ink() } else { look.muted() }, send(.Vote { good: true }))
+            tap(mut v, "down", "Bad answer", .ThumbDown, if f.good == .Some(false) { look.ink() } else { look.muted() }, send(.Vote { good: false }))
+            if f.sent || f.good == .Some(true) { draw_text(mut v, "t", "Thank you", .Caption, .Normal, look.muted(), look) }
+        }
+        if f.good == .Some(false) && !f.sent {
+            tray(mut v, "why", LG, MD) { mut v =>
+                draw_text(mut v, "t", "What was wrong?", .Body, .Semibold, v.look.ink(), v.look)
+                raw_row(mut v, "reasons", ui.Box { gap: XS }) { mut v => for i in 0..reasons.len() { toggle(mut v, "r-${i}", reasons[i], .None, has(f.why, i), send(.Why { i })) } }
+                raw_row(mut v, "say", ui.Box { gap: SM }) { mut v =>
+                    raw_col(mut v, "in", ui.Box {}) { mut v => entry(mut v, "box", "More", "Anything else", f.words, EntrySpec {}, v.look, { move t => send(.Type { text: move t }) }) }
+                    button(mut v, "send", "Send", .None, ButtonSpec { kind: .Primary, disabled: f.why.len() == 0 && f.words.trim() == "" }, send(.Send))
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,93 @@
+/// Looking at a page as it was drawn: what is under the pointer, how large it is, and which steps of
+/// the system it uses.
+namespace ichor
+
+/// One thing on a drawn page. A window that [[App.inspects]] finds the one under the pointer.
+@derive(Eq)
+pub struct Inspected {
+    name: str
+    facts: Vec<Fact> = []
+    /// Values that are no step of the system.
+    strays: Vec<str> = []
+    /// Where it is in the window.
+    at: Spot = Spot { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+/// What something on the page is made of: its size, the steps it uses, and what is no step at all.
+pub fn inspector<Msg>(mut v: Page<Msg>, key: str, it: Inspected) {
+    let look = v.look
+    raw_col(mut v, key, ui.Box { gap: MD }) { mut v =>
+        cut_line(mut v, "name", it.name, .Body, .Semibold, look.ink(), v.room, look)
+        facts(mut v, "facts", it.facts)
+        if it.strays.len() == 0 { trouble_line(mut v, "fine", .Done, "Every value is a step", look) }
+        for i in 0..it.strays.len() { raw_col_ix(mut v, i, ui.Box {}) { mut v => trouble_line(mut v, "stray", .Warning, "${it.strays[i]} is no step", look) } }
+    }
+}
+
+priv const INSPECTOR: str = "ichor-inspector"
+
+/// The outline round what is under the pointer, and the [[inspector]] in the corner away from it.
+priv fn inspect_over<Msg>(mut v: Page<Msg>, it: Inspected) {
+    let (w, h) = (raw_width(mut v), raw_height(mut v))
+    let look = v.look
+    raw_stack(mut v, INSPECTOR, ui.Box { h: .Fill }) { mut v =>
+        raw_decorative(mut v)
+        let wash = raw_style(mut v, ui.Style { bg: .Some(look.accent_ink()), opacity: 0.24, radius: XXS })
+        raw_col(mut v, "at", ui.Box { h: .Fill, pad: ui.Insets { left: std.num.max<f32>(it.at.x, 0.0), top: std.num.max<f32>(it.at.y, 0.0), ..ui.Insets.zero() } }) { mut v => raw_rect(mut v, "r", ui.Box { style: wash, ..ui.Box.fixed(it.at.w, it.at.h) }) }
+        let left = it.at.x + it.at.w * 0.5 > w * 0.5
+        let low = it.at.y + it.at.h * 0.5 < h * 0.5
+        raw_col(mut v, "place", ui.Box { h: .Fill, align: if left { .Start } else { .End }, justify: if low { .End } else { .Start }, pad: ui.Insets.all(XXL) }) { mut v =>
+            floating(mut v, FloatSpec { width: Span.Md.pt(), pad: LG, radius: R_LG, grow: 1.0 }, look.float()) { mut v => inspector(mut v, "it", it) }
+        }
+    }
+}
+
+/// What is under the pointer on a drawn page.
+priv fn under_pointer<Msg>(w: ui.Scene<Msg>, look: Look) -> Option<Inspected> {
+    let d: view ui.engine.Decl = w.slab.v.decl
+    let (x, y) = (w.eph.pointer_x, w.eph.pointer_y)
+    let own = root().raw.child(INSPECTOR)
+    let found: Option<u64> = .None
+    // The nearest shape round it, as a word says little about the button it is in.
+    let shape: Option<u64> = .None
+    for i in 0..d.len() {
+        if d.id[i] == own { break }
+        let r = w.rect_of(d.id[i]) ?? ui.Rect.zero()
+        if r.w < 1.0 || r.h < 1.0 || x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h { continue }
+        if telling(d, i) {
+            if found is .Some(was) && d.text_len[was] == 0u32 { shape = .Some(was) }
+            found = .Some(i)
+        }
+    }
+    let .Some(i) = found else { return .None }
+    let at = Spot.of(w.rect_of(d.id[i]) ?? ui.Rect.zero())
+    let st: view ui.Style = d.styles[d.style[i].to_u64()]
+    let list: Vec<Fact> = [Fact { label: "Size", value: "${whole(at.w)} × ${whole(at.h)}" }]
+    if d.gap[i] > 0.0 { list.push(Fact { label: "Gap", value: space_word(d.gap[i]) }) }
+    let p = d.pad[i]
+    if p.left + p.top + p.right + p.bottom > 0.0 {
+        list.push(Fact { label: "Inset", value: if p.left == p.right && p.top == p.bottom && p.left == p.top { space_word(p.left) } else { "${whole(p.top)} ${whole(p.right)} ${whole(p.bottom)} ${whole(p.left)}" } })
+    }
+    if st.radius > 0.0 { list.push(Fact { label: "Corner", value: corner_word(st.radius) }) }
+    if d.text_len[i] > 0u32 { list.push(Fact { label: "Type", value: type_word(d.font[i].size_pt, look) }) }
+    if st.bg is .Some(c) && c.a > 0.0 { list.push(Fact { label: "Fill", value: Hsv.from_rgb(c.r.to_f64(), c.g.to_f64(), c.b.to_f64(), Hsv { h: 0.0, s: 0.0, v: 0.0 }).hex() }) }
+    if d.text_len[i] > 0u32 && shape is .Some(k) {
+        let r = w.rect_of(d.id[k]) ?? ui.Rect.zero()
+        let round = d.styles[d.style[k].to_u64()].radius
+        list.push(Fact { label: "In", value: "${whole(r.w)} × ${whole(r.h)}${if round > 0.0 { ", ${corner_word(round)}" } else { "" }}" })
+    }
+    .Some(Inspected { name: if d.text_len[i] > 0u32 { "“${node_text(d, i)}”" } else { "Shape" }, facts: move list, strays: node_strays(d, i, at.w, at.h, palette(look.mode), look), at })
+}
+
+/// Whether there is something to say about a node: it has words, a fill, or room of its own.
+priv fn telling(d: ui.engine.Decl, i: u64) -> bool {
+    let st: view ui.Style = d.styles[d.style[i].to_u64()]
+    let p = d.pad[i]
+    d.text_len[i] > 0u32 || d.gap[i] > 0.0 || p.left + p.top + p.right + p.bottom > 0.0 || (st.bg is .Some(c) && c.a > 0.0)
+}
+
+priv fn whole(x: f32) -> u64 { std.f32.floor(std.num.max<f32>(x, 0.0) + 0.5).to_u64() }
+
+priv fn space_word(x: f32) -> str { for s in SPACES { if s.pt() == x { return "${whole(x)}, ${step_name("${s}")}" } }; "${whole(x)}" }
+priv fn corner_word(x: f32) -> str { for c in CORNERS { if c.pt() == x { return "${whole(x)}, ${step_name("${c}")}" } }; "${whole(x)}" }
+priv fn type_word(x: f32, look: Look) -> str { for r in ROLES { if look.type_pt(r) == x { return "${whole(x)}, ${step_name("${r}")}" } }; "${whole(x)}" }

@@ -1,0 +1,250 @@
+/// A pull request in full: whether it can be merged, what was said, its commits and its checks.
+namespace ichor
+
+/// Where a pull request stands on its way into its branch.
+@derive(Copy, Eq, Show)
+pub enum Merging { Ready, Running, Auto, Failing, Review, Asked, Behind, Conflicts, Queued, Draft, Merged, Closed }
+
+/// Where it stands and the sentence that says why: "Every check passed and Sam approved".
+@derive(Eq)
+pub struct MergeState {
+    at: Merging
+    why: str = ""
+    /// The reader may pass over the rules that hold it.
+    force: bool = false
+}
+
+fn Merging.title(m: Merging) -> str {
+    match m {
+        .Ready => "Ready to merge", .Running => "Checks running", .Auto => "Merges when checks pass", .Failing => "Checks failing", .Review => "Waits for a review", .Asked => "Changes asked"
+        .Behind => "Behind its branch", .Conflicts => "Conflicts", .Queued => "In the merge queue", .Draft => "Draft", .Merged => "Merged", .Closed => "Closed"
+    }
+}
+
+/// The one thing to do about it, where the reader can do one.
+fn Merging.act(m: Merging) -> str {
+    match m { .Auto => "Cancel auto-merge", .Behind => "Update branch", .Conflicts => "Fix conflicts", .Queued => "Leave queue", .Draft => "Ready for review", .Closed => "Reopen", _ => "" }
+}
+
+/// The ways to merge, as they are offered.
+pub const MERGE_WAYS: [str; 3] = ["Squash and merge", "Merge commit", "Rebase and merge"]
+
+/// Whether a pull request can be merged, why, and the one thing to do about it. While it can be
+/// merged that is a [[split_button]] with the way to do it. `act` is that one thing.
+pub fn merge_box<Msg>(mut v: Page<Msg>, key: str, m: MergeState, way: u64, p: Popup, send: |move RowEvent| -> Msg, move act: Msg) {
+    let width = v.room
+    // The room the button at the end takes, with the mark at the start.
+    let picks = m.at is .Ready || m.at is .Running || m.at is .Review && m.force
+    let said = if picks { "Squash and merge" } else { m.at.act() }
+    let end = LG * 2.0 + ICON_MD + MD * 3.0 + if said == "" { 0.0 } else { words_w(mut v, said, .Body, .Semibold, v.look) + if picks { XXL + LINE_H + HAIR } else { XXL } }
+    tray(mut v, key, LG, 0.0) { mut v =>
+        let up = v.look
+        raw_row(mut v, "row", ui.Box { h: .Fixed(32.0), gap: MD, align: .Center }) { mut v =>
+            match m.at {
+                .Running | .Auto | .Queued => draw_mark(mut v, "m", .Acting, ICON_MD, up)
+                .Failing | .Conflicts => tone_mark(mut v, "m", .Error, ICON_MD, up)
+                .Review | .Asked | .Behind => tone_mark(mut v, "m", .Warning, ICON_MD, up)
+                .Ready | .Merged => tone_mark(mut v, "m", .Done, ICON_MD, up)
+                .Draft | .Closed => tone_mark(mut v, "m", .Stopped, ICON_MD, up)
+            }
+            raw_col(mut v, "words", ui.Box { w: .Hug }) { mut v =>
+                draw_text(mut v, "t", m.at.title(), .Body, .Semibold, up.ink(), up)
+                if m.why != "" { cut_line(mut v, "why", m.why, .Caption, .Normal, up.muted(), width - end, up) }
+            }
+            raw_space(mut v)
+            if picks { merge_button(mut v, m.at, way, p, send, move act)
+            } else if m.at.act() != "" { button(mut v, "act", m.at.act(), .None, ButtonSpec {}, move act) } else { let _ = move act }
+        }
+    }
+}
+
+priv fn merge_button<Msg>(mut v: Page<Msg>, at: Merging, way: u64, p: Popup, send: |move RowEvent| -> Msg, move act: Msg) {
+    let items: Vec<MenuItem> = []
+    for i in 0..MERGE_WAYS.len() {
+        let label = MERGE_WAYS[i].clone()
+        if i == way && at is .Running { label = "Merge when ready" }
+        if i == way && at is .Review { label = "Merge anyway" }
+        items.push(MenuItem { label: move label })
+    }
+    split_button(mut v, "merge", items, way, p, if at is .Review { .Secondary } else { .Primary }, send, move act)
+}
+
+/// One commit.
+@derive(Eq)
+pub struct Commit { sha: str, title: str, who: Person, when: str = "", day: str = "", checks: Checks = .None }
+
+/// Commits, newest first, under the day they were made. A click opens one.
+pub fn commit_list<Msg>(mut v: Page<Msg>, key: str, list: [Commit], open: |u64| -> Msg) {
+    let look = v.look
+    let width = v.room
+    raw_col(mut v, key, ui.Box {}) { mut v =>
+        for i in 0..list.len() {
+            let c: view Commit = list[i]
+            if c.day != "" && (i == 0 || list[i - 1].day != c.day) { raw_col_at(mut v, "day", i, ui.Box { pad: ui.Insets { left: MD, top: if i > 0 { MD } else { 0.0 }, right: MD, bottom: 0.0 } }) { mut v => small_head(mut v, "t", c.day, "", look) } }
+            raw_col_at(mut v, "c", i, ui.Box {}) { mut v =>
+                press_line(mut v, "row", c.title, 32.0, false, 0.0, open(i)) { mut v, _warm =>
+                    draw_avatar(mut v, "who", c.who, .Sm, false, look)
+                    let mono = look.mono()
+                    cut_line(mut v, "t", c.title, .Body, .Normal, look.ink(), width - text_w(mut v, c.sha, mono) - words_w(mut v, c.when, .Caption, .Normal, look) - 104.0, look)
+                    raw_space(mut v)
+                    match c.checks { .None => {}, .Running => draw_mark(mut v, "at", .Acting, ICON_SM, look), .Passed => draw_icon(mut v, "at", .Check, ICON_SM, Hue.Green.mark(look)), .Failed { .. } => draw_icon(mut v, "at", .Failed, ICON_SM, Hue.Red.mark(look)) }
+                    let code = raw_style(mut v, ui.Style { font: mono, color: .Some(look.muted()) })
+                    raw_text_box(mut v, "sha", c.sha, .Hug, .Hug, code)
+                    if c.when != "" { draw_text(mut v, "when", c.when, .Caption, .Normal, look.muted(), look) }
+                }
+            }
+        }
+    }
+}
+
+/// One check that ran on a pull request.
+@derive(Eq)
+pub struct Check { name: str, flow: str = "", at: Tone = .Done, said: str = "", took: str = "" }
+
+/// The checks of a pull request, under the workflow each belongs to. A click opens its log.
+pub fn check_list<Msg>(mut v: Page<Msg>, key: str, list: [Check], open: |u64| -> Msg) {
+    let look = v.look
+    let width = v.room
+    raw_col(mut v, key, ui.Box {}) { mut v =>
+        for i in 0..list.len() {
+            let c: view Check = list[i]
+            if c.flow != "" && (i == 0 || list[i - 1].flow != c.flow) {
+                let (done, all): (u64, u64) = (0, 0)
+                for x in list { if x.flow == c.flow { all += 1; if x.at is .Done { done += 1 } } }
+                raw_col_at(mut v, "flow", i, ui.Box { pad: ui.Insets { left: MD, top: if i > 0 { MD } else { 0.0 }, right: MD, bottom: 0.0 } }) { mut v => small_head(mut v, "t", c.flow, "${done} of ${all}", look) }
+            }
+            raw_col_at(mut v, "c", i, ui.Box {}) { mut v =>
+                press_line(mut v, "row", c.name, 32.0, false, 0.0, open(i)) { mut v, warm =>
+                    tone_mark(mut v, "at", c.at, ICON_MD, look)
+                    draw_text(mut v, "t", c.name, .Body, .Normal, look.ink(), look)
+                    cut_line(mut v, "said", c.said, .Caption, .Normal, if c.at is .Error { look.danger_text() } else { look.muted() }, width - words_w(mut v, c.name, .Body, .Normal, look) - 140.0, look)
+                    raw_space(mut v)
+                    if c.took != "" { draw_text(mut v, "took", c.took, .Caption, .Normal, look.muted(), look) }
+                    draw_icon(mut v, "go", .ChevronRight, ICON_SM, if warm { look.ink() } else { look.muted() })
+                }
+            }
+        }
+    }
+}
+
+/// What someone did to a pull request.
+@derive(Copy, Eq, Show)
+pub enum Deed { Opened, Said, Approved, Asked, Pushed, Merged, Closed }
+
+@derive(Eq)
+pub struct Moment { who: Person, did: Deed, what: str = "", when: str = "" }
+
+fn Deed.said(d: Deed) -> str { match d { .Opened => "opened this", .Said => "commented", .Approved => "approved", .Asked => "asked for changes", .Pushed => "pushed", .Merged => "merged it", .Closed => "closed it" } }
+
+/// What happened to a pull request, oldest first. A comment keeps its words under its writer; the
+/// rest take one line.
+pub fn timeline<Msg>(mut v: Page<Msg>, key: str, list: [Moment], send: |TextEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    raw_col(mut v, key, ui.Box { gap: LG }) { mut v =>
+        for i in 0..list.len() {
+            let e: view Moment = list[i]
+            let speaks = e.did is .Opened | .Said | .Approved | .Asked
+            raw_row_ix(mut v, i, ui.Box { gap: MD }) { mut v =>
+                raw_col(mut v, "mark", ui.Box { w: .Fixed(24.0), align: .Center }) { mut v =>
+                    if speaks { draw_avatar(mut v, "who", Person { at: .None, ..e.who.clone() }, .Md, true, look) } else {
+                        icon_cell(mut v, "did", match e.did { .Pushed => .Commit, .Merged => .Merge, _ => .PullClosed }, ICON_MD, 24.0, match e.did { .Merged => Hue.Purple.mark(look), .Closed => Hue.Red.mark(look), _ => look.muted() })
+                    }
+                }
+                raw_col(mut v, "said", ui.Box { w: .Fill, gap: XXS }) { mut v =>
+                    raw_row(mut v, "head", ui.Box { h: .Fixed(24.0), gap: SM, align: .Center }) { mut v =>
+                        draw_text(mut v, "who", e.who.name, .Body, .Semibold, look.ink(), look)
+                        if e.did is .Approved { draw_icon(mut v, "ok", .Success, ICON_SM, Hue.Green.mark(look)) }
+                        if e.did is .Asked { draw_icon(mut v, "ask", .Warning, ICON_SM, Hue.Amber.mark(look)) }
+                        draw_text(mut v, "did", if e.did is .Pushed { "pushed ${e.what}" } else { e.did.said() }, .Body, .Normal, look.muted(), look)
+                        raw_space(mut v)
+                        if e.when != "" { draw_text(mut v, "when", e.when, .Caption, .Normal, look.muted(), look) }
+                    }
+                    if speaks && e.what != "" { raw_within(mut v, width - 24.0 - MD) { mut v => formatted(mut v, "words", e.what, .None, send) } }
+                }
+            }
+        }
+    }
+}
+
+/// The parts of a pull request in full.
+@derive(Copy, Eq, Show)
+pub enum PullTab { Changes, Talk, Commits, Checks }
+
+pub const PULL_TABS: [PullTab; 4] = [.Changes, .Talk, .Commits, .Checks]
+
+@derive(Eq)
+pub enum PageEvent {
+    Tab { to: PullTab }
+    /// Merge it, or do what stands in the place of that.
+    Merge
+    /// The list of ways to merge.
+    Ways { ev: RowEvent }
+    Copy
+    Browse
+    Close
+}
+
+/// What a [[pull_page]] keeps between draws.
+pub struct PullPage { tab: PullTab = .Changes, way: u64 = 0, menu: Popup = Popup {}, copied: bool = false }
+
+pub fn PullPage.apply(mut s: PullPage, ev: PageEvent) {
+    match ev {
+        .Tab { to } => s.tab = to
+        .Ways { ev: m } => match m { .Pick { i } => { s.way = i; s.menu = Popup {} }, .Popup { ev: p } => s.menu.apply(p) }
+        .Copy => s.copied = true
+        _ => {}
+    }
+}
+
+fn PullTab.name(t: PullTab) -> str { match t { .Changes => "Changes", .Talk => "Conversation", .Commits => "Commits", .Checks => "Checks" } }
+
+/// A pull request in full, in place of the conversation: its title, whether it can be merged and
+/// four parts. `body` draws the one that is open, with [[changes_review]], [[timeline]],
+/// [[commit_list]] and [[check_list]]. A and D go through the parts.
+pub fn pull_page<Msg>(mut v: Page<Msg>, key: str, p: Pull, m: MergeState, s: PullPage, send: |move PageEvent| -> Msg, body: |mut Page<Msg>, PullTab| -> ()) {
+    raw_col(mut v, key, ui.Box { gap: MD }) { mut v =>
+        pull_top(mut v, p, m, s, send)
+        raw_col(mut v, "body", ui.Box {}) { mut v => body(mut v, s.tab) }
+    }
+}
+
+priv fn pull_top<Msg>(mut v: Page<Msg>, p: Pull, m: MergeState, s: PullPage, send: |move PageEvent| -> Msg) {
+    pull_head(mut v, p, s.copied, send)
+    merge_box(mut v, "merge", m, s.way, s.menu, { move ev => send(.Ways { ev: move ev }) }, send(.Merge))
+    pull_tabs(mut v, p, s.tab, send)
+}
+
+priv fn pull_head<Msg>(mut v: Page<Msg>, p: Pull, copied: bool, send: |move PageEvent| -> Msg) {
+    let look = v.look
+    let width = v.room
+    raw_row(mut v, "head", ui.Box { h: .Fixed(LINE_H), gap: SM, align: .Center }) { mut v =>
+        draw_icon(mut v, "i", p.at.icon(), ICON_MD, p.at.hue().mark(look))
+        draw_text(mut v, "n", "#${p.number}", .Body, .Normal, look.muted(), look)
+        cut_line(mut v, "t", p.title, .Body, .Semibold, look.ink(), width - 160.0, look)
+        raw_space(mut v)
+        tap(mut v, "copy", if copied { "Copied" } else { "Copy link" }, if copied { .Check } else { .Copy }, look.muted(), send(.Copy))
+        tap(mut v, "web", "Open in the browser", .Open, look.muted(), send(.Browse))
+        tap(mut v, "close", "Close", .Close, look.muted(), send(.Close))
+    }
+}
+
+priv fn pull_tabs<Msg>(mut v: Page<Msg>, p: Pull, at: PullTab, send: |move PageEvent| -> Msg) {
+    let look = v.look
+    let names: Vec<str> = []
+    let now: u64 = 0
+    for i in 0..4u64 { names.push(PULL_TABS[i].name()); if PULL_TABS[i] == at { now = i } }
+    raw_row(mut v, "tabs", ui.Box { gap: MD, align: .Center }) { mut v =>
+        tabs(mut v, "parts", names, now, { i => send(.Tab { to: PULL_TABS[i] }) })
+        if p.added + p.removed > 0 { line_counts(mut v, "lines", p.added, p.removed) }
+        raw_space(mut v)
+        raw_row(mut v, "keys", ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v =>
+            raw_decorative(mut v)
+            draw_text(mut v, "t", "Tabs", .Caption, .Normal, look.muted(), look)
+            kbd(mut v, "a", "A")
+            kbd(mut v, "d", "D")
+        }
+    }
+    on_shortcut(mut v, "a", send(.Tab { to: PULL_TABS[wrap_step(now, 4, false)] }))
+    on_shortcut(mut v, "d", send(.Tab { to: PULL_TABS[wrap_step(now, 4, true)] }))
+}

@@ -1,0 +1,204 @@
+/// A [[formatted]] text that can be selected from one end to the other: a drag goes on from a heading
+/// into a list, a table and code. What is copied is the words, as they read.
+namespace ichor
+
+/// The words of a text without its marks, and where the words of each block start in them, cell by
+/// cell where it has cells.
+priv struct Plain { words: str, at: Vec<Vec<u64>> }
+
+priv fn plain_of(m: Marked) -> Plain {
+    let out = Plain { words: "", at: [] }
+    for i in 0..m.blocks.len() {
+        let b: view Block = m.blocks[i]
+        let starts: Vec<u64> = []
+        if b.shape is .Rule { out.at.push(move starts); continue }
+        if out.words != "" { out.words.push(if b.shape is .Item && i > 0 && m.blocks[i - 1].shape is .Item { "\n" } else { "\n\n" }) }
+        if b.shape is .Item {
+            for _ in 0..b.level { out.words.push("  ") }
+            out.words.push(match b.bullet { .Figure { n } => "${n}. ", .Task { done } => if done { "- [x] " } else { "- [ ] " }, _ => "- " })
+        }
+        if b.shape is .Grid | .Front {
+            let across = if b.shape is .Front { 2 } else { b.cols }
+            for k in 0..b.cells.len() {
+                if k > 0 { out.words.push(if k % across == 0 { "\n" } else { "\t" }) }
+                starts.push(out.words.len())
+                out.words.push(b.cells[k].words)
+            }
+        } else {
+            starts.push(out.words.len())
+            out.words.push(b.text.words)
+        }
+        out.at.push(move starts)
+    }
+    move out
+}
+
+/// The words of a [[formatted]] text as they are copied.
+pub fn formatted_words(text: str) -> str { plain_of(read_marked(text, false)).words.clone() }
+
+/// Follows a text that is read in a [[formatted_pick]]. Call it when the text is set and each time it
+/// changes, or what is copied is what was there before.
+pub fn Writing.reads(mut w: Writing, text: str) {
+    let words = formatted_words(text)
+    if words == w.text { return }
+    let n = words.len()
+    w.text = move words
+    w.caret = w.text.floor_char_boundary(std.num.min<u64>(w.caret, n))
+    w.anchor = w.text.floor_char_boundary(std.num.min<u64>(w.anchor, n))
+}
+
+/// Letters in a row where they are drawn. `at` is where they start in the plain words, and `along`
+/// how far each byte stands from `x`. In the code of block `code` the first letter is `inset` in and
+/// `over` down.
+priv struct Seat { x: f32, y: f32, h: f32, at: u64, along: Vec<f32>, code: Option<u64> = .None, inset: f32 = 0.0, over: f32 = 0.0 }
+
+priv fn Seat.w(s: Seat) -> f32 { s.along[s.along.len() - 1] }
+priv fn Seat.end(s: Seat) -> u64 { s.at + s.along.len() - 1 }
+
+priv fn seat_set<Msg>(mut v: Page<Msg>, mut out: Vec<Seat>, t: Worded, set: Typeset, role: Role, heavy: bool, x: f32, y: f32, at: u64, look: Look) {
+    let lh = line_pt(role)
+    for b in set.bits {
+        let m = t.spans[b.manner]
+        let laid = lay_out(mut v, t.words[b.from..b.to], manner_font(m, role, heavy, look), 1_000_000.0)
+        out.push(Seat { x: x + b.x + if m.code { CODE_PAD } else { 0.0 }, y: y + b.line.to_f32() * lh, h: lh, at: at + b.from, along: laid.x.clone() })
+    }
+}
+
+priv fn seats_of<Msg>(mut v: Page<Msg>, r: Rich, plain: Plain, look: Look) -> Vec<Seat> {
+    let out: Vec<Seat> = []
+    let y: f32 = 0.0
+    for i in 0..r.at.len() {
+        let b: view Block = r.text.blocks[i]
+        let p: view Placed = r.at[i]
+        y += p.gap
+        match b.shape {
+            .Rule => {}
+            .Grid => {
+                let top = y
+                for row in 0..p.rows.len() {
+                    let x = p.x
+                    for c in 0..b.cols {
+                        let k = row * b.cols + c
+                        let tall = p.cells[k].lines.to_f32() * line_pt(.Body)
+                        seat_set(mut v, mut out, b.cells[k], p.cells[k], .Body, row == 0, x + LG, top + (p.rows[row] - tall) * 0.5, plain.at[i][k], look)
+                        x += p.ws[c]
+                    }
+                    top += p.rows[row]
+                }
+            }
+            .Front => {
+                let top = y + MD
+                for row in 0..p.rows.len() {
+                    seat_set(mut v, mut out, b.cells[row * 2], p.cells[row * 2], .Caption, false, p.x + LG, top, plain.at[i][row * 2], look)
+                    seat_set(mut v, mut out, b.cells[row * 2 + 1], p.cells[row * 2 + 1], .Caption, false, p.x + LG * 2.0 + p.ws[0], top, plain.at[i][row * 2 + 1], look)
+                    top += p.rows[row]
+                }
+            }
+            .Code => {
+                let line: f32 = look.type_pt(.Caption) + XS
+                let set = set_code(mut v, b.text.words, false, r.w - p.x, look)
+                let top = y + 36.0
+                let at = plain.at[i][0]
+                for l in 0..set.lines.len() {
+                    let s: view str = set.lines[l]
+                    for k in 0..set.cuts[l].len() {
+                        let c = set.cuts[l][k]
+                        let hang: f32 = if k > 0 { hang_of(s, set.most).to_f32() * set.cw } else { 0.0 }
+                        let along: Vec<f32> = []
+                        for q in c.from..=c.to { along.push(letters(s, c.from, q).to_f32() * set.cw) }
+                        out.push(Seat { x: p.x + LG + hang, y: top, h: line, at: at + c.from, along: move along, code: .Some(i), inset: p.x + LG, over: y + 36.0 })
+                        top += line
+                    }
+                    at += s.len() + 1
+                }
+            }
+            _ => seat_set(mut v, mut out, b.text, p.set, role_of(b), b.shape is .Heading, p.x + if b.shape is .Item { LIST_IN } else { 0.0 }, y, plain.at[i][0], look)
+        }
+        y += p.h
+    }
+    move out
+}
+
+/// How far `at` is from `from..to`.
+priv fn apart(at: f32, from: f32, to: f32) -> f32 { if at < from { from - at } else if at > to { at - to } else { 0.0 } }
+
+/// The place in the plain words nearest to a point: the nearest line first, then along it.
+priv fn seat_at(seats: [Seat], words: str, x: f32, y: f32) -> u64 {
+    let best: u64 = 0
+    let (dy, dx): (f32, f32) = (1_000_000.0, 1_000_000.0)
+    for i in 0..seats.len() {
+        let s: view Seat = seats[i]
+        let (b, a) = (apart(y, s.y, s.y + s.h), apart(x, s.x, s.x + s.w()))
+        if b < dy || (b == dy && a < dx) { best = i; dy = b; dx = a }
+    }
+    if seats.len() == 0 { return 0 }
+    let s: view Seat = seats[best]
+    let at = s.at
+    while at < s.end() {
+        let next = after(words, at)
+        if x - s.x < (s.along[at - s.at] + s.along[next - s.at]) * 0.5 { return at }
+        at = next
+    }
+    at
+}
+
+/// What someone did in a [[formatted_pick]]: give `.Pick` to the [[Writing]] beside the text.
+@derive(Eq)
+pub enum PickEvent { Text { ev: TextEvent }, Pick { ev: Stroke } }
+
+/// A [[formatted]] text whose words can be selected and copied, by the pointer or with Shift and the
+/// arrows. `w` holds what is selected: keep it on the same text with [[Writing.reads]], and hand it to
+/// [[App.writings]], or it cannot copy. Links and the buttons on code still work.
+pub fn formatted_pick<Msg>(mut v: Page<Msg>, key: str, text: str, w: Writing, copied: Option<u64>, send: |move PickEvent| -> Msg) {
+    let look = v.look
+    let r = rich(mut v, text, false, v.room, look)
+    let plain = plain_of(r.text)
+    let seats = seats_of(mut v, r, plain, look)
+    let (a, b) = w.span()
+    let plains: Vec<ui.Rect> = []
+    let codes: Vec<CodeWash> = []
+    for i in 0..seats.len() {
+        let s: view Seat = seats[i]
+        if b <= a || a > s.end() || b < s.at || (a == s.end() && a != s.at) || (b == s.at && a != s.at) { continue }
+        let x0 = s.x + s.along[std.num.max<u64>(a, s.at) - s.at]
+        let x1 = s.x + s.along[std.num.min<u64>(b, s.end()) - s.at]
+        // An empty line in the middle of what is selected still shows as a small mark.
+        if s.at == s.end() { x1 += XS }
+        if s.code is .Some(c) { codes.push(CodeWash { block: c, at: ui.Rect.new(x0 - s.inset, s.y - s.over, x1 - x0, s.h) }); continue }
+        // Words of one line are one band, over the spaces and the changes of look between them.
+        let n = plains.len()
+        if i > 0 && n > 0 && seats[i - 1].end() + 1 >= s.at && seats[i - 1].y == s.y && a < s.at { plains[n - 1].w = x1 - plains[n - 1].x } else { plains.push(ui.Rect.new(x0, s.y, x1 - x0, s.h)) }
+    }
+    raw_stack(mut v, key, ui.Box { h: .Hug }) { mut v =>
+        raw_stack(mut v, "washes", ui.Box { h: .Fill }) { mut v => draw_washes(mut v, plains, look) }
+        draw_rich(mut v, "text", r, 1_000_000_000.0, copied, look.ink(), look, 0, codes, { _, ev => send(.Text { ev }) })
+        raw_on_input(mut v) { move e =>
+            match e.kind {
+                .Down { button, clicks } => {
+                    if !(button is .Left) { return .Pass }
+                    let at = seat_at(seats, plain.words, e.x, e.y)
+                    if clicks >= 3u32 { .Send(send(.Pick { ev: .All })) }
+                    else if clicks == 2u32 { .Send(send(.Pick { ev: .Word { at } })) }
+                    else { .Send(send(.Pick { ev: .Place { at, extend: e.mods.shift, hold: true } })) }
+                }
+                .Move => {
+                    if !w.held { return .Pass }
+                    let at = seat_at(seats, plain.words, e.x, e.y)
+                    if at == w.caret { .Take } else { .Send(send(.Pick { ev: .Place { at, extend: true, hold: true } })) }
+                }
+                .Up { .. } | .Cancel => if w.held { .Send(send(.Pick { ev: .Release })) } else { .Pass }
+                .Focus => .Send(send(.Pick { ev: .Focus { on: true } }))
+                .Blur => .Send(send(.Pick { ev: .Focus { on: false } }))
+                .Key { key: k, .. } => {
+                    let md = e.mods
+                    match k {
+                        .Left | .Right => if md.shift { .Send(send(.Pick { ev: .Step { right: k is .Right, word: md.opt, extend: true } })) } else { .Pass }
+                        .Char { ch } => if !md.cmd { .Pass } else if ch == 97u32 { .Send(send(.Pick { ev: .All })) } else if ch == 99u32 { .Send(send(.Pick { ev: .Copy })) } else { .Pass }
+                        _ => .Pass
+                    }
+                }
+                _ => .Pass
+            }
+        }
+    }
+}

@@ -142,6 +142,15 @@ priv fn end_beside<Msg>(mut v: Page<Msg>, side: Side, move g: ui.Group) {
 
 priv fn has(list: [u64], x: u64) -> bool { for i in list { if i == x { return true } }; false }
 
+/// Puts `x` on the list, or takes it off when it is there.
+priv fn flip(mut list: Vec<u64>, x: u64) {
+    let next: Vec<u64> = []
+    let was = false
+    for i in list { if i == x { was = true } else { next.push(i) } }
+    if !was { next.push(x) }
+    list = move next
+}
+
 /// The fills of the chosen rows of a list. Neighbours are one block. A row that joins two blocks is
 /// filled from both sides until they meet in its middle, and taking it off plays that back; a row
 /// on its own fades in where it is. `ys` are the tops of the rows, `h` their height, and
