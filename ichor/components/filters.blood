@@ -63,7 +63,7 @@ priv fn filter_options<Msg>(mut v: Page<Msg>, f: Filter, p: Popup, grow: f32, lo
     let items: Vec<MenuItem> = [MenuItem { label: "Any" }]
     for o in f.options { items.push(MenuItem { label: o.clone() }) }
     let on = match f.chosen { .Some(k) => k + 1, .None => 0 }
-    panel(mut v, .Bottom, look.metrics().control, Span.Sm.pt(), grow, up) { mut v =>
+    panel(mut v, .Bottom, look.metrics().control, Span.Sm.pt(), grow, arriving(grow), up) { mut v =>
         raw_key(mut v, .Escape, ui.Mods {}, send(.Menu { ev: .Popup { ev: .Close } }))
         menu_rows(mut v, "menu", items, found(items, ""), p, ListLook { width: Span.Sm.pt(), eager: false }, "", up, { k => k == on }, { move ev => send(.Menu { ev: move ev }) })
     }

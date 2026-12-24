@@ -1,6 +1,6 @@
 Package {
     name: "plans"
-    version: "0.3.0"
+    version: "0.4.0"
     entry: "plans.main"
     ffi: Ffi { symbols: [] }
     deps: [Dep { name: "ichor", allow_ffi: true }]

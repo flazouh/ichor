@@ -449,11 +449,11 @@ priv fn select_box<Msg: std.Clone>(
         }
         let seen = lingers(mut v, open, value)
         let grow = opening(mut v, "grow", seen)
-        if seen {
+        if fading(seen, grow) {
             let up = look.float()
-            let st = raw_style(mut v, arriving(grow))
+            let st = raw_style(mut v, if seen { arriving(grow) } else { surfacing(grow) })
             raw_col(mut v, "drop", ui.Box { style: st, pad: ui.Insets { top: m.control + SM, ..ui.Insets.zero() } }) { mut v =>
-                select_panel(mut v, options, chosen, grow, up, toggle.clone(), pick)
+                select_panel(mut v, options, chosen, grow, up, if open { .Some(toggle.clone()) } else { .None }, pick)
             }
         }
     }
@@ -541,12 +541,12 @@ priv fn knob<Msg>(mut v: Page<Msg>, key: str, x: f32, y: f32, size: f32, look: L
     }
 }
 
-priv fn select_panel<Msg>(mut v: Page<Msg>, options: [str], chosen: Option<u64>, grow: f32, up: Look, move shut: Msg, pick: |u64| -> Msg) {
+priv fn select_panel<Msg>(mut v: Page<Msg>, options: [str], chosen: Option<u64>, grow: f32, up: Look, move shut: Option<Msg>, pick: |u64| -> Msg) {
     let radius = R_LG
     let st = raw_style(mut v, ui.Style { overlay: true })
     raw_stack(mut v, "float", ui.Box { style: st }) { mut v =>
         // In here, because the layer that closes the menu shuts keys out of the trigger.
-        raw_key(mut v, .Escape, ui.Mods {}, move shut)
+        if shut is .Some(m) { raw_key(mut v, .Escape, ui.Mods {}, m) }
         pane(mut v, FloatSpec { width: v.room, radius, grow }, up)
         raw_col(mut v, "panel", ui.Box { pad: ui.Insets.all(LIST_PAD) }) { mut v =>
             option_list(mut v, "menu", options, .Menu, up, { i => chosen == .Some(i) }, pick)

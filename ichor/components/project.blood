@@ -1,13 +1,18 @@
 /// The mark of a project: a tile of its colour with its letters, or an icon it picked.
 namespace ichor
 
-/// A project by name. Leave the hue out and the name picks one, the same everywhere.
+/// A project by name. Leave the hue out and the name picks one, the same everywhere. A service has its
+/// own logo, which stands bare in its own colours: make those with [[service]].
 @derive(Eq)
-pub struct Project { name: str, hue: Option<Hue> = .None, icon: Option<Icon> = .None }
+pub struct Project { name: str, hue: Option<Hue> = .None, icon: Option<Icon> = .None, logo: Option<Logo> = .None }
 
 /// How large the tile is: in a line of words, in a row, in a list or at the head of a page.
 @derive(Copy, Eq, Show)
 pub enum TileSize { Sm, Md, Lg, Xl }
+
+/// The mark of a service an app connects to or signs in to: its logo when it is one of [[LOGOS]], and
+/// otherwise a tile with its letters. `name` is what the row says, when that is not the service's own name.
+pub fn service(who: str, name: str = "") -> Project { Project { name: if name == "" { who.clone() } else { name.clone() }, logo: logo_of(who) } }
 
 fn TileSize.pt(s: TileSize) -> f32 { match s { .Sm => 14.0, .Md => 16.0, .Lg => 20.0, .Xl => 32.0 } }
 
@@ -18,6 +23,7 @@ priv fn project_letters(name: str, most: u64) -> str { initials(name, most) }
 
 priv fn draw_project<Msg>(mut v: Page<Msg>, key: str, p: Project, size: TileSize, look: Look) {
     let s = size.pt()
+    if p.logo is .Some(l) { draw_logo(mut v, key, l, s); return }
     let st = raw_style(mut v, ui.Style { bg: .Some(p.shade().fill()), radius: match size { .Sm | .Md | .Lg => R_XS, .Xl => R_MD } })
     raw_row(mut v, key, ui.Box { style: st, align: .Center, justify: .Center, ..ui.Box.fixed(s, s) }) { mut v =>
         raw_decorative(mut v)

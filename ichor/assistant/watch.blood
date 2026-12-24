@@ -99,7 +99,7 @@ fn ServerCall.height<Msg>(c: ServerCall, mut v: Page<Msg>, width: f32, look: Loo
 /// The calls made to one server: its mark, whose account, how many ran, and a line for each.
 /// Open it while a call runs and fold it when they end. `act` arrives from the button that `fix`
 /// names, such as "Sign in again"; "" for none.
-pub fn server_calls<Msg>(mut v: Page<Msg>, key: str, server: str, icon: Icon, account: str, calls: [ServerCall], running: bool, open: bool, fix: str, move toggle: Msg, move act: Msg) {
+pub fn server_calls<Msg>(mut v: Page<Msg>, key: str, server: Project, account: str, calls: [ServerCall], running: bool, open: bool, fix: str, move toggle: Msg, move act: Msg) {
     let look = v.look
     let up = look.raise(2)
     let width = v.room - LG * 2.0
@@ -116,9 +116,9 @@ pub fn server_calls<Msg>(mut v: Page<Msg>, key: str, server: str, icon: Icon, ac
     raw_col(mut v, key, ui.Box { style: st, pad: ui.Insets.xy(LG, XS) }) { mut v =>
         raw_standing(mut v, up, width) { mut v =>
             raw_row(mut v, "top", ui.Box { h: .Fixed(ROW_H), gap: SM, align: .Center }) { mut v =>
-                row_head(mut v, "${server}, ${said}", open, move toggle) { mut v, warm =>
-                    draw_icon(mut v, "icon", icon, ICON_MD, up.ink())
-                    draw_text(mut v, "name", server, .Body, .Semibold, up.ink(), up)
+                row_head(mut v, "${server.name}, ${said}", open, move toggle) { mut v, warm =>
+                    draw_project(mut v, "icon", server, .Md, up)
+                    draw_text(mut v, "name", server.name, .Body, .Semibold, up.ink(), up)
                     draw_text(mut v, "said", said, .Caption, .Normal, up.muted(), up)
                     raw_space(mut v)
                     if running { tone_mark(mut v, "mark", .Working, 14.0, up) } else if lost == n && n > 0 { tone_mark(mut v, "mark", .Error, 14.0, up) }

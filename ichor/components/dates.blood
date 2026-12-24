@@ -408,10 +408,10 @@ pub fn date_picker<Msg>(
         let kept = raw_spring(mut v, "kept", if s.open { 1.0 } else { 0.0 }, LANDS) > 0.5
         let open = s.open || (s.landed && kept)
         let grow = opening(mut v, "grow", open)
-        if open {
+        if fading(open, grow) {
             let up = look.float()
             let wide = cal_width(spec.cal, up) + 24.0 + if presets.len() > 0 { 140.0 } else { 0.0 } + if spec.time { 112.0 } else { 0.0 }
-            let st = raw_style(mut v, arriving(grow))
+            let st = raw_style(mut v, if open { arriving(grow) } else { surfacing(grow) })
             let pad = ui.Insets { top: m.control + SM, ..ui.Insets.zero() }
             let align: ui.Align = if spec.end { .End } else { .Start }
             raw_col(mut v, "drop", ui.Box { style: st, w: .Fixed(if spec.end { width } else { 0.0 }), pad, align }) { mut v =>

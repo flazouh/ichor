@@ -27,12 +27,16 @@ pub fn setup_window<Msg>(mut v: Page<Msg>, key: str, s: Installer, send: |Instal
         raw_row(mut v, "head", ui.Box { gap: LG, align: .Center }) { mut v =>
             draw_icon(mut v, "mark", s.icon, XXXL, look.ink())
             raw_col(mut v, "words", ui.Box {}) { mut v =>
-                draw_text(mut v, "t", if s.at is .Done { if s.removing { "${s.name} is removed" } else { "${s.name} is ready" } } else { "${does} ${s.name}" }, .Title, .Semibold, look.ink(), look)
+                let come = raw_style(mut v, ui.Style { fade_enter: true, transition: .Curve(MODERATE.enter) })
+                raw_row_at(mut v, "title", if s.at is .Done { 1 } else { 0 }, ui.Box { style: come }) { mut v => draw_text(mut v, "t", if s.at is .Done { if s.removing { "${s.name} is removed" } else { "${s.name} is ready" } } else { "${does} ${s.name}" }, .Title, .Semibold, look.ink(), look) }
                 draw_text(mut v, "v", "Version ${s.version}", .Caption, .Normal, look.muted(), look)
             }
         }
         raw_within(mut v, v.room - XXL * 2.0) { mut v =>
-            tray(mut v, "about", LG, SM) { mut v => install_words(mut v, s, send) }
+            tray(mut v, "about", LG, SM) { mut v =>
+                let come = raw_style(mut v, ui.Style { fade_enter: true, transition: .Curve(MODERATE.enter) })
+                raw_col_at(mut v, "on", match s.at { .Ready => 0, .Going { .. } => 1, .Done => 2, .Failed { .. } => 3 }, ui.Box { gap: SM, style: come }) { mut v => install_words(mut v, s, send) }
+            }
         }
         raw_col(mut v, "end", ui.Box { h: .Fill, justify: .End }) { mut v =>
             raw_row(mut v, "acts", ui.Box { gap: SM, justify: .End }) { mut v =>

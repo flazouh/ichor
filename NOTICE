@@ -13,3 +13,8 @@ The icons in `ichor/foundations/icons.blood` are drawn from Hugeicons' free set,
 licenses/hugeicons.txt. The marks of languages, frameworks and tools
 among them, and the icons in `tools/drawings`, are drawn for Ichor.
 The names and logos of those projects belong to their owners.
+
+The logos of services in `tools/logos`, from which `ichor/foundations/logos.blood` is written, were
+collected by Glaze from svgl (MIT, licenses/svgl.txt), Lobe Icons (MIT, licenses/lobe-icons.txt),
+Context7 (MIT, licenses/context7.txt), gilbarbara/logos (CC0) and Simple Icons (CC0). They are trademarks
+of their owners and stand here only to name those services. Ichor is not made or endorsed by them.

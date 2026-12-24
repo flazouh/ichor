@@ -181,7 +181,7 @@ pub fn tooltip<Msg>(mut v: Page<Msg>, key: str, tip: str, combo: str, side: Side
 }
 
 priv fn bubble<Msg>(mut v: Page<Msg>, tip: str, combo: str, side: Side, h: f32, grow: f32, up: Look) {
-    let g = open_beside(mut v, side, h, h, SM, grow)
+    let g = open_beside(mut v, side, h, h, SM, surfacing(grow))
     let w = tip_width(mut v, tip, combo, up)
     tip_face(mut v, Tip { at: ui.Rect.zero(), text: tip.clone(), combo: combo.clone(), ix: 0 }, w, grow, up)
     end_beside(mut v, side, move g)

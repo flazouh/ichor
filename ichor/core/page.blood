@@ -20,6 +20,7 @@ pub struct Page<Msg> {
     priv runs: bool = false
     /// What a [[live_region]] has to say.
     priv live: Vec<LiveWords> = []
+    priv housing: Housing = Housing {}
 }
 
 /// How a control looks while something is done to it.
@@ -255,16 +256,16 @@ priv fn raw_space<Msg>(mut p: Page<Msg>) { p.v.space() }
 
 priv fn raw_spacer<Msg>(mut p: Page<Msg>, key: str, w: ui.Sizing, h: ui.Sizing) { p.v.spacer(key, w, h) }
 
-priv fn raw_button_box<Msg>(mut p: Page<Msg>, key: str, label: str, w: ui.Sizing, h: ui.Sizing, style: ui.StyleId, move msg: Msg) {
+priv fn raw_button_box<Msg>(mut p: Page<Msg>, key: str, label: str, w: ui.Sizing, h: ui.Sizing, style: ui.StyleId, move msg: Msg, move note: Option<Memo> = .None) {
     if p.pose is .Some(_) {
         // Only a shape with a name, so that a picture of a button is no stop for the keyboard.
-        let _ = move msg
+        let _ = (move msg, move note)
         p.v.rect(key, ui.Box { w, h, style })
         p.v.describe(0, label)
         return
     }
     let from = p.v.scope_id().child(key)
-    p.v.button_box(key, label, w, h, style, Sent<Msg> { msg: .Some(move msg), from })
+    p.v.button_box(key, label, w, h, style, Sent<Msg> { msg: .Some(move msg), from, note: move note })
 }
 
 priv fn raw_spring<Msg>(mut p: Page<Msg>, name: str, target: f32, token: ui.motion.Token) -> f32 { p.v.spring(name, target, token) }

@@ -420,6 +420,8 @@ priv fn diff_lines<Msg>(mut v: Page<Msg>, p: Patch, d: DiffView, parts: [DiffPar
                 }
                 if open { drawn += b.rows.len() }
             } else {
+                // The first part and the one after a gap can start at the same line, and one of them is empty.
+                if b.rows.len() == 0 { continue }
                 raw_col_at(mut v, "part", b.at, ui.Box {}) { mut v =>
                     for i in 0..b.rows.len() { if from + i < d.most { diff_row(mut v, i, p, d, b.rows[i], s, tongue, styles, over, up) } }
                 }

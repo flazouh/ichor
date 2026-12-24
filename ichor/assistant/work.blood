@@ -335,7 +335,7 @@ pub fn context_meter<Msg>(mut v: Page<Msg>, key: str, parts: [Holding], room: f3
         if open {
             let up = look.float()
             let wide: f32 = 240.0
-            let g = open_beside(mut v, .Bottom, ROW_H, ROW_H, SM, grow)
+            let g = open_beside(mut v, .Bottom, ROW_H, ROW_H, SM, arriving(grow))
             floating(mut v, FloatSpec { width: wide, pad: LG, gap: MD, radius: R_LG, grow }, up) { mut v => held_face(mut v, parts, used, room, share, up) }
             end_beside(mut v, .Bottom, move g)
         }

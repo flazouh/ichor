@@ -32,7 +32,7 @@ pub fn status_control<Msg>(mut v: Page<Msg>, key: str, label: str, icon: Icon, g
     // Room for the widest share, so the control stands still while it counts.
     let words = words_w(mut v, if at is .Working { share } && share is .Some(_) { "${going} 100%" } else { said }, .Body, .Semibold, look)
     let face = m.pad_x * 2.0 - XS + m.icon + m.gap + words
-    let w = face + if act is .Some(_) { m.control } else { 0.0 }
+    let w = raw_spring(mut v, "${key}-w", face + if act is .Some(_) { m.control } else { 0.0 }, FAST)
     let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Fill)), radius: m.radius })
     raw_stack(mut v, key, ui.Box { style: st, ..ui.Box.fixed(w, m.control) }) { mut v =>
         let over = raw_hover_within(mut v, raw_scope_id(v).child("said"))

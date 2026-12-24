@@ -562,6 +562,8 @@ priv fn queue_pile<Msg>(mut v: Page<Msg>, q: [Queued], width: f32, rest: f32, ca
     // It outlasts the gaps between the cards.
     let over = raw_hover_within(mut v, me) || held is .Some(_)
     let open = raw_spring(mut v, "open", if over { 1.0 } else { 0.0 }, LANDS) > 0.5
+    // What the closed pile hides comes and goes with it.
+    let seen = ui.clamp01(raw_spring(mut v, "seen", if open { 1.0 } else { 0.0 }, FAST))
     let pitch = card_h + SM
     let tall = if open { n.to_f32() * pitch - SM } else { rest }
     // Between two whole numbers the spring draws one hop, and it is level again at the next.
@@ -575,7 +577,7 @@ priv fn queue_pile<Msg>(mut v: Page<Msg>, q: [Queued], width: f32, rest: f32, ca
             for turn in 0..n + 1 {
                 let i = if turn < n { n - 1 - turn } else if held is .Some(m) && place_in(q, noted(m)) is .Some(h) { h } else { continue }
                 let mine = held is .Some(m) && noted(m) == q[i].id
-                if mine && turn < n || !open && i > 2 { continue }
+                if mine && turn < n || i > 2 && !fading(open, seen) { continue }
                 // Counted up from the front card, which stays under the pointer when the pile opens.
                 let slot = i.to_f32() * if open { pitch } else { LG }
                 let shy = if open { 0.0 } else { std.f32.round(i.to_f32() * width * 0.025) }
@@ -585,12 +587,14 @@ priv fn queue_pile<Msg>(mut v: Page<Msg>, q: [Queued], width: f32, rest: f32, ca
                 let edge = raw_spring(mut v, "x-${q[i].id}", shy, MODERATE)
                 let face = if mine { up.raise(2) } else { up }
                 let st = raw_style(mut v, ui.Style { transition: .Curve(MODERATE.enter), ..face.solid(R_LG) })
-                let come = raw_style(mut v, ui.Style { fade_enter: true, transition: .Curve(MODERATE.enter) })
+                let come = raw_style(mut v, if i > 2 { ui.Style { opacity: seen } } else { ui.Style { fade_enter: true, transition: .Curve(MODERATE.enter) } })
                 raw_col_at(mut v, "card", q[i].id, ui.Box { style: come, h: .Fill, pad: ui.Insets { left: std.num.max<f32>(edge, 0.0), top: std.num.max<f32>(y, 0.0), right: std.num.max<f32>(edge, 0.0), bottom: 0.0 } }) { mut v =>
-                    raw_stack(mut v, "c", ui.Box { h: .Fixed(card_h), style: st }) { mut v => queue_face(mut v, q[i], i, n, open, slot, pitch, me, face, send) }
+                    raw_stack(mut v, "c", ui.Box { h: .Fixed(card_h), style: st }) { mut v => queue_face(mut v, q[i], i, n, open, if i == 0 { 1.0 } else { seen }, slot, pitch, me, face, send) }
                 }
             }
         }
+        // The gaps between the cards are the pile's too.
+        feel(mut v)
         raw_spacer(mut v, "hop", .Fixed(HAIR), .Fixed(hop))
     }
 }
@@ -598,9 +602,10 @@ priv fn queue_pile<Msg>(mut v: Page<Msg>, q: [Queued], width: f32, rest: f32, ca
 /// The part of a card that is dragged.
 pub fn queue_id(stack: Id, id: u64) -> Id { stack.child("pile").child("up").child("cards").child("card").index(id).child("c").child("hit") }
 
-priv fn queue_face<Msg>(mut v: Page<Msg>, c: Queued, i: u64, n: u64, open: bool, slot: f32, pitch: f32, pile: ui.Id, up: Look, send: |QueueEvent| -> Msg) {
+priv fn queue_face<Msg>(mut v: Page<Msg>, c: Queued, i: u64, n: u64, open: bool, seen: f32, slot: f32, pitch: f32, pile: ui.Id, up: Look, send: |QueueEvent| -> Msg) {
     let id = c.id
-    let near = open && raw_hover_within(mut v, raw_scope_id(v))
+    // A picture has one pointer too, and there it is on the front card.
+    let near = open && raw_hover_within(mut v, raw_scope_id(v)) && (v.pose is .None || i == 0)
     let start = raw_memo(v, pile)
     hit(mut v, c.text, R_LG, send(.Edit { id }))
     if open {
@@ -622,8 +627,8 @@ priv fn queue_face<Msg>(mut v: Page<Msg>, c: Queued, i: u64, n: u64, open: bool,
         }
     }
     // Closed, only the front card says anything: two lines of words on top of each other read as neither.
-    let seen = raw_style(mut v, ui.Style { opacity: if open || i == 0 { 1.0 } else { 0.0 }, transition: .Curve(FAST.enter) })
-    raw_row(mut v, "face", ui.Box { h: .Fill, gap: XS, align: .Center, style: seen, pad: ui.Insets { left: LG, top: 0.0, right: MD, bottom: 0.0 } }) { mut v =>
+    let come = raw_style(mut v, ui.Style { opacity: seen })
+    raw_row(mut v, "face", ui.Box { h: .Fill, gap: XS, align: .Center, style: come, pad: ui.Insets { left: LG, top: 0.0, right: MD, bottom: 0.0 } }) { mut v =>
         let one = raw_style(mut v, ui.Style { font: up.font(.Body, .Normal), color: .Some(up.ink()) })
         raw_text_box(mut v, "t", c.text, .Fill, .Hug, one)
         if near { raw_with(mut v, up) { mut v => icon_row(mut v, "acts", [Act { label: "Edit", icon: .Edit }, Act { label: "Remove", icon: .Close }], { k => send(queue_act(k, c.id)) }) } }

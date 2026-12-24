@@ -36,7 +36,7 @@ pub fn Rig.frame<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>)
     keep_running(mut r.w, r.now, mut r.beaten)
     r.w.input(mut r.app, .Tick { now_ns: r.now })
     if !(r.w.step(r.app, mut r.sh, ui.TestText.default_fractional()) is .Idle) { r.drawn += 1 }
-    let (again, words) = look_over<S, Msg>(mut r.app, mut r.w)
+    let (again, words) = look_over<S, Msg>(mut r.app, r.app.shows, mut r.w)
     if again { r.w.invalidate() }
     for s in words { r.said.push(s.words.clone()) }
 }
@@ -64,6 +64,20 @@ pub fn Rig.menu<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, 
     if App.from_menu(r.app.state, name, i) is .Some(msg) { let c = Cmds<Msg> { c: ui.Cmds.new<Sent<Msg>>() }; App.on(mut r.app.state, msg, mut c) }
     r.redraw()
 }
+/// Picks what does `act` in the app's own menu in the menu bar.
+pub fn Rig.bar<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, act: BarAct) {
+    if App.from_bar(r.app.state, act) is .Some(msg) { let c = Cmds<Msg> { c: ui.Cmds.new<Sent<Msg>>() }; App.on(mut r.app.state, msg, mut c) }
+    r.redraw()
+}
+/// Gives the app a message from outside, as [[run_beside]] does.
+pub fn Rig.news<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, msg: Msg) {
+    let c = Cmds<Msg> { c: ui.Cmds.new<Sent<Msg>>() }
+    App.on(mut r.app.state, msg, mut c)
+    r.redraw()
+}
+/// Looks at window `key` of an app with several.
+pub fn Rig.show<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, key: u64) { r.app.shows = key; r.redraw() }
+
 /// The name of the menu the app asked the system to open, until one of its rows is picked.
 pub fn Rig.menu_open<S, Msg>(r: Rig<S, Msg>) -> str { if r.app.menu is .Some(m) { m.name.clone() } else { "" } }
 
@@ -101,6 +115,39 @@ pub fn Rig.press<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>,
 
 pub fn Rig.type_text<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, t: str) { r.put(.Commit { text: t.clone() }) }
 
+/// How opaque a part is drawn, from 0 to 1, with all that it stands in.
+pub fn Rig.shade<S, Msg>(r: Rig<S, Msg>, id: Id) -> f32 {
+    let d: view ui.engine.Decl = r.w.slab.v.decl
+    for i in 0..d.id.len() { if d.id[i] == id.raw { return r.w.slab.shown.alpha[i] } }
+    0.0
+}
+
+/// The farthest an edge of anything on the page goes in `n` frames. A page at rest gives 0.
+pub fn Rig.stray<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, n: u64) -> f32 {
+    let far: f32 = 0.0
+    for _ in 0..n {
+        let was = r.places()
+        r.frame()
+        let now = r.places()
+        if was.len() != now.len() { return 1000.0 }
+        for i in 0..now.len() {
+            let (a, b) = (was[i], now[i])
+            far = std.num.max<f32>(far, std.num.max<f32>(std.num.max<f32>(std.f32.abs(a.x - b.x), std.f32.abs(a.y - b.y)), std.num.max<f32>(std.f32.abs(a.w - b.w), std.f32.abs(a.h - b.h))))
+        }
+    }
+    far
+}
+
+priv fn Rig.places<S, Msg>(r: Rig<S, Msg>) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = []
+    let s: view ui.engine.Shown = r.w.slab.shown
+    for i in 0..r.w.slab.v.decl.id.len() { out.push(s.presented[i]) }
+    out
+}
+
+/// How many ids on the page name more than one part. The engine keeps such parts still.
+pub fn Rig.doubles<S, Msg>(r: Rig<S, Msg>) -> u64 { r.w.motion.dups.len() }
+
 /// Whether the ring of keyboard focus shows.
 pub fn Rig.ringed<S, Msg>(r: Rig<S, Msg>) -> bool { r.w.focus_visible() }
 
@@ -127,9 +174,14 @@ pub fn Rig.strays<S: App<Msg>, Msg>(r: Rig<S, Msg>, own: [Hsv]) -> Vec<str> {
     let known = palette(look.mode)
     for c in own { for k in [c, Hsv { a: 1.0, ..c }, Hsv { h: c.h, s: 1.0, v: 1.0 }] { known.push(k.color()) } }
     let d: view ui.engine.Decl = r.w.slab.v.decl
+    // What stands on the housing of the camera is dark in both themes, and nothing else is.
+    let night = palette(.Dark)
+    let housed: Vec<bool> = []
     for i in 0..d.len() {
+        let own_bg = d.styles[d.style[i].to_u64()].bg
+        housed.push(i > 0 && housed[d.parent[i].to_u64()] || own_bg is .Some(c) && c == HOUSING)
         let at = r.w.rect_of(d.id[i]) ?? ui.Rect.zero()
-        for x in node_strays(d, i, at.w, at.h, known, look) { out.push(x.clone()) }
+        for x in node_strays(d, i, at.w, at.h, if housed[i] { night } else { known }, look) { out.push(x.clone()) }
     }
     out
 }
@@ -165,9 +217,10 @@ priv fn among(all: [ui.Color], c: ui.Color) -> bool {
 /// Every colour the system can draw in one theme.
 priv fn palette(mode: Mode) -> Vec<ui.Color> {
     let bare = Look { mode }
-    let out: Vec<ui.Color> = [ON_COLOR, ON_HUE, bare.accent_hot(), bare.marker()]
+    let out: Vec<ui.Color> = [ON_COLOR, ON_HUE, HOUSING, bare.accent_hot(), bare.marker()]
     let (brand, red) = (bare.accent_ink(), Hue.Red.fill())
     for c in mark_colors(mode) { out.push(c) }
+    for c in logo_colors(mode) { out.push(c) }
     for n in 0..=2u64 { out.push(darker(brand, n)); out.push(darker(red, n)) }
     for level in 1..=8u64 {
         for depth in 0..=2u64 {
@@ -208,12 +261,15 @@ pub fn Studio.frame<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S,
     g.w.input(mut g.app, .Tick { now_ns: g.now })
     let kind = g.w.step_host(g.app, mut g.sh)
     let _ = g.sh.present_offscreen(mut g.w, kind, false)
-    let (again, _) = look_over<S, Msg>(mut g.app, mut g.w)
+    let (again, _) = look_over<S, Msg>(mut g.app, g.app.shows, mut g.w)
     if again { g.w.invalidate() }
 }
 
 pub fn Studio.settle<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>) needs { ui.WindowHost } { for _ in 0..60 { g.frame() } }
 pub fn Studio.redraw<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>) needs { ui.WindowHost } { g.w.invalidate(); g.settle() }
+
+/// Turns to window `key`, for an app with more than one.
+pub fn Studio.show<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>, key: u64) needs { ui.WindowHost } { g.app.shows = key; g.redraw() }
 
 pub fn Studio.shot<S, Msg>(mut g: Studio<S, Msg>, name: str) needs { ui.WindowHost } {
     if !g.sh.screenshot("${g.dir}/${name}.png") { g.fail() }

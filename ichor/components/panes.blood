@@ -284,7 +284,7 @@ pub fn hover_card<Msg>(mut v: Page<Msg>, key: str, open: bool, w: Span, body: |m
         let up = look.float()
         let rest = resting(mut v, "rest", over) || open
         let grow = opening(mut v, "grow", rest)
-        if rest { panel(mut v, .Bottom, LINE_H, w.pt(), grow, up) { mut v => raw_col(mut v, "in", ui.Box { pad: ui.Insets.all(SM), gap: SM }) { mut v => raw_within(mut v, w.pt() - SM * 2.0) { mut v => body(mut v, true) } } } }
+        if fading(rest, grow) { panel(mut v, .Bottom, LINE_H, w.pt(), grow, surfacing(grow), up) { mut v => raw_col(mut v, "in", ui.Box { pad: ui.Insets.all(SM), gap: SM }) { mut v => raw_within(mut v, w.pt() - SM * 2.0) { mut v => body(mut v, true) } } } }
     }
 }
 
@@ -298,7 +298,7 @@ pub fn popover<Msg: std.Clone>(mut v: Page<Msg>, key: str, label: str, icon: Opt
         let grow = opening(mut v, "grow", open)
         if open {
             let up = look.float()
-            panel(mut v, .Bottom, LINE_H, w.pt(), grow, up) { mut v =>
+            panel(mut v, .Bottom, LINE_H, w.pt(), grow, arriving(grow), up) { mut v =>
                 raw_key(mut v, .Escape, ui.Mods {}, press.clone())
                 raw_col(mut v, "in", ui.Box { pad: ui.Insets.all(MD), gap: MD }) { mut v => raw_within(mut v, w.pt() - MD * 2.0) { mut v => body(mut v) } }
             }

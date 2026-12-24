@@ -94,6 +94,8 @@ pub fn emblem<Msg>(mut v: Page<Msg>, key: str, icon: Icon, hue: Hue) {
 }
 
 /// The one ink that reads on every hue: a letter or an icon on a [[Hue.fill]].
+/// The housing round a camera in the screen. A part that hangs from it is one shape with it.
+priv const HOUSING: ui.Color = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
 priv const ON_HUE: ui.Color = ui.Color { r: 0.00802, g: 0.00802, b: 0.00913, a: 1.0 }
 
 /// Glaze's orange for its mark, the same in both themes.

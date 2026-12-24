@@ -68,6 +68,16 @@ priv fn arriving(grow: f32) -> ui.Style {
     ui.Style { fade_enter: true, fade_exit: true, enter_dy: RISE, transition: .Curve(if grow > 0.98 { REVEAL.exit } else { REVEAL.enter }) }
 }
 
+/// The same for what opens or closes by waiting: a tooltip, a card under a resting pointer. The
+/// engine starts a fade only on a draw that a message asked for, and a wait ends on none, so here
+/// `grow` is the fade itself.
+priv fn surfacing(grow: f32) -> ui.Style {
+    ui.Style { opacity: ui.clamp01(grow), fade_exit: true, transition: if grow < 0.5 { .Snap } else if grow < 0.98 { .Inherit } else { .Curve(REVEAL.exit) } }
+}
+
+/// Whether something that closes by waiting still shows: it stays until it has faded.
+priv fn fading(open: bool, grow: f32) -> bool { open || grow > 0.02 }
+
 /// How far open something is, 0 to 1. Ask on every draw, open or not, so it starts from closed.
 priv fn opening<Msg>(mut v: Page<Msg>, name: str, open: bool) -> f32 { raw_spring(mut v, name, if open { 1.0 } else { 0.0 }, REVEAL) }
 

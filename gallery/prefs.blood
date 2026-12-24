@@ -38,9 +38,9 @@ pub struct PrefDemos {
     lock: ichor.KeyStep = .Make
 }
 
-const MAX: ichor.Project = ichor.Project { name: "Claude", hue: .Some(.Orange), icon: .Some(.Star) }
-const PRO: ichor.Project = ichor.Project { name: "Codex", hue: .Some(.Green), icon: .Some(.Code) }
-const ROUTER: ichor.Project = ichor.Project { name: "OpenRouter", hue: .Some(.Blue), icon: .Some(.Split) }
+const MAX: ichor.Project = ichor.Project { name: "Claude", logo: .Some(.Anthropic) }
+const PRO: ichor.Project = ichor.Project { name: "Codex", logo: .Some(.OpenAi) }
+const ROUTER: ichor.Project = ichor.Project { name: "OpenRouter", logo: .Some(.OpenRouter) }
 
 fn an_account(k: str) -> ichor.Account {
     let day = ichor.Allowance { label: "5 hours", used: .Some(0.42), even: 0.5, resets: "Resets 14:30" }
@@ -81,32 +81,30 @@ fn adding(k: str) -> ichor.NewAccount {
 
 fn account_items() -> Vec<ichor.MenuItem> {
     [
-        ichor.MenuItem { label: "Claude Max", group: "New sessions use" }, ichor.MenuItem { label: "Codex Pro", group: "New sessions use" }
+        ichor.MenuItem { label: "Claude Max", mark: .Some(MAX), group: "New sessions use" }, ichor.MenuItem { label: "Codex Pro", mark: .Some(PRO), group: "New sessions use" }
         ichor.MenuItem { label: "Settings", icon: .Some(.Settings), group: "Studio" }, ichor.MenuItem { label: "Sign out", icon: .Some(.LogOut), group: "Studio" }
     ]
 }
 
-fn service(name: str, hue: ichor.Hue, icon: ichor.Icon) -> ichor.Project { ichor.Project { name: name.clone(), hue: .Some(hue), icon: .Some(icon) } }
-
 fn a_connector(k: str) -> ichor.Connector {
     let me = "dana@example.com"
     match k {
-        "Expired" => ichor.Connector { mark: service("Team chat", .Purple, .Message), account: me, at: .Expired }
-        "Signed out" => ichor.Connector { mark: service("Pages", .Gray, .Document), account: me, at: .Ended }
-        "No answer" => ichor.Connector { mark: service("Issues", .Blue, .Flag), account: me, at: .Away { host: "issues.example.com" } }
-        "Elsewhere" => ichor.Connector { mark: service("Drive", .Green, .Folder), account: me, at: .Kept { on: "Studio" } }
-        "Needs access" => ichor.Connector { mark: service("Drawings", .Pink, .Edit), account: me, at: .MoreAccess }
-        "Off" => ichor.Connector { mark: service("Deploys", .Gray, .Cloud), account: me, at: .Off }
-        "Connecting" => ichor.Connector { mark: service("Errors", .Red, .Warning), account: me }
-        _ => ichor.Connector { mark: service("Code host", .Purple, .Branch), account: me, at: .On { tools: 3 } }
+        "Expired" => ichor.Connector { mark: ichor.service("Slack"), account: me, at: .Expired }
+        "Signed out" => ichor.Connector { mark: ichor.service("Notion"), account: me, at: .Ended }
+        "No answer" => ichor.Connector { mark: ichor.service("Linear"), account: me, at: .Away { host: "mcp.linear.app" } }
+        "Elsewhere" => ichor.Connector { mark: ichor.service("Google Drive"), account: me, at: .Kept { on: "Studio" } }
+        "Needs access" => ichor.Connector { mark: ichor.service("Figma"), account: me, at: .MoreAccess }
+        "Off" => ichor.Connector { mark: ichor.service("Vercel"), account: me, at: .Off }
+        "Connecting" => ichor.Connector { mark: ichor.service("Sentry"), account: me }
+        _ => ichor.Connector { mark: ichor.service("GitHub"), account: me, at: .On { tools: 3 } }
     }
 }
 
 fn offers() -> Vec<ichor.Offer> {
     [
-        ichor.Offer { mark: service("Pages", .Gray, .Document), detail: "Pages, databases, comments" }
-        ichor.Offer { mark: service("Issues", .Blue, .Flag), detail: "Issues, projects, cycles" }
-        ichor.Offer { mark: service("Drive", .Green, .Folder), detail: "Files and folders, to read" }
+        ichor.Offer { mark: ichor.service("Notion"), detail: "Pages, databases, comments" }
+        ichor.Offer { mark: ichor.service("Linear"), detail: "Issues, projects, cycles" }
+        ichor.Offer { mark: ichor.service("Google Drive"), detail: "Files and folders, to read" }
     ]
 }
 

@@ -70,7 +70,7 @@ priv fn strip_menu<Msg>(mut v: Page<Msg>, list: MenuList, i: u64, n: u64, s: Men
 
 priv fn strip_rows<Msg>(mut v: Page<Msg>, list: MenuList, i: u64, n: u64, p: Popup, grow: f32, look: Look, send: |move MenuStripEvent| -> Msg) {
     let up = look.float()
-    panel(mut v, .Bottom, look.metrics().control, Span.Sm.pt(), grow, up) { mut v =>
+    panel(mut v, .Bottom, look.metrics().control, Span.Sm.pt(), grow, arriving(grow), up) { mut v =>
         raw_key(mut v, .Left, ui.Mods {}, send(.Go { i: wrap_step(i, n, false) }))
         raw_key(mut v, .Right, ui.Mods {}, send(.Go { i: wrap_step(i, n, true) }))
         raw_key(mut v, .Escape, ui.Mods {}, send(.Close))
@@ -103,3 +103,5 @@ priv fn told_menus(list: [MenuList]) -> str {
 priv fn menu_answer(n: u64) -> Option<(u64, u64)> { if n == 0 { .None } else { .Some(((n - 1) / MENU_ROWS, (n - 1) % MENU_ROWS)) } }
 /// The rows a menu may have, as the native side counts them too.
 priv const MENU_ROWS: u64 = 1000
+/// The menu of the app's own place in the menu bar, as the native side counts it too.
+priv const BAR_MENU: u64 = 900

@@ -28,6 +28,30 @@ priv fn mark_colors(mode: Mode) -> Vec<ui.Color> {
     out
 }
 
+/// A service's own logo in a square of `size` points: every layer in its colour, from the back.
+priv fn draw_logo<Msg>(mut v: Page<Msg>, key: str, l: Logo, size: f32) {
+    let theme: u64 = if v.look.mode is .Dark { 0 } else { 1 }
+    raw_stack(mut v, key, ui.Box.fixed(size, size)) { mut v =>
+        raw_decorative(mut v)
+        for i in LOGO_FIRST[l.ix()].to_u64()..LOGO_FIRST[l.ix() + 1].to_u64() { icon_shape(mut v, LOGO_STARTS, LOGO_CORNERS, LOGO_FACES, i, size, rgb(LOGO_INKS[i * 2 + theme])) }
+    }
+}
+
+/// The logo of a service by its name, or by what else people call it: "Slack", "jira", "Codex".
+pub fn logo_of(name: str) -> Option<Logo> {
+    let word = " ${lower(name).replace(" ", "")} "
+    for l in LOGOS { if logo_words(l).contains(word) { return .Some(l) } }
+    .None
+}
+
+/// The colours of every logo in one theme.
+priv fn logo_colors(mode: Mode) -> Vec<ui.Color> {
+    let out: Vec<ui.Color> = []
+    let at: u64 = if mode is .Dark { 0 } else { 1 }
+    while at < LOGO_INKS.len() { out.push(rgb(LOGO_INKS[at])); at += 2 }
+    out
+}
+
 /// One shape of the tables. `n` counts the shapes in them.
 priv fn icon_shape<Msg>(mut v: Page<Msg>, starts: [u32], corners: [u16], faces: [u32], n: u64, size: f32, ink: ui.Color) {
     let at = n * 2

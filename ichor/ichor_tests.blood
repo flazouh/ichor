@@ -528,3 +528,71 @@ test "menus are told to the system a row to a line, and its answer names the row
     assert told_menus(list) == "M\tGo\nR\tA b\tmod+a\tc\t\t\nR\tC\t\td\tEnd\t\n"
     assert menu_answer(0) is .None && menu_answer(1) == .Some((0, 0)) && menu_answer(2004) == .Some((2, 3))
 }
+
+/// An app that lives in the menu bar, with a window over the others and a page that opens and closes.
+struct Tray { open: bool = false, over: bool = false, news: u64 = 0, on: bool = true }
+
+@derive(Eq)
+enum TrayMsg { Open, Shut, News, Turn }
+
+impl App<TrayMsg> for Tray {
+    fn draw(_s: Tray, mut _v: Page<TrayMsg>) {}
+    fn writings(mut _s: Tray, _each: |mut Writing| -> ()) {}
+    fn windows(s: Tray) -> Vec<Window> {
+        let list: Vec<Window> = [Window { key: 1, title: "Over", kind: .Over { w: 640.0, h: 220.0, at: .Foot }, shown: s.over }]
+        if s.open { list.push(Window { key: 2, title: "Page", kind: .Small { w: 760.0, h: 640.0 } }) }
+        move list
+    }
+    fn draw_window(s: Tray, key: u64, mut v: Page<TrayMsg>) {
+        if key == 1 { standing(mut v, "at", .Foot, false) { mut v => if s.over { overlay(mut v, "over", Overlay { words: "Hello" }, { _ => .News }) } } } else { button(mut v, "b", "Page", .None, ButtonSpec {}, .Turn) }
+    }
+    fn on(mut s: Tray, msg: TrayMsg, mut _cmds: Cmds<TrayMsg>) { match msg { .Open => s.open = true, .Shut => s.open = false, .News => { s.news += 1; s.over = true }, .Turn => s.on = !s.on } }
+    fn closed(_s: Tray, key: u64) -> Option<TrayMsg> { if key == 2 { .Some(.Shut) } else { .None } }
+    fn bar(s: Tray) -> Option<BarMenu> { .Some(BarMenu { app: "Tray", at: if s.on { .Ready } else { .Off }, meetings: false, reports: false, asks: true }) }
+    fn from_bar(_s: Tray, act: BarAct) -> Option<TrayMsg> { match act { .History => .Some(.Open), .Dictation => .Some(.Turn), _ => .None } }
+}
+
+test "an app in the menu bar opens a window from its menu and wakes for news" {
+    let r = Rig.new<Tray, TrayMsg>(Tray {}, 640.0, 220.0)
+    assert windows_of<Tray, TrayMsg>(r.app).len() == 1 && !windows_of<Tray, TrayMsg>(r.app)[0].shown
+    r.bar(.History)
+    assert r.app.state.open
+    r.news(.News)
+    assert r.app.state.news == 1 && windows_of<Tray, TrayMsg>(r.app)[0].shown
+}
+
+test "the window over other apps tells where it answers the pointer" {
+    let r = Rig.new<Tray, TrayMsg>(Tray { over: true }, 640.0, 220.0)
+    stand_for_test(mut r)
+    r.show(1)
+    let at = touched(r.w)
+    assert at is .Some(t) && t.0.w > 100.0 && t.0.w < 640.0 && t.0.y > 100.0 && t.0.y + t.0.h <= 220.0 - XL + 0.5 && t.1 == R_MD
+    // Nothing but the part itself is drawn there.
+    let l = Look.new(.Light)
+    assert r.w.rect_of(root().raw) is .Some(_) && l.surface() != ui.Color.clear()
+}
+
+fn stand_for_test(mut r: Rig<Tray, TrayMsg>) { r.app.wins = [Opened { key: 1, over: true, shown: true }] }
+
+test "the menu bar tells its glyph, its ticks and its parts" {
+    let b = BarMenu { app: "Tray", at: .Fetching { share: 0.42 }, meetings: false, reports: false, asks: true, muting: true }
+    let told = b.told()
+    assert told.starts_with("B\tready\t42%\tTray: ")
+    assert !told.contains("Language") && !told.contains("meeting") && !told.contains("Report") && told.contains("Check for updates")
+    assert told.contains("R\tSilence other apps\t\tc\t")
+    // The row that is picked does what it says.
+    let (items, acts) = b.rows()
+    for i in 0..items.len() { if items[i].label == "Quit" { assert acts[i] is .Quit && b.act(i) is .Quit } }
+}
+
+test "a window over other apps keeps off the edges and knows the camera" {
+    let one = Opened { key: 1 }
+    let d = ui.DisplayMetrics { frame: std.simd.f32x4.from_array([0.0, 0.0, 1512.0, 982.0]), visible: std.simd.f32x4.from_array([0.0, 70.0, 1512.0, 874.0]), safe_insets: std.simd.f32x4.from_array([0.0, 38.0, 0.0, 0.0]), aux_top_left_w: 663.0, aux_top_right_w: 663.0, scale: 2.0, flags: 3 }
+    place_over(mut one, d, 640.0, 220.0, .Top)
+    assert one.at == .Some(ui.app.Point.new(436.0, 762.0)) && one.housing == (Housing { w: 186.0, h: 38.0 })
+    place_over(mut one, d, 640.0, 220.0, .Foot)
+    assert one.at == .Some(ui.app.Point.new(436.0, 86.0))
+    let flat = ui.DisplayMetrics { frame: std.simd.f32x4.from_array([0.0, 0.0, 1920.0, 1080.0]), visible: std.simd.f32x4.from_array([0.0, 0.0, 1920.0, 1055.0]), safe_insets: std.simd.f32x4.from_array([0.0, 0.0, 0.0, 0.0]), aux_top_left_w: 0.0, aux_top_right_w: 0.0, scale: 1.0, flags: 2 }
+    place_over(mut one, flat, 640.0, 220.0, .Top)
+    assert one.housing == (Housing { w: 0.0, h: 25.0 })
+}

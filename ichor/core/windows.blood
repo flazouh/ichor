@@ -1,0 +1,129 @@
+/// The windows an app has open: ordinary ones, and one that stands over every other app.
+namespace ichor
+
+/// The key of the one window of an app that names none.
+pub const MAIN: u64 = 0
+
+/// Where a window stands that is over other apps, on the screen with the pointer.
+@derive(Copy, Eq, Show)
+pub enum Perch {
+    /// From the top edge, round the camera if there is one.
+    Top
+    /// Over the Dock.
+    Foot
+}
+
+@derive(Copy, Eq)
+pub enum WindowKind {
+    /// The size of a whole app.
+    Whole
+    /// One task: a setup, or a few settings. It starts no smaller than this.
+    Small { w: f32, h: f32 }
+    /// Over every other app. Only what is drawn in it shows, clicks beside that go to the app below,
+    /// and it never takes the keyboard. An app has one at most. See [[standing]].
+    Over { w: f32, h: f32, at: Perch }
+}
+
+@derive(Eq)
+pub struct Window { key: u64 = MAIN, title: str, kind: WindowKind = .Whole, shown: bool = true }
+
+fn Window.is_over(w: Window) -> bool { w.kind is .Over { .. } }
+
+/// The housing of the camera at the top of a screen: how wide it is, 0 without one, and how high the
+/// strip beside it.
+@derive(Copy, Eq)
+priv struct Housing { w: f32 = 0.0, h: f32 = 0.0 }
+
+/// What the run loop knows of a window between two looks at it.
+priv struct Opened {
+    key: u64
+    over: bool = false
+    shown: bool = false
+    at: Option<ui.app.Point> = .None
+    housing: Housing = Housing {}
+    heard: Option<Vec<LiveWords>> = .None
+    follows: Vec<Follow> = []
+}
+
+priv fn standing_ix(mut wins: Vec<Opened>, key: u64) -> u64 {
+    for i in 0..wins.len() { if wins[i].key == key { return i } }
+    wins.push(Opened { key })
+    wins.len() - 1
+}
+
+fn Window.engine_kind(w: Window, wins: [Opened]) -> ui.app.WindowKind {
+    match w.kind {
+        .Whole => .Standard { initial_size: ui.app.Size.new(1120.0, 780.0), min: .Some(ui.app.Size.new(900.0, 560.0)), toolbar: .Unified {}, visible: w.shown }
+        .Small { w: wide, h: high } => .Standard { initial_size: ui.app.Size.new(wide, high), min: .Some(ui.app.Size.new(wide, high)), toolbar: .Unified {}, visible: w.shown }
+        .Over { w: wide, h: high, .. } => {
+            let origin: Option<ui.app.Point> = .None
+            for s in wins { if s.key == w.key { origin = s.at } }
+            .OverlayHud { size: ui.app.Size.new(wide, high), origin, visible: w.shown, close: .Hide }
+        }
+    }
+}
+
+/// Forgets the windows that are gone, and finds a place for one over other apps just before it shows.
+/// It stays there until it is hidden, also when the pointer goes to another screen.
+priv fn stand(mut wins: Vec<Opened>, list: [Window], host: u64) needs { ui.WindowHost } {
+    let rest: Vec<Opened> = []
+    for w in list {
+        let one = Opened { key: w.key }
+        for s in wins { if s.key == w.key { one = s.clone() } }
+        one.over = w.is_over()
+        if w.kind is .Over { w: wide, h: high, at } && host != 0 && (one.at is .None || w.shown && !one.shown) {
+            let slot: [ui.DisplayMetrics; 1] = [ui.DisplayMetrics.zero()]
+            if ui.WindowHost.display_at_pointer(host, mut slot) == 1 { place_over(mut one, slot[0], wide, high, at) }
+        }
+        one.shown = w.shown
+        rest.push(move one)
+    }
+    wins = move rest
+}
+
+/// How far over the Dock it stands.
+priv const OVER_DOCK: f32 = 16.0
+
+priv fn place_over(mut one: Opened, d: ui.DisplayMetrics, w: f32, h: f32, at: Perch) {
+    let (frame, free, safe) = (std.simd.f32x4.to_array(d.frame), std.simd.f32x4.to_array(d.visible), std.simd.f32x4.to_array(d.safe_insets))
+    let (x, y) = match at {
+        .Top => (frame[0] + (frame[2] - w) * 0.5, frame[1] + frame[3] - h)
+        .Foot => (free[0] + (free[2] - w) * 0.5, free[1] + OVER_DOCK)
+    }
+    one.at = .Some(ui.app.Point.new(x, y))
+    let camera = safe[1] > 0.0 && d.aux_top_left_w > 0.0
+    // Without a camera the strip is as high as the menu bar.
+    let bar = frame[1] + frame[3] - free[1] - free[3]
+    one.housing = Housing { w: if camera { frame[2] - d.aux_top_left_w - d.aux_top_right_w } else { 0.0 }, h: if camera { safe[1] } else { bar } }
+}
+
+/// The window of `list` in use, or else the first that is open.
+priv fn front_window<Msg>(list: [Window], r: ui.app.Runner<u64, Msg>) -> u64 needs { ui.WindowHost } {
+    for w in list { if !w.is_over() && r.window(w.key) is .Some(i) && i.focused { return w.key } }
+    for w in list { if r.is_open(w.key) { return w.key } }
+    list[0].key
+}
+
+/// Puts what is drawn in the middle of a window over other apps, against the edge it stands on.
+/// `clear` keeps it out from under the camera and the menu bar.
+@inline
+pub fn standing<Msg>(mut v: Page<Msg>, key: str, at: Perch, clear: bool, body: |mut Page<Msg>| -> ()) {
+    let top = if at is .Top && clear { v.housing.h + SM } else { 0.0 }
+    let foot = if at is .Foot { XL } else { 0.0 }
+    raw_col(mut v, key, ui.Box { h: .Fill, align: .Center, justify: if at is .Top { .Start } else { .End }, pad: ui.Insets { top, bottom: foot, ..ui.Insets.zero() } }) { mut v => body(mut v) }
+}
+
+/// The mark in a part that answers the pointer over other apps. Its height is the radius of the part.
+priv const TOUCHED: str = "ichor-touched"
+
+priv fn mark_touched<Msg>(mut v: Page<Msg>, radius: f32) { raw_rect(mut v, TOUCHED, ui.Box.fixed(0.0, radius)) }
+
+/// Where the part with the mark is, and its radius.
+priv fn touched<Msg>(w: ui.Scene<Msg>) -> Option<(ui.Rect, f32)> {
+    let d: view ui.engine.Decl = w.slab.v.decl
+    for i in 1..d.len() {
+        let of = d.id[d.parent[i].to_u64()]
+        if d.id[i] == of.child(TOUCHED) { return .Some((w.rect_of(of) ?? ui.Rect.zero(), (w.rect_of(d.id[i]) ?? ui.Rect.zero()).h)) }
+    }
+    .None
+}

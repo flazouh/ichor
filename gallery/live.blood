@@ -337,7 +337,7 @@ fn live_work(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
             for i in 0..2u64 { ichor.file_diff(mut v, "file-${i}", d.patches[i], d.diffs[i], d.threads[i], { move ev => .Demo(.Diff { i, ev: move ev }) }) }
         }
         .ShownFile => ichor.shown_file(mut v, "file", "flow.png", "The new flow. Press it to see it large.", .Sm, .Ready, .Demo(.Stage { at: .Some(0) })) { mut v => picture(mut v) }
-        .Server => ichor.server_calls(mut v, "calls", "Linear", .Database, "Acme", server_list(), true, d.folds[5], "", .Demo(.Chat { i: 5 }), .Nothing)
+        .Server => ichor.server_calls(mut v, "calls", ichor.service("Linear"), "Acme", server_list(), true, d.folds[5], "", .Demo(.Chat { i: 5 }), .Nothing)
         .Browser => ichor.browser_view(mut v, "web", "Todo", "localhost:3000", 4, "Typing the test account", true, .Md, .Demo(.Stage { at: .Some(3) })) { mut v => web_page(mut v) }
         .Terminal => {
             let lines = if d.shell == 0 { d.ran.clone() } else { [] }

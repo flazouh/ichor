@@ -4,7 +4,8 @@ namespace ichor
 
 /// Fills the enclosing box with a button that draws nothing but owns the label, the click, the
 /// focus and the accessibility node. `ring` names the shape that shows keyboard focus.
-priv fn hit<Msg>(mut v: Page<Msg>, label: str, radius: f32, move msg: Msg) {
+/// `note` is what the part remembers of the press.
+priv fn hit<Msg>(mut v: Page<Msg>, label: str, radius: f32, move msg: Msg, move note: Option<Memo> = .None) {
     let id = raw_scope_id(v).child("hit")
     let st = raw_style(mut v, ui.Style {
         font: NO_FONT
@@ -13,7 +14,7 @@ priv fn hit<Msg>(mut v: Page<Msg>, label: str, radius: f32, move msg: Msg) {
         radius
         focus_for: id
     })
-    raw_button_box(mut v, "hit", label, .Fill, .Fill, st, move msg)
+    raw_button_box(mut v, "hit", label, .Fill, .Fill, st, move msg, move note)
     posed_ring(mut v, radius)
 }
 
@@ -124,9 +125,9 @@ pub enum Side { Bottom, Top, Left, Right }
 /// Opens a place beside the trigger whose stack this is called in. It takes no room there, so
 /// nothing next to the trigger moves. `w` and `h` are the trigger's size. Close it with
 /// [[end_beside]].
-priv fn open_beside<Msg>(mut v: Page<Msg>, side: Side, w: f32, h: f32, gap: f32, grow: f32) -> ui.Group {
+priv fn open_beside<Msg>(mut v: Page<Msg>, side: Side, w: f32, h: f32, gap: f32, come: ui.Style) -> ui.Group {
     let none = ui.Insets.zero()
-    let style = raw_style(mut v, arriving(grow))
+    let style = raw_style(mut v, come)
     match side {
         .Bottom => raw_open_col(mut v, "drop", ui.Box { style, w: .Fixed(0.0), pad: ui.Insets { top: h + gap, ..none } })
         .Top => raw_open_col(mut v, "drop", ui.Box { style, w: .Fixed(0.0), h: .Fixed(0.0), gap, justify: .End })
@@ -269,13 +270,15 @@ priv fn shared_tip<Msg>(mut v: Page<Msg>, tip: Option<Tip>, above: bool, look: L
         let w = raw_spring(mut v, "tip-w", wide, how)
         let y = raw_spring(mut v, "tip-y", if above { t.at.y - TIP_H - SM } else { t.at.y + t.at.h + SM }, how)
         if shown {
-            let come = raw_style(mut v, arriving(grow))
+            let come = raw_style(mut v, surfacing(grow))
+            // It rises into its place, as all that opens does.
+            let low = RISE * (1.0 - ui.clamp01(grow))
             let x = std.num.max<f32>(mid - w * 0.5, 0.0)
             // A pad cannot be negative, so a bubble above hangs from a place that ends at the parts.
             if above {
-                raw_col(mut v, "tip", ui.Box { style: come, w: .Fixed(0.0), h: .Fixed(t.at.y), justify: .End, pad: ui.Insets { left: x, ..ui.Insets.zero() } }) { mut v => tip_face(mut v, t, w, grow, up); raw_spacer(mut v, "gap", .Fixed(HAIR), .Fixed(SM)) }
+                raw_col(mut v, "tip", ui.Box { style: come, w: .Fixed(0.0), h: .Fixed(t.at.y), justify: .End, pad: ui.Insets { left: x, ..ui.Insets.zero() } }) { mut v => tip_face(mut v, t, w, grow, up); raw_spacer(mut v, "gap", .Fixed(HAIR), .Fixed(SM - low)) }
             } else {
-                raw_col(mut v, "tip", ui.Box { style: come, w: .Fixed(0.0), pad: ui.Insets { left: x, top: y, ..ui.Insets.zero() } }) { mut v => tip_face(mut v, t, w, grow, up) }
+                raw_col(mut v, "tip", ui.Box { style: come, w: .Fixed(0.0), pad: ui.Insets { left: x, top: y + low, ..ui.Insets.zero() } }) { mut v => tip_face(mut v, t, w, grow, up) }
             }
         }
     }

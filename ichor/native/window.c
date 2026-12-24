@@ -5,3 +5,6 @@ void ichor_system_say(const unsigned char *text, unsigned long long len, unsigne
 void ichor_system_menus(const unsigned char *text, unsigned long long len) { (void)text; (void)len; }
 void ichor_system_open_menu(const unsigned char *text, unsigned long long len) { (void)text; (void)len; }
 unsigned long long ichor_system_chosen(void) { return 0; }
+void ichor_system_bar(const unsigned char *text, unsigned long long len) { (void)text; (void)len; }
+void ichor_system_touches(float x, float y, float w, float h, float radius) { (void)x; (void)y; (void)w; (void)h; (void)radius; }
+void ichor_system_step_back(void) {}

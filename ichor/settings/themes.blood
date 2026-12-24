@@ -44,7 +44,7 @@ pub fn theme_picker<Msg>(mut v: Page<Msg>, key: str, list: [ThemeCard], chosen: 
         if p.open {
             let up = look.float()
             let rows = found(items, p.query)
-            panel(mut v, .Bottom, h, Span.Md.pt(), grow, up) { mut v =>
+            panel(mut v, .Bottom, h, Span.Md.pt(), grow, arriving(grow), up) { mut v =>
                 raw_key(mut v, .Escape, ui.Mods {}, send(.Popup { ev: .Close }))
                 entry(mut v, "search", "Search themes", "Search themes", p.query, EntrySpec {}, up, { move t => send(.Popup { ev: .Type { text: move t } }) })
                 raw_spacer(mut v, "gap", .Fill, .Fixed(XS))

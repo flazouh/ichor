@@ -1,9 +1,9 @@
 /// `ichor`: a sealed design system for Blood's native UI.
 Package {
     name: "ichor"
-    version: "0.3.0"
+    version: "0.4.0"
     ffi: Ffi {
-        symbols: ["ichor_system_is_dark", "ichor_app_is_seen", "ichor_system_pinched", "ichor_system_widen", "ichor_system_say", "ichor_system_menus", "ichor_system_open_menu", "ichor_system_chosen"]
+        symbols: ["ichor_system_is_dark", "ichor_app_is_seen", "ichor_system_pinched", "ichor_system_widen", "ichor_system_say", "ichor_system_menus", "ichor_system_open_menu", "ichor_system_chosen", "ichor_system_bar", "ichor_system_touches", "ichor_system_step_back"]
         macos: Link { c_sources: ["native/theme.c", "native/window.m"], c_flags: ["-fobjc-arc"], frameworks: ["CoreFoundation", "AppKit"] }
         linux: Link { c_sources: ["native/theme.c", "native/window.c"] }
         windows: Link { c_sources: ["native/theme.c", "native/window.c"] }

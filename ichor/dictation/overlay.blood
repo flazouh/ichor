@@ -1,11 +1,15 @@
 /// What stands over other apps while the reader speaks to them, and what the menu bar says.
 namespace ichor
 
-/// The three shapes of an [[overlay]]. `Caret` stands at the place the words go.
+/// The shapes of an [[overlay]]. `Notch` hangs from the top edge of the screen, round the camera, and
+/// `Caret` stands at the place the words go.
 @derive(Copy, Eq, Show)
-pub enum OverlayStyle { Line, Card, Caret }
+pub enum OverlayStyle { Notch, Line, Card, Caret }
 
-pub const OVERLAYS: [OverlayStyle; 3] = [.Line, .Card, .Caret]
+pub const OVERLAYS: [OverlayStyle; 4] = [.Notch, .Line, .Card, .Caret]
+
+/// Where its window stands.
+pub fn OverlayStyle.perch(s: OverlayStyle) -> Perch { if s is .Notch { .Top } else { .Foot } }
 
 @derive(Eq)
 pub enum Speaking {
@@ -34,6 +38,8 @@ pub struct Overlay {
     /// It listens while the key is held, so it can be told to go on without it.
     held: bool = false
     caret: bool = true
+    /// How long it has listened. Only the notch has a place for it.
+    seconds: u64 = 0
 }
 
 @derive(Copy, Eq)
@@ -48,6 +54,11 @@ fn Speaking.said(s: Speaking) -> (str, Tone) {
     }
 }
 
+/// What can be done about it.
+fn Speaking.way_out(s: Speaking) -> Option<(str, OverlayEvent)> {
+    match s { .Blocked => .Some(("Open settings", .Settings)), .KeyTaken { .. } => .Some(("Change key", .Settings)), .NoModel => .Some(("Get it", .GetModel)), _ => .None }
+}
+
 fn Speaking.place(s: Speaking) -> u64 { match s { .Listening => 0, .Finishing => 1, .Inserted => 2, .NothingHeard => 3, .Copied => 4, .Blocked => 5, .NoModel => 6, .KeyTaken { .. } => 7 } }
 
 /// The end of `s` that fits in `width`: the oldest whole words give way to dots.
@@ -60,6 +71,7 @@ priv fn tail_to<Msg>(mut v: Page<Msg>, s: str, font: ui.Font, width: f32) -> str
 /// Speaking to any app. It hears, shows the words as they come, and says in a word or two how it
 /// ended. Put it in a window of its own over the others.
 pub fn overlay<Msg>(mut v: Page<Msg>, key: str, o: Overlay, send: |OverlayEvent| -> Msg) {
+    if o.style is .Notch { notch(mut v, key, o, send); return }
     let look = v.look.float()
     let shape = o.shape()
     let card = shape is .Card
@@ -68,28 +80,30 @@ pub fn overlay<Msg>(mut v: Page<Msg>, key: str, o: Overlay, send: |OverlayEvent|
     let bars: u64 = if shape is .Caret { 6 } else { 14 }
     let trail = bars.to_f32() * XS
     let (said, tone) = o.at.said()
-    let does: Option<(str, OverlayEvent)> = match o.at { .Blocked => .Some(("Open settings", .Settings)), .KeyTaken { .. } => .Some(("Change key", .Settings)), .NoModel => .Some(("Get it", .GetModel)), _ => .None }
+    let does = o.at.way_out()
     let ends = if live { 24.0 + if o.held { 24.0 + XXS } else { 0.0 } + if card { 24.0 + XXS } else { 0.0 } } else { 0.0 }
     let notes = if live && !(shape is .Caret) { words_w(mut v, o.language, .Caption, .Normal, look) + if o.muted { ICON_MD + SM } else { 0.0 } + if o.language != "" { SM } else { 0.0 } } else { 0.0 }
-    let most: f32 = match shape { .Line => Span.Lg.pt(), .Card => Span.Lg.pt(), .Caret => Span.Md.pt() }
+    let most: f32 = match shape { .Line => Span.Lg.pt(), .Card => Span.Lg.pt(), .Caret => Span.Md.pt(), .Notch => Span.Lg.pt() }
     let edges = SM * 3.0 + MD * 4.0
     let room = most - trail - ends - notes - edges
     let line = if live && !card { tail_to(mut v, if o.words == "" { "Listening" } else { o.words }, font, room) } else { "" }
     let action = if does is .Some(d) { words_w(mut v, d.0, .Body, .Semibold, look) + look.metrics().pad_x * 2.0 + MD } else { 0.0 }
-    // It hugs what it says and widens as the words come.
-    let want = if card { most } else if live { edges + trail + text_w(mut v, line, font) + notes + ends } else { edges - MD + ICON_MD + text_w(mut v, said, font) + action }
+    // It hugs what it says and widens as the words come. Once they are cut it stays as wide as it goes.
+    let want = if card { most } else if live { edges + trail + if line.starts_with("…") { room } else { text_w(mut v, line, font) } + notes + ends } else { edges - MD + ICON_MD + text_w(mut v, said, font) + action }
     let w = raw_spring(mut v, "${key}-w", want, MODERATE)
-    raw_col(mut v, key, ui.Box { w: .Fixed(w) }) { mut v =>
+    raw_stack(mut v, key, ui.Box { w: .Fixed(w), h: .Hug }) { mut v =>
+        mark_touched(mut v, if card { R_LG } else { R_MD })
         floating(mut v, FloatSpec { width: w, pad: SM, radius: if card { R_LG } else { R_MD }, grow: 1.0 }, look) { mut v =>
             raw_key(mut v, .Escape, ui.Mods {}, send(.Cancel))
-            if card { overlay_words(mut v, o, most - SM * 2.0 - MD * 2.0, look) }
+            if card && (live || o.words != "") { overlay_words(mut v, o, most - SM * 2.0 - MD * 2.0, look) }
             let come = raw_style(mut v, ui.Style { fade_enter: true, transition: .Curve(FAST.enter), clip_children: true })
             raw_row_at(mut v, "at", o.at.place(), ui.Box { h: .Fixed(LINE_H), gap: MD, align: .Center, style: come, pad: ui.Insets { left: SM, ..ui.Insets.zero() } }) { mut v =>
                 raw_describe(mut v, 0, if live { "Listening" } else { said })
                 if live {
                     draw_trail(mut v, "bars", o.levels, bars, XL, look)
-                    if !card { draw_text(mut v, "words", line, .Body, .Normal, if o.words == "" { look.muted() } else { look.ink() }, look) }
-                    raw_space(mut v)
+                    // The words keep to the room there is, so what stands after them glides with the edge.
+                    let room = raw_style(mut v, ui.Style { clip_children: true })
+                    raw_row(mut v, "say", ui.Box { h: .Fill, align: .Center, style: room }) { mut v => if !card { draw_text(mut v, "words", line, .Body, .Normal, if o.words == "" { look.muted() } else { look.ink() }, look) } }
                     if notes > 0.0 {
                         raw_row(mut v, "notes", ui.Box { w: .Hug, gap: SM, align: .Center }) { mut v =>
                             if o.muted { draw_icon(mut v, "muted", .Offline, ICON_MD, look.muted()) }
@@ -122,16 +136,82 @@ priv fn overlay_words<Msg>(mut v: Page<Msg>, o: Overlay, width: f32, look: Look)
     raw_col(mut v, "words", ui.Box { h: .Fixed(tall + SM + XS), pad: ui.Insets { left: MD, top: SM, right: MD, bottom: XS } }) { mut v => draw_lines(mut v, "t", s[from..s.len()], .Body, if o.words == "" { look.muted() } else { look.ink() }, width, look) }
 }
 
+/// The room beside the camera, for the voice on the left and the time with Stop on the right.
+priv const NOTCH_WING: f32 = 88.0
+
+/// Black as the housing round the camera, so that the two are one shape. It grows down once there
+/// are words, or a trouble with a way out.
+priv fn notch<Msg>(mut v: Page<Msg>, key: str, o: Overlay, send: |OverlayEvent| -> Msg) {
+    // The housing is dark in every theme, and what stands on it too.
+    let look = Look.new(.Dark)
+    let (camera, strip) = (v.housing.w, std.num.max<f32>(v.housing.h, LINE_H + XS))
+    let live = o.at is .Listening
+    let font = look.font(.Body, .Normal)
+    let (said, tone) = o.at.said()
+    let does = o.at.way_out()
+    let least = camera + NOTCH_WING * 2.0
+    let most = std.num.max<f32>(least, Span.Lg.pt())
+    let room = most - LG * 2.0
+    let line = if live { tail_to(mut v, o.words, font, room) } else { "" }
+    let wants = if live { text_w(mut v, line, font) } else { ICON_MD + SM + text_w(mut v, said, font) + if does is .Some(d) { words_w(mut v, d.0, .Body, .Semibold, look) + look.metrics().pad_x * 2.0 + LG } else { 0.0 } }
+    // Without a camera in the way, how it ended goes in the strip itself.
+    let ended = !live && !(o.at is .Finishing)
+    let below = if live { o.words != "" } else { ended && camera > 0.0 }
+    let w = raw_spring(mut v, "${key}-w", if below || ended { std.num.min<f32>(std.num.max<f32>(least, wants + LG * 2.0), most) } else { least }, MODERATE)
+    let h = raw_spring(mut v, "${key}-h", strip + if below { LINE_H + SM } else { 0.0 }, MODERATE)
+    let shape = raw_style(mut v, ui.Style { bg: .Some(HOUSING), radii: .Some(ui.CornerRadii { br: R_LG, bl: R_LG }), clip_children: true })
+    raw_stack(mut v, key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: shape }) { mut v =>
+        mark_touched(mut v, 0.0)
+        raw_describe(mut v, 0, if live { "Listening" } else { said })
+        raw_key(mut v, .Escape, ui.Mods {}, send(.Cancel))
+        raw_with(mut v, look) { mut v =>
+            raw_col(mut v, "all", ui.Box {}) { mut v =>
+                raw_row(mut v, "strip", ui.Box { h: .Fixed(strip), align: .Center, pad: ui.Insets.xy(LG, 0.0) }) { mut v =>
+                    if ended && !below { notch_end(mut v, o.at, look, send) }
+                    if !ended { draw_trail(mut v, "bars", if live { o.levels } else { Vec<f32>.new() }, 14, LG, look) }
+                    if !ended { raw_space(mut v) }
+                    if live {
+                        raw_row(mut v, "ends", ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v =>
+                            draw_text(mut v, "time", playtime(o.seconds), .Caption, .Normal, look.muted(), look)
+                            tap(mut v, "stop", "Stop", .Stop, look.danger_text(), send(.Stop))
+                        }
+                    } else if o.at is .Finishing { tone_mark(mut v, "mark", tone, ICON_MD, look) }
+                }
+                if below {
+                    let come = raw_style(mut v, ui.Style { fade_enter: true, transition: .Curve(FAST.enter) })
+                    raw_row_at(mut v, "at", o.at.place(), ui.Box { h: .Fixed(LINE_H), gap: SM, align: .Center, justify: if live { .Center } else { .Start }, style: come, pad: ui.Insets.xy(LG, 0.0) }) { mut v =>
+                        if live { draw_text(mut v, "words", line, .Body, .Normal, look.ink(), look) } else { notch_end(mut v, o.at, look, send) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// How it ended, and the way out.
+priv fn notch_end<Msg>(mut v: Page<Msg>, at: Speaking, look: Look, send: |OverlayEvent| -> Msg) {
+    let (said, tone) = at.said()
+    raw_row_at(mut v, "end", at.place(), ui.Box { gap: SM, align: .Center }) { mut v =>
+        tone_mark(mut v, "mark", tone, ICON_MD, look)
+        draw_text(mut v, "said", said, .Body, .Normal, look.ink(), look)
+        raw_space(mut v)
+        if at.way_out() is .Some(d) { button(mut v, "act", d.0, .None, ButtonSpec {}, send(d.1)) }
+    }
+}
+
+pub fn notch_stop(id: Id) -> Id { id.child("all").child("strip").child("ends").child("stop").child("hit") }
 pub fn overlay_stop(id: Id) -> Id { id.child("float").child("panel").child("at").index(0).child("ends").child("stop").child("hit") }
 
-/// Picks the shape of the [[overlay]].
-pub fn overlay_styles<Msg>(mut v: Page<Msg>, key: str, chosen: OverlayStyle, pick: |u64| -> Msg) {
-    let at: u64 = match chosen { .Line => 0, .Card => 1, .Caret => 2 }
-    tile_grid(mut v, key, [
+/// Picks the shape of the [[overlay]]. Offer the one at the caret only when the app knows where it is.
+pub fn overlay_styles<Msg>(mut v: Page<Msg>, key: str, chosen: OverlayStyle, carets: bool, pick: |u64| -> Msg) {
+    let at: u64 = match chosen { .Notch => 0, .Line => 1, .Card => 2, .Caret => 3 }
+    let tiles: Vec<Tile> = [
+        Tile { title: "Notch", detail: "Round the camera, at the top", icon: .Some(.Window) }
         Tile { title: "Line", detail: "One line at the foot of the screen", icon: .Some(.Remove) }
         Tile { title: "Card", detail: "The last lines you said", icon: .Some(.Card) }
-        Tile { title: "At the caret", detail: "Beside the place you write", icon: .Some(.Edit) }
-    ], 3, .Some(at), pick)
+    ]
+    if carets { tiles.push(Tile { title: "At the caret", detail: "Beside the place you write", icon: .Some(.Edit) }) }
+    tile_grid(mut v, key, tiles, if carets { 2 } else { 3 }, .Some(at), pick)
 }
 
 @derive(Copy, Eq)
@@ -144,7 +224,8 @@ pub fn insert_undo<Msg: std.Clone>(mut v: Page<Msg>, key: str, raw: bool, send: 
     let swap = if raw { "Clean up" } else { "Use as heard" }
     let said = if raw { "As heard" } else { "Cleaned up" }
     let w = words_w(mut v, said, .Body, .Normal, look) + words_w(mut v, swap, .Body, .Semibold, look) + words_w(mut v, "Undo", .Body, .Semibold, look) + ICON_MD + 212.0
-    raw_col(mut v, key, ui.Box { w: .Fixed(w) }) { mut v =>
+    raw_stack(mut v, key, ui.Box { w: .Fixed(w), h: .Hug }) { mut v =>
+        mark_touched(mut v, R_MD)
         floating(mut v, FloatSpec { width: w, pad: SM, radius: R_MD, grow: 1.0 }, look) { mut v =>
             raw_row(mut v, "row", ui.Box { h: .Fixed(LINE_H), gap: MD, align: .Center, pad: ui.Insets { left: SM, ..ui.Insets.zero() } }) { mut v =>
                 tone_mark(mut v, "m", .Done, ICON_MD, look)
@@ -165,7 +246,7 @@ pub enum BarState { Ready, Listening, Fetching { share: f32 }, NotAllowed, Off, 
 
 fn BarState.said(b: BarState) -> str {
     match b {
-        .Ready => "Ready", .Listening => "Listening", .Fetching { share } => "Getting the model, ${percent(share)}", .NotAllowed => "It may not use the microphone", .Off => "Dictation is off"
+        .Ready => "Ready", .Listening => "Listening", .Fetching { share } => "Getting the model, ${percent(share)}", .NotAllowed => "It needs a permission", .Off => "Dictation is off"
         .Recording { time } => "Recording a meeting, ${time}"
     }
 }
@@ -183,26 +264,36 @@ pub struct BarMenu {
     paid: bool = true
     /// A newer version waits.
     update: bool = false
+    /// Leaves these out for an app that has none.
+    meetings: bool = true
+    reports: bool = true
+    /// The app can look for a newer version when it is asked.
+    asks: bool = false
+    /// It has a page about itself.
+    about: bool = true
 }
 
 @derive(Copy, Eq)
-pub enum BarAct { None, Allow, Dictation, Mute, Detect, Language { i: u64 }, History, Meeting, Offer, Update, About, Settings, Report, Quit }
+pub enum BarAct { None, Allow, Dictation, Mute, Detect, Language { i: u64 }, History, Meeting, Offer, Update, About, Settings, Report, Check, Quit }
 
 fn BarMenu.rows(b: BarMenu) -> (Vec<MenuItem>, Vec<BarAct>) {
     let (rows, acts): (Vec<MenuItem>, Vec<BarAct>) = ([MenuItem { label: b.at.said(), disabled: true }], [.None])
     if b.at is .NotAllowed { rows.push(MenuItem { label: "Allow access", icon: .Some(.Settings) }); acts.push(.Allow) }
     rows.push(MenuItem { label: "Dictation", icon: .Some(.Mic) }); acts.push(.Dictation)
     rows.push(MenuItem { label: "Silence other apps", icon: .Some(.Speaker) }); acts.push(.Mute)
-    rows.push(MenuItem { label: "Language", icon: .Some(.Globe) }); acts.push(.None)
-    rows.push(MenuItem { label: "Find it by itself", inside: "Language" }); acts.push(.Detect)
+    if b.languages.len() > 0 {
+        rows.push(MenuItem { label: "Language", icon: .Some(.Globe) }); acts.push(.None)
+        rows.push(MenuItem { label: "Find it by itself", inside: "Language" }); acts.push(.Detect)
+    }
     for i in 0..b.languages.len() { rows.push(MenuItem { label: b.languages[i].clone(), inside: "Language" }); acts.push(.Language { i }) }
     rows.push(MenuItem { label: "History", icon: .Some(.Clock) }); acts.push(.History)
-    if b.paid { rows.push(MenuItem { label: if b.at is .Recording { .. } { "Stop the meeting" } else { "Record a meeting" }, icon: .Some(.Record) }); acts.push(.Meeting) }
+    if !b.meetings {} else if b.paid { rows.push(MenuItem { label: if b.at is .Recording { .. } { "Stop the meeting" } else { "Record a meeting" }, icon: .Some(.Record) }); acts.push(.Meeting) }
     else { rows.push(MenuItem { label: "Record a meeting", icon: .Some(.Record), word: "Licence" }); acts.push(.Offer) }
     if b.update { rows.push(MenuItem { label: "Restart to update", icon: .Some(.Refresh) }); acts.push(.Update) }
     rows.push(MenuItem { label: "Settings", icon: .Some(.Settings), combo: "mod+," }); acts.push(.Settings)
-    rows.push(MenuItem { label: "About ${b.app}", icon: .Some(.Info) }); acts.push(.About)
-    rows.push(MenuItem { label: "Report a problem", icon: .Some(.Flag) }); acts.push(.Report)
+    if b.asks { rows.push(MenuItem { label: "Check for updates", icon: .Some(.Refresh) }); acts.push(.Check) }
+    if b.about { rows.push(MenuItem { label: "About ${b.app}", icon: .Some(.Info) }); acts.push(.About) }
+    if b.reports { rows.push(MenuItem { label: "Report a problem", icon: .Some(.Flag) }); acts.push(.Report) }
     rows.push(MenuItem { label: "Quit", icon: .Some(.LogOut), combo: "mod+q" }); acts.push(.Quit)
     (move rows, move acts)
 }
@@ -212,6 +303,23 @@ pub fn BarMenu.act(b: BarMenu, i: u64) -> BarAct { let (_, acts) = b.rows(); if 
 
 fn BarMenu.checks(b: BarMenu, a: BarAct) -> bool {
     match a { .Dictation => !(b.at is .Off), .Mute => b.muting, .Detect => b.language is .None, .Language { i } => b.language == .Some(i), _ => false }
+}
+
+/// The same for the menu bar of the system. See [[App.bar]].
+fn BarMenu.told(b: BarMenu) -> str {
+    let (items, acts) = b.rows()
+    let on: Vec<u64> = []
+    let part: u64 = 0
+    for i in 0..items.len() {
+        if b.checks(acts[i]) { on.push(i) }
+        // A line parts how it stands, what it does, and the app itself.
+        if i == 1 || acts[i] is (.History | .Update | .Settings) || acts[i] is .Quit { part += 1 }
+        items[i].group = "${part}"
+    }
+    let (state, title) = match b.at {
+        .Ready => ("ready", ""), .Listening => ("listening", ""), .Fetching { share } => ("ready", percent(share)), .NotAllowed => ("stopped", ""), .Off => ("off", ""), .Recording { time } => ("recording", time.clone())
+    }
+    "B\t${state}\t${title}\t${b.app}: ${b.at.said()}\n${told_menus([MenuList { name: b.app.clone(), items: move items, on: move on }])}"
 }
 
 /// The app in the menu bar: a glyph that says how it stands, and its menu.
@@ -242,7 +350,7 @@ priv fn bar_glyph<Msg>(mut v: Page<Msg>, at: BarState, look: Look) {
 priv fn bar_rows<Msg>(mut v: Page<Msg>, b: BarMenu, p: Popup, grow: f32, look: Look, send: |move RowEvent| -> Msg) {
     let up = look.float()
     let (items, acts) = b.rows()
-    panel(mut v, .Bottom, LINE_H, Span.Md.pt(), grow, up) { mut v =>
+    panel(mut v, .Bottom, LINE_H, Span.Md.pt(), grow, arriving(grow), up) { mut v =>
         raw_key(mut v, .Escape, ui.Mods {}, send(.Popup { ev: .Close }))
         let rows = found(items, "")
         // Every row shows: a menu of the system does not scroll.

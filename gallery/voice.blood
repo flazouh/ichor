@@ -111,6 +111,11 @@ fn an_overlay(k: str) -> ichor.Overlay {
         "Without the key" => ichor.Overlay { words: "Move the review", held: false, ..base }
         "Card" => ichor.Overlay { style: .Card, words: SAID, muted: true, ..base }
         "At the caret" => ichor.Overlay { style: .Caret, words: SAID, ..base }
+        "Notch" => ichor.Overlay { style: .Notch, words: "Move the review to Thursday", seconds: 4, ..base }
+        "Notch, no speech yet" => ichor.Overlay { style: .Notch, levels: levels("Silence") }
+        "Notch, many words" => ichor.Overlay { style: .Notch, words: SAID, seconds: 72, ..base }
+        "Notch, finishing" => ichor.Overlay { style: .Notch, at: .Finishing }
+        "Notch, no model" => ichor.Overlay { style: .Notch, at: .NoModel }
         "Finishing" => ichor.Overlay { at: .Finishing }
         "Inserted" => ichor.Overlay { at: .Inserted }
         "Nothing heard" => ichor.Overlay { at: .NothingHeard }
@@ -134,6 +139,7 @@ fn a_setup(k: str) -> ichor.VoiceSetup {
     match k {
         "Model" => ichor.VoiceSetup { at: 1, granted: all, model: a_file(getting("Downloading")) }
         "Key" => ichor.VoiceSetup { at: 2, granted: all, model: a_file(.Ready), key, hold: false }
+        "Three keys" => ichor.VoiceSetup { at: 2, granted: all, model: a_file(.Ready), keys: ["Fn", "Right Option", "Left Option"], picked: .Some(0) }
         "It worked" => ichor.VoiceSetup { at: 3, granted: all, model: a_file(.Ready), key, tried: "Hello from my own voice" }
         _ => ichor.VoiceSetup { granted: part, model: a_file(.Available) }
     }
@@ -227,7 +233,7 @@ fn voice_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
         .WordList => ichor.word_list(mut v, "list", a_words(k), { move _ => .Nothing })
         .NetworkCalls => ichor.network_calls(mut v, "list", if k == "None" { Vec<ichor.NetCall>.new() } else { net_calls() })
         .Overlay => ichor.overlay(mut v, "over", an_overlay(k), { _ => .Nothing })
-        .OverlayShapes => ichor.overlay_styles(mut v, "shape", if k == "Card" { .Card } else { .Caret }, { _ => .Nothing })
+        .OverlayShapes => ichor.overlay_styles(mut v, "shape", if k == "Card" { .Card } else { .Caret }, true, { _ => .Nothing })
         .InsertUndo => ichor.insert_undo(mut v, "undo", k == "As heard", { _ => .Nothing })
         .BarMenu => ichor.bar_menu(mut v, "bar", a_bar(k), ichor.Popup {}, { move _ => .Nothing })
         .VoiceSetup => ichor.voice_setup(mut v, "setup", a_setup(k), { move _ => .Nothing })
@@ -272,7 +278,7 @@ fn voice_live(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
         .SpeechModels => ichor.model_list(mut v, "list", r.models, { ev => .Demo(.Voice { ev: .Model { ev } }) })
         .WordList => ichor.word_list(mut v, "list", r.words, { move ev => .Demo(.Voice { ev: .Word { ev: move ev } }) })
         .Overlay => ichor.overlay(mut v, "over", r.over, { ev => .Demo(.Voice { ev: .Over { ev } }) })
-        .OverlayShapes => ichor.overlay_styles(mut v, "shape", r.shape, { i => .Demo(.Voice { ev: .Shape { i } }) })
+        .OverlayShapes => ichor.overlay_styles(mut v, "shape", r.shape, true, { i => .Demo(.Voice { ev: .Shape { i } }) })
         .InsertUndo => ichor.insert_undo(mut v, "undo", r.raw, { ev => .Demo(.Voice { ev: .Swap { ev } }) })
         .BarMenu => ichor.bar_menu(mut v, "bar", r.bar, r.bar_open, { move ev => .Demo(.Voice { ev: .Bar { ev: move ev } }) })
         .VoiceSetup => ichor.voice_setup(mut v, "setup", r.setup, { move ev => .Demo(.Voice { ev: .Setup { ev: move ev } }) })

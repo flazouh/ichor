@@ -496,7 +496,7 @@ pub fn message_finder<Msg>(mut v: Page<Msg>, key: str, turns: [Turn], f: Finder,
             if open && lit is .Some(i) {
                 let up = look.float()
                 let top = raw_spring(mut v, "card-y", turn_y(i, n, tall, lens), FAST)
-                let st = raw_style(mut v, arriving(grow))
+                let st = raw_style(mut v, surfacing(grow))
                 // It hangs by its right end from the left edge of the strip.
                 raw_row(mut v, "card", ui.Box { style: st, w: .Fixed(0.0), h: .Hug, justify: .End, pad: ui.Insets { top: std.num.max<f32>(top - XL, 0.0), ..ui.Insets.zero() } }) { mut v =>
                     floating(mut v, FloatSpec { width: 264.0, pad: LG, gap: SM, radius: R_LG, grow }, up) { mut v => turn_face(mut v, turns[i], up) }

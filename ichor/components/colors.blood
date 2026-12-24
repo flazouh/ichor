@@ -417,7 +417,7 @@ pub fn color_picker<Msg>(mut v: Page<Msg>, key: str, label: str, p: Picking, swa
         let grow = opening(mut v, "grow", p.open)
         if p.open {
             let up = look.float()
-            let g = open_beside(mut v, .Bottom, 0.0, m.control, 6.0, grow)
+            let g = open_beside(mut v, .Bottom, 0.0, m.control, 6.0, arriving(grow))
             floating(mut v, FloatSpec { width: 264.0, pad: LG, radius: R_XL, grow }, up) { mut v =>
                 raw_key(mut v, .Escape, ui.Mods {}, send(.Close))
                 color_panel(mut v, "body", p, swatches, send)

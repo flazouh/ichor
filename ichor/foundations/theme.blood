@@ -30,6 +30,13 @@ pub extern service System {
     fn menus(text: [u8]) = "ichor_system_menus"
     /// Opens a menu under the pointer and waits until it closes. See [[System.chosen]].
     fn open_menu(text: [u8]) = "ichor_system_open_menu"
+    /// How the app stands in the menu bar, and its menu. Nothing takes it away.
+    fn bar(text: [u8]) = "ichor_system_bar"
+    /// Where the window over other apps answers the pointer, from its top left, with frosted glass
+    /// behind it when it has a radius. Everywhere else a click goes to the app below.
+    fn touches(x: f32, y: f32, w: f32, h: f32, radius: f32) = "ichor_system_touches"
+    /// Goes behind the app that was used before.
+    fn step_back() = "ichor_system_step_back"
     /// The row that was picked in a menu since the last question, or 0.
     fn chosen() -> u64 = "ichor_system_chosen"
 }

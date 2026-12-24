@@ -471,7 +471,7 @@ fn work_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
             ichor.file_diff(mut v, "k", all[i], view, [], { move _e => .Nothing })
         }
         .ShownFile => ichor.shown_file(mut v, "k", "flow.png", if k == "Cannot be drawn" { "The file is 0 bytes long." } else { "The new flow" }, .Xs, if k == "Being drawn" { .Rendering } else if k == "Cannot be drawn" { .Failed } else { .Ready }, .Nothing) { mut v => picture(mut v) }
-        .Server => ichor.server_calls(mut v, "k", "Linear", .Database, "Acme", if k == "Signed out" { lost_calls() } else { server_list() }, k == "Running", k != "Folded", if k == "Signed out" { "Sign in again" } else { "" }, .Nothing, .Nothing)
+        .Server => ichor.server_calls(mut v, "k", ichor.service("Linear"), "Acme", if k == "Signed out" { lost_calls() } else { server_list() }, k == "Running", k != "Folded", if k == "Signed out" { "Sign in again" } else { "" }, .Nothing, .Nothing)
         .Browser => ichor.browser_view(mut v, "k", "Todo", "localhost:3000", 4, if k == "Opening the page" { "Opening the page" } else if k == "Done" { "" } else { "Typing the test account" }, k != "Opening the page", .Sm, .Nothing) { mut v => web_page(mut v) }
         .Terminal => {
             let one: Vec<ichor.Command> = match k {

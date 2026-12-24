@@ -168,3 +168,96 @@ uint64_t ichor_system_chosen(void) {
     chosen = 0;
     return was;
 }
+
+// The menu bar comes as "B state title words" and then its menu, told as the others are. The number of
+// the menu is BAR_MENU in components/menubar.blood.
+enum { BAR_MENU = 900 };
+static NSStatusItem *bar_item = nil;
+
+void ichor_system_bar(const uint8_t *text, uint64_t len) {
+    NSString *all = text == NULL ? nil : [[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding];
+    NSArray<NSString *> *f = [[all componentsSeparatedByString:@"\n"].firstObject componentsSeparatedByString:@"\t"];
+    if (f.count < 4) {
+        if (bar_item != nil) [NSStatusBar.systemStatusBar removeStatusItem:bar_item];
+        bar_item = nil;
+        return;
+    }
+    if (bar_item == nil) bar_item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+    // The system's own glyphs, which follow the bar over every wallpaper.
+    NSDictionary *glyphs = @{ @"ready": @"mic.fill", @"listening": @"waveform", @"off": @"mic.slash.fill", @"stopped": @"exclamationmark.triangle.fill", @"recording": @"record.circle.fill" };
+    NSImage *glyph = [NSImage imageWithSystemSymbolName:glyphs[f[1]] ?: @"mic.fill" accessibilityDescription:f[3]];
+    glyph.template = YES;
+    bar_item.button.image = glyph;
+    bar_item.button.contentTintColor = [f[1] isEqualToString:@"listening"] ? NSColor.systemBlueColor : [f[1] isEqualToString:@"recording"] ? NSColor.systemRedColor : nil;
+    bar_item.button.imagePosition = NSImageLeading;
+    bar_item.button.title = f[2].length > 0 ? [@" " stringByAppendingString:f[2]] : @"";
+    bar_item.button.toolTip = f[3];
+    NSArray<NSString *> *one = read_menus(text, len).firstObject;
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:one.firstObject ?: @""];
+    menu.autoenablesItems = NO;
+    if (one.count > 1) fill_menu(menu, [one subarrayWithRange:NSMakeRange(1, one.count - 1)], BAR_MENU, [NSMutableArray array]);
+    bar_item.menu = menu;
+}
+
+// The window over other apps is the one panel of the engine that never hides.
+static NSWindow *over_window(void) {
+    for (NSWindow *w in NSApp.windows) if ([w isKindOfClass:NSPanel.class] && !w.canHide && (w.styleMask & NSWindowStyleMaskNonactivatingPanel)) return w;
+    return nil;
+}
+
+static NSRect touch_rect;
+static NSVisualEffectView *frost = nil;
+static float frost_radius = -1.0f;
+static id touch_watches[2];
+
+static void let_through(void) {
+    NSWindow *w = over_window();
+    if (w == nil) return;
+    BOOL through = !NSPointInRect([w convertPointFromScreen:NSEvent.mouseLocation], touch_rect);
+    if (w.ignoresMouseEvents != through) w.ignoresMouseEvents = through;
+}
+
+void ichor_system_touches(float x, float y, float w, float h, float radius) {
+    NSWindow *over = over_window();
+    if (over == nil) return;
+    BOOL on = w > 0.0f && h > 0.0f;
+    if (!on) {
+        touch_rect = NSZeroRect;
+        frost.hidden = YES;
+        for (int i = 0; i < 2; i++) { if (touch_watches[i] != nil) [NSEvent removeMonitor:touch_watches[i]]; touch_watches[i] = nil; }
+        over.ignoresMouseEvents = YES;
+        return;
+    }
+    NSRect now = NSMakeRect(x, over.contentView.bounds.size.height - y - h, w, h);
+    touch_rect = now;
+    if (touch_watches[0] == nil) {
+        NSEventMask moves = NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged;
+        touch_watches[0] = [NSEvent addGlobalMonitorForEventsMatchingMask:moves handler:^(NSEvent *e) { (void)e; let_through(); }];
+        touch_watches[1] = [NSEvent addLocalMonitorForEventsMatchingMask:moves handler:^NSEvent *(NSEvent *e) { let_through(); return e; }];
+    }
+    let_through();
+    frost.hidden = radius <= 0.0f;
+    if (radius <= 0.0f) return;
+    if (frost == nil) {
+        frost = [[NSVisualEffectView alloc] initWithFrame:now];
+        frost.material = NSVisualEffectMaterialHUDWindow;
+        frost.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+        frost.state = NSVisualEffectStateActive;
+        [over.contentView addSubview:frost positioned:NSWindowBelow relativeTo:nil];
+    }
+    if (frost_radius != radius) {
+        CGFloat r = radius, side = r * 2.0 + 1.0;
+        NSImage *mask = [NSImage imageWithSize:NSMakeSize(side, side) flipped:NO drawingHandler:^BOOL(NSRect box) {
+            [NSColor.blackColor set];
+            [[NSBezierPath bezierPathWithRoundedRect:box xRadius:r yRadius:r] fill];
+            return YES;
+        }];
+        mask.capInsets = NSEdgeInsetsMake(r, r, r, r);
+        mask.resizingMode = NSImageResizingModeStretch;
+        frost.maskImage = mask;
+        frost_radius = radius;
+    }
+    if (!NSEqualRects(frost.frame, now)) frost.frame = now;
+}
+
+void ichor_system_step_back(void) { [NSApp hide:nil]; }

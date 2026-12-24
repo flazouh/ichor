@@ -239,7 +239,7 @@ pub fn account_menu<Msg>(mut v: Page<Msg>, key: str, who: Person, detail: str, i
         if p.open {
             let up = look.float()
             let rows = found(items, "")
-            panel(mut v, .Top, 40.0, Span.Sm.pt(), grow, up) { mut v =>
+            panel(mut v, .Top, 40.0, Span.Sm.pt(), grow, arriving(grow), up) { mut v =>
                 raw_key(mut v, .Escape, ui.Mods {}, send(.Popup { ev: .Close }))
                 menu_rows(mut v, "menu", items, rows, p, ListLook { width: Span.Sm.pt(), eager: false }, "", up, { i => i == chosen }, send)
             }

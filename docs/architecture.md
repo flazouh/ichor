@@ -14,7 +14,7 @@ ichor/          the library, one namespace in nine folders
   native/       what the engine does not ask of macOS: the theme, pinches, the title bar's double click, spoken words
 gallery/        the site of the system, an app like any other
 examples/       the smallest app
-tools/          the checks, and the scripts that write icons and sky
+tools/          the checks, and the scripts that write icons, logos and sky
 docs/           foundations, this page, and what each part does
 ```
 
@@ -68,6 +68,7 @@ The closed sets, and the only files where a raw colour, font or spring may stand
 | `palette.blood` | `Hue` and `emblem` |
 | `sky.blood`, `artwork.blood` | the dusk sky, as artwork for what is new |
 | `icons.blood`, `brands.blood`, `icon.blood` | the generated icon set, the colours of the marks in it, and the pen that draws them |
+| `logos.blood` | the generated logos of services, with their names |
 | `glass.blood` | the glass every floating thing is drawn on, and the way it opens and closes |
 | `specimens.blood` | the foundations, drawn from their own lists |
 | `theme.blood` | dark, light, or as the system is |
@@ -79,6 +80,7 @@ The page an app draws on, and what every part is made with.
 | File | Holds |
 |---|---|
 | `app.blood`, `page.blood` | `App` with its menus in the system's bar, `Cmds` with `system_menu`, `Id`, `run`, the sealed `Page`, `disabled`, and `posed`, which shows a part in one state |
+| `windows.blood` | `Window`: the windows an app has open, and the one that stands over other apps |
 | `zoom.blood` | the zoom every window has, and its pill |
 | `follow.blood` | `message_scroller`, a scroll that keeps to its end |
 | `live.blood` | `live_region`, words a screen reader speaks when they change |

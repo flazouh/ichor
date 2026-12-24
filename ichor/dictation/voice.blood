@@ -162,6 +162,8 @@ pub struct Microphone {
     level: Option<f32> = .Some(0.0)
     /// The one the system uses.
     main: bool = false
+    /// The app does not listen to it now, so there is no level to show.
+    silent: bool = false
 }
 
 /// The microphones to pick from, each with what it hears now. One that is unplugged stays in the
@@ -180,7 +182,7 @@ pub fn microphone_list<Msg>(mut v: Page<Msg>, key: str, list: [Microphone], chos
                     cut_line(mut v, "t", m.name, .Body, .Normal, if m.level is .None { look.muted() } else { look.ink() }, width - 220.0, look)
                     if word != "" { draw_text(mut v, "w", word, .Caption, .Normal, look.muted(), look) }
                     raw_space(mut v)
-                    if m.level is .None { tone_mark(mut v, "off", .Stopped, 14.0, look) } else { draw_meter(mut v, "level", m.level, look) }
+                    if m.level is .None { tone_mark(mut v, "off", .Stopped, 14.0, look) } else if !m.silent { draw_meter(mut v, "level", m.level, look) }
                     tick(mut v, i == chosen, ICON_MD, look.ink())
                 }
             }
@@ -197,15 +199,17 @@ pub struct SpeechModel { file: Download, used: bool = false }
 @derive(Copy, Eq)
 pub enum ModelEvent { Use { i: u64 }, Get { i: u64, ev: DownloadEvent }, Remove { i: u64 } }
 
-/// The speech models: the one in use, those that are here, and those that can be.
+/// The speech models: the one in use, those that are here, and those that can be. The one in use can
+/// only be deleted when there is no other, to have its room back.
 pub fn model_list<Msg>(mut v: Page<Msg>, key: str, list: [SpeechModel], send: |ModelEvent| -> Msg) {
     raw_col(mut v, key, ui.Box { gap: XS }) { mut v =>
         for i in 0..list.len() {
             let m: view SpeechModel = list[i]
             raw_col_ix(mut v, i, ui.Box {}) { mut v =>
                 if m.file.at is .Ready {
-                    let acts: Vec<ItemAct> = if m.used { [] } else { [ItemAct { label: "Use" }, ItemAct { label: "Delete", quiet: true }] }
-                    item_row(mut v, "row", Item { label: m.file.name.clone(), note: joined(m.file.detail, m.file.size), icon: .Some(.Waves), end: if m.used { "In use" } else { "" }, end_tone: if m.used { .Some(.Done) } else { .None } }, acts, ItemSpec {}, { ev => send(if ev is .Act { i: 1 } { .Remove { i } } else { .Use { i } }) })
+                    let alone = m.used && list.len() == 1
+                    let acts: Vec<ItemAct> = if alone { [ItemAct { label: "Delete", quiet: true }] } else if m.used { [] } else { [ItemAct { label: "Use" }, ItemAct { label: "Delete", quiet: true }] }
+                    item_row(mut v, "row", Item { label: m.file.name.clone(), note: joined(m.file.detail, m.file.size), icon: .Some(.Waves), end: if m.used { "In use" } else { "" }, end_tone: if m.used { .Some(.Done) } else { .None } }, acts, ItemSpec {}, { ev => send(if alone && ev is .Act { .. } || ev is .Act { i: 1 } { .Remove { i } } else { .Use { i } }) })
                 } else {
                     draw_download(mut v, m.file, .Waves, { ev => send(.Get { i, ev }) })
                 }

@@ -138,7 +138,7 @@ pub fn code_editor<Msg>(mut v: Page<Msg>, key: str, path: str, w: Writing, spec:
         let wide = Span.Md.pt()
         let to = if trouble is .Some(i) { spec.problems[i].from } else if hint is .Some(i) { spec.hints[i].from } else { from }
         let x = std.num.max<f32>(std.num.min<f32>(side + Laid.x_of(s.laid, at, std.num.max<u64>(to, s.laid.lines[at].from)), width - wide), 0.0)
-        let come = raw_style(mut v, arriving(grow))
+        let come = raw_style(mut v, if hint is .Some(_) { surfacing(grow) } else { arriving(grow) })
         raw_col(mut v, "under", ui.Box { style: come, w: .Fixed(0.0), h: .Fixed(0.0), pad: ui.Insets { left: x, top: MD + (at - s.top + 1).to_f32() * EDIT_LINE + XS, ..ui.Insets.zero() } }) { mut v =>
             if trouble is .Some(i) {
                 floating(mut v, FloatSpec { width: wide, pad: LG, gap: MD, radius: R_LG, grow }, up) { mut v => trouble_face(mut v, spec.problems[i], i, up, send) }

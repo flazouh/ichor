@@ -36,13 +36,13 @@ pub struct StartDemos {
 }
 
 fn an_installer(removing: bool, move at: ichor.Install) -> ichor.Installer {
-    ichor.Installer { name: "Ichor", version: "0.3.0", folder: "/Applications/Ichor.app", icon: .Blood, removing, at: move at }
+    ichor.Installer { name: "Ichor", version: "0.4.0", folder: "/Applications/Ichor.app", icon: .Blood, removing, at: move at }
 }
 
 fn a_first(at: ichor.FirstStep, signed: ichor.Signed) -> ichor.FirstRun {
     ichor.FirstRun { app: "Ichor", at, accounts: [
-        ichor.Account { mark: ichor.Project { name: "Claude", icon: .Some(.Magic), hue: .Some(.Orange) }, name: "alex@example.com", at: signed.clone() }
-        ichor.Account { mark: ichor.Project { name: "Codex", icon: .Some(.Terminal), hue: .Some(.Gray) }, name: "alex@example.com", at: .Out }
+        ichor.Account { mark: ichor.service("Claude"), name: "alex@example.com", at: signed.clone() }
+        ichor.Account { mark: ichor.service("Codex"), name: "alex@example.com", at: .Out }
     ] }
 }
 

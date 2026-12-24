@@ -41,7 +41,7 @@ Let your app use the engine that Ichor draws with, in its `package.blood`:
 Then add the package:
 
 ```bash
-blood pkg add github:flazouh/ichor@v0.3.0 --path ichor --allow-ffi
+blood pkg add github:flazouh/ichor@v0.4.0 --path ichor --allow-ffi
 ```
 
 An app holds its state, says how each page looks and answers messages. This is all of
@@ -95,7 +95,7 @@ It sends you an event, and you hand that to the value's `apply`.
 | Pickers and menus | select, combobox, autocomplete, calendar, date and colour pickers, dropdown, context menu, menu bar, the system's own menus, command menu |
 | Surfaces | card, sheet, dialog, popover, hover card, tooltip, accordion, news, changelog |
 | Navigation | sidebar, tabs, breadcrumb, table of contents, steps, pagination, carousel |
-| Windows | title bar, status bar, panes, dock, window border, live region, inspector |
+| Windows | several windows, one over other apps, title bar, status bar, panes, dock, window border, live region, inspector |
 | Content | table, data table, long list, formatted text, code, code editor, avatar, badge, tag |
 | Charts | columns, lines, areas, shares, amounts by name, prices, strengths, flows |
 | Feedback | banner, toast, progress, skeleton, empty state, tip |
@@ -132,7 +132,7 @@ What stays open: what an app says, which part it picks for a job, and how it ord
 The rules and much of the behaviour follow [Fluid Functionalism](https://www.fluidfunctionalism.com/)
 by Micka Touillaud (MIT). The code is written from scratch in Blood. The palette, glass, sky, motion
 and agent mark come from Glaze, a design system for desktop apps (Apache 2.0). The icons are from
-[Hugeicons](https://hugeicons.com/)' free set (MIT). The marks of languages and frameworks are drawn for Ichor. [NOTICE](NOTICE) has the details.
+[Hugeicons](https://hugeicons.com/)' free set (MIT). The marks of languages and frameworks are drawn for Ichor. The logos of services belong to their owners. [NOTICE](NOTICE) has the details.
 
 ## Licence
 

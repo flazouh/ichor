@@ -222,7 +222,7 @@ priv fn session_row<Msg>(mut v: Page<Msg>, it: Session, i: u64, on: bool, open: 
     let shown = near && waited > 0.9 && v.pose is .None
     let grow = opening(mut v, "grow", shown)
     if shown {
-        let g = open_beside(mut v, .Right, width, LINE_H, MD, grow)
+        let g = open_beside(mut v, .Right, width, LINE_H, MD, surfacing(grow))
         floating(mut v, FloatSpec { width: 288.0, pad: LG, gap: MD, radius: R_LG, grow }, look.float()) { mut v => session_facts(mut v, it) }
         end_beside(mut v, .Right, move g)
     }

@@ -155,7 +155,10 @@ pub struct Spoken { app: str, day: str, time: str, words: str, raw: str, seconds
 
 /// How a [[dictations]] list stands: which entry is open, which are ticked, and its player.
 @derive(Eq)
-pub struct Past { open: Option<u64> = .None, ticked: Vec<u64> = [], player: Player = Player { length: 0.0 }, asks: Vec<u64> = [] }
+pub struct Past { open: Option<u64> = .None, ticked: Vec<u64> = [], player: Player = Player { length: 0.0 }, asks: Vec<u64> = []
+    /// The recordings are kept too, and can be played.
+    tapes: bool = true
+}
 
 @derive(Copy, Eq)
 pub enum PastEvent {
@@ -252,7 +255,7 @@ priv fn past_row<Msg>(mut v: Page<Msg>, s: Spoken, i: u64, p: Past, width: f32, 
             raw_col(mut v, "raw", ui.Box { w: .Fixed(half) }) { mut v => small_head(mut v, "h", "Heard", "", look); draw_lines(mut v, "t", s.raw, .Body, look.muted(), half, look) }
         }
         raw_row(mut v, "foot", ui.Box { gap: MD, align: .Center }) { mut v =>
-            raw_within(mut v, room - 120.0) { mut v => raw_col(mut v, "p", ui.Box { w: .Fixed(room - 120.0) }) { mut v => player(mut v, "player", p.player, { ev => send(.Play { ev }) }) } }
+            if !p.tapes { raw_space(mut v) } else { raw_within(mut v, room - 120.0) { mut v => raw_col(mut v, "p", ui.Box { w: .Fixed(room - 120.0) }) { mut v => player(mut v, "player", p.player, { ev => send(.Play { ev }) }) } } }
             button(mut v, "raw", "Copy as heard", .None, ButtonSpec { kind: .Ghost }, send(.Copy { i, raw: true }))
         }
     }

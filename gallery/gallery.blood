@@ -186,6 +186,8 @@ fn foundation(s: State, p: Part, mut v: ichor.Page<Msg>) {
             ichor.card(mut v, "languages", .None) { mut v => ichor.language_specimen(mut v, "marks") }
             ichor.heading(mut v, "frameworks-h", "Frameworks and tools", "Known by the names of their files, so a next.config.ts is Next.js before it is TypeScript.")
             ichor.card(mut v, "frameworks", .None) { mut v => ichor.framework_specimen(mut v, "marks") }
+            ichor.heading(mut v, "logos-h", "Services", "Accounts and connectors show the service's own logo. One that is not here has a tile with its letters.")
+            ichor.card(mut v, "logos", .None) { mut v => ichor.logo_specimen(mut v, "marks") }
         }
     }
 }

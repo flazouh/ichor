@@ -661,6 +661,18 @@ test "the fold in a breadcrumb opens under a resting pointer and shuts after it"
     assert !h.has(fold.child("drop"))
 }
 
+test "escape shuts the fold in a breadcrumb, though the pointer is still on it" {
+    let h = stage(.Breadcrumb)
+    let fold = demo(.Breadcrumb).child("mid").child("way").child("steps").child("more").child("b")
+    h.point(fold.child("hit"))
+    h.click(fold.child("hit"))
+    h.settle()
+    assert h.app.state.d.crumbs.open
+    h.press("esc")
+    h.settle()
+    assert !h.app.state.d.crumbs.open && !h.has(fold.child("drop"))
+}
+
 test "a shut sidebar comes out while the pointer rests on the edge" {
     let h = stage(.Sidebar)
     h.press("[")
@@ -1314,4 +1326,60 @@ test "a press in the tree shows the file, and the keys walk it, fold it and go u
     assert h.app.state.d.tree.nodes[h.app.state.d.tree.at].file is .Some(_) && h.app.state.d.tree.chosen == was
     h.press("enter")
     assert h.app.state.d.tree.chosen != was
+}
+
+/// What is wrong with every eighth page from `k` on, once it has had half a second: something on it
+/// still moves, or two parts of it share an id. In eighths, so that they run beside each other.
+fn restless(k: u64) -> str {
+    let bad = ""
+    for i in 0..PARTS.len() {
+        if i % 8 != k { continue }
+        let h = stage(PARTS[i])
+        let far = h.stray(4)
+        if far > 0.5 { bad.push("${PARTS[i]} strays ${far}. ") }
+        if h.doubles() > 0 { bad.push("${PARTS[i]} has ${h.doubles()} doubled ids. ") }
+    }
+    bad
+}
+
+test "every page comes to rest: the first eighth" { assert restless(0) == "" }
+test "every page comes to rest: the second eighth" { assert restless(1) == "" }
+test "every page comes to rest: the third eighth" { assert restless(2) == "" }
+test "every page comes to rest: the fourth eighth" { assert restless(3) == "" }
+test "every page comes to rest: the fifth eighth" { assert restless(4) == "" }
+test "every page comes to rest: the sixth eighth" { assert restless(5) == "" }
+test "every page comes to rest: the seventh eighth" { assert restless(6) == "" }
+test "every page comes to rest: the last eighth" { assert restless(7) == "" }
+
+test "a pile of queued messages holds still under a pointer that rests on any card" {
+    let q = demo(.Queue).child("queue")
+    for id in [1u64, 2, 3] {
+        let h = stage(.Queue)
+        h.point(ichor.queue_id(q, id))
+        h.settle()
+        assert h.stray(60) < 0.1
+        assert h.shade(ichor.queue_id(q, 1)) > 0.99
+    }
+}
+
+test "a tooltip fades in and does not pop" {
+    let h = stage(.Tooltip)
+    let tip = demo(.Tooltip).child("acts").child("tip")
+    h.point(tip)
+    for _ in 0..60u64 { h.frame(); if h.has(tip.child("drop")) { break } }
+    assert h.has(tip.child("drop")) && h.shade(tip.child("drop")) < 0.5
+    h.settle()
+    assert h.shade(tip.child("drop")) > 0.99
+}
+
+test "every service is found by its name and by what people call it" {
+    for l in ichor.LOGOS { assert ichor.logo_of(l.name()) == .Some(l) }
+    assert ichor.logo_of("Codex") is .Some(.OpenAi) && ichor.logo_of("claude") is .Some(.Anthropic) && ichor.logo_of("google drive") is .Some(.GoogleDrive)
+    assert ichor.logo_of("A shop nobody knows") is .None && ichor.logo_of("") is .None
+}
+
+test "a service without a logo keeps its letters, and a row can say another name" {
+    assert ichor.service("A shop nobody knows").logo is .None
+    let p = ichor.service("Slack", "Acme on Slack")
+    assert p.logo is .Some(.Slack) && p.name == "Acme on Slack"
 }

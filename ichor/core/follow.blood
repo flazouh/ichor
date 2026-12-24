@@ -35,7 +35,7 @@ priv fn way_down<Msg>(mut v: Page<Msg>, view: ui.Id) {
     let grow = opening(mut v, "grow", away)
     if !away { return }
     let c = up.metrics().control
-    let st = raw_style(mut v, arriving(grow))
+    let st = raw_style(mut v, surfacing(grow))
     raw_col(mut v, "down", ui.Box { h: .Fill, align: .Center, justify: .End, style: st, pad: ui.Insets { bottom: MD, ..ui.Insets.zero() } }) { mut v =>
         floating(mut v, FloatSpec { width: c + XXS * 2.0, pad: XXS, radius: R_MD, grow, centred: true }, up) { mut v => wish_button(mut v, "b", "Go to the newest", .ArrowDown, false, .Newest { of: view }) }
     }

@@ -156,15 +156,20 @@ priv fn motion_use(m: Motion) -> str {
 
 /// The mark of every language, in its own colours.
 pub fn language_specimen<Msg>(mut v: Page<Msg>, key: str) {
-    marks(mut v, key, LANGUAGES.len(), { i => (LANGUAGES[i].icon(), LANGUAGES[i].name()) })
+    marks(mut v, key, LANGUAGES.len(), { i => LANGUAGES[i].name() }, { mut v, i => draw_icon(mut v, "i", LANGUAGES[i].icon(), ICON_XL, v.look.ink()) })
 }
 
 /// The mark of every framework and tool, in its own colours.
 pub fn framework_specimen<Msg>(mut v: Page<Msg>, key: str) {
-    marks(mut v, key, FRAMEWORKS.len(), { i => (FRAMEWORKS[i].icon(), FRAMEWORKS[i].name()) })
+    marks(mut v, key, FRAMEWORKS.len(), { i => FRAMEWORKS[i].name() }, { mut v, i => draw_icon(mut v, "i", FRAMEWORKS[i].icon(), ICON_XL, v.look.ink()) })
 }
 
-priv fn marks<Msg>(mut v: Page<Msg>, key: str, n: u64, of: |u64| -> (Icon, str)) {
+/// The logo of every service.
+pub fn logo_specimen<Msg>(mut v: Page<Msg>, key: str) {
+    marks(mut v, key, LOGOS.len(), { i => LOGOS[i].name() }, { mut v, i => draw_logo(mut v, "i", LOGOS[i], ICON_XL) })
+}
+
+priv fn marks<Msg>(mut v: Page<Msg>, key: str, n: u64, named: |u64| -> str, draw: |mut Page<Msg>, u64| -> ()) {
     let look = v.look
     let across = std.num.max<u64>(std.f32.floor(v.room / 96.0).to_u64(), 1)
     raw_col(mut v, key, ui.Box { gap: XL }) { mut v =>
@@ -174,9 +179,8 @@ priv fn marks<Msg>(mut v: Page<Msg>, key: str, n: u64, of: |u64| -> (Icon, str))
                     let i = r * across + c
                     raw_col_ix(mut v, c, ui.Box { gap: SM, align: .Center }) { mut v =>
                         if i < n {
-                            let (icon, name) = of(i)
-                            draw_icon(mut v, "i", icon, ICON_XL, look.ink())
-                            draw_text(mut v, "n", name, .Micro, .Normal, look.muted(), look)
+                            draw(mut v, i)
+                            draw_text(mut v, "n", named(i), .Micro, .Normal, look.muted(), look)
                         }
                     }
                 }

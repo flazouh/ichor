@@ -88,22 +88,26 @@ priv fn crumb_width<Msg>(mut v: Page<Msg>, c: Crumb, more: bool, look: Look) -> 
 priv fn more_crumbs<Msg>(mut v: Page<Msg>, crumbs: [Crumb], hidden: u64, p: Popup, h: f32, look: Look, change: |move PopupEvent| -> Msg, pick: |u64| -> Msg) {
     raw_row(mut v, "more", ui.Box { w: .Fixed(48.0), h: .Fill, align: .Center }) { mut v =>
         raw_stack(mut v, "b", ui.Box { h: .Fill }) { mut v =>
-            hit(mut v, "${hidden} hidden steps", R_SM, change(.Toggle))
+            // A press settles it: the pointer that is still there does not open it again until it moves.
+            let hush = raw_scope_id(v).child("hush")
+            let pressed = raw_memo(v, hush) is .Some(_)
+            hit(mut v, "${hidden} hidden steps", R_SM, change(.Toggle), .Some(Memo { id: hush }))
+            raw_on_input_note(mut v) { move e => if e.kind is .Move && pressed { .Some(Memo { id: hush, on: false }) } else { .None } }
             raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
                 raw_decorative(mut v)
                 draw_icon(mut v, "dots", .More, ICON_MD, look.muted())
             }
             let over = raw_hover_within(mut v, raw_scope_id(v))
-            let open = resting(mut v, "rest", over) || p.open
+            let open = resting(mut v, "rest", over && !pressed) || p.open
             raw_describe(mut v, 0, "")
             let grow = opening(mut v, "grow", open)
-            if open {
+            if fading(open, grow) {
                 let up = look.float()
                 let items: Vec<MenuItem> = []
                 let rows: Vec<u64> = []
                 for i in 1..=hidden { rows.push(items.len()); items.push(MenuItem { label: crumbs[i].label.clone(), icon: crumbs[i].icon }) }
-                panel(mut v, .Bottom, h, Span.Sm.pt(), grow, up) { mut v =>
-                    raw_key(mut v, .Escape, ui.Mods {}, change(.Close))
+                panel(mut v, .Bottom, h, Span.Sm.pt(), grow, surfacing(grow), up) { mut v =>
+                    if open { raw_key(mut v, .Escape, ui.Mods {}, change(.Close)) }
                     menu_rows(mut v, "menu", items, rows, p, ListLook { width: Span.Sm.pt() }, "", up, { _i => false }, { move e => match e { .Pick { i } => pick(i + 1), .Popup { ev } => change(move ev) } })
                 }
             }
@@ -227,7 +231,7 @@ pub fn table_of_contents<Msg>(mut v: Page<Msg>, key: str, heads: [Heading], curr
         }
         toc_mark(mut v, heads, current, pitch, look)
         let grow = opening(mut v, "grow", open)
-        if open {
+        if fading(open, grow) {
             let up = look.float()
             let wide: f32 = 128.0
             for t in heads { wide = std.num.max<f32>(wide, raw_measure_text(mut v, t.label, look.font(.Body, .Semibold)) + 24.0 + (t.level - 1).to_f32() * 12.0) }
@@ -235,7 +239,7 @@ pub fn table_of_contents<Msg>(mut v: Page<Msg>, key: str, heads: [Heading], curr
             let tall = n.to_f32() * row
             // Beside the bars and touching them: a panel over the pointer would take the hover away
             // from the bars that hold it open.
-            let st = raw_style(mut v, ui.Style { enter_dy: 0.0, ..arriving(grow) })
+            let st = raw_style(mut v, surfacing(grow))
             let (a, b) = (from.to_f32() + 0.5, (n - from).to_f32() - 0.5)
             let born = ui.Insets { left: 0.0, top: a * (row - pitch) + LIST_PAD, right: wide, bottom: b * (row - pitch) + LIST_PAD }
             // Hung by its foot, because a pad cannot lift it above the first bar.
@@ -372,9 +376,10 @@ pub fn sidebar<Msg>(mut v: Page<Msg>, key: str, r: Rail, send: |RailEvent| -> Ms
             let over = raw_hover_within(mut v, raw_scope_id(v))
             let peek = resting(mut v, "rest", over && r.shut) && r.shut && wide == 0.0
             let grow = opening(mut v, "grow", peek)
-            if peek {
+            // Opened for good, the sidebar itself is in its place.
+            if fading(peek, grow) && r.shut {
                 let up = look.float()
-                let come = raw_style(mut v, ui.Style { enter_dy: 0.0, ..arriving(grow) })
+                let come = raw_style(mut v, surfacing(grow))
                 raw_col(mut v, "peek", ui.Box { style: come, w: .Fixed(0.0), h: .Fill, pad: ui.Insets.all(SM) }) { mut v =>
                     floating(mut v, FloatSpec { width: r.width, pad: LG, gap: LG, radius: R_LG, grow, tall: true, born: .Some(ui.Insets { right: r.width * 0.5, ..ui.Insets.zero() }) }, up) { mut v => body(mut v) }
                 }

@@ -74,8 +74,8 @@ fn a_permit() -> ichor.Permit { ichor.Permit { title: "Run this command?", tool:
 
 fn dry(accounts: bool) -> Vec<ichor.Dry> {
     [
-        ichor.Dry { mark: ichor.Project { name: "Claude", hue: .Some(.Orange), icon: .Some(.Magic) }, back: "Back at 14:00", account: if accounts { "work" } else { "" } }
-        ichor.Dry { mark: ichor.Project { name: "Codex", hue: .Some(.Teal), icon: .Some(.Code) }, back: "Back at 16:30", account: if accounts { "personal" } else { "" } }
+        ichor.Dry { mark: ichor.service("Claude"), back: "Back at 14:00", account: if accounts { "work" } else { "" } }
+        ichor.Dry { mark: ichor.service("Codex"), back: "Back at 16:30", account: if accounts { "personal" } else { "" } }
     ]
 }
 
@@ -86,13 +86,13 @@ fn plan_of(k: str) -> ichor.Plan {
         "No reading" => ichor.Allowance { label: "5 hours" }
         _ => ichor.Allowance { label: "5 hours", used: .Some(0.22), even: 0.45, resets: "Resets 14:30" }
     }
-    ichor.Plan { mark: ichor.Project { name: "Claude", hue: .Some(.Orange), icon: .Some(.Magic) }, plan: "Max", price: "$$100 a month", list: [move hours, ichor.Allowance { label: "Week", used: if k == "No reading" { .None } else { .Some(0.18) }, even: 0.4, resets: "Resets Monday" }] }
+    ichor.Plan { mark: ichor.service("Claude"), plan: "Max", price: "$$100 a month", list: [move hours, ichor.Allowance { label: "Week", used: if k == "No reading" { .None } else { .Some(0.18) }, even: 0.4, resets: "Resets Monday" }] }
 }
 
 fn plans() -> Vec<ichor.Plan> {
     [
         plan_of("Room left")
-        ichor.Plan { mark: ichor.Project { name: "Codex", hue: .Some(.Teal), icon: .Some(.Code) }, plan: "Plus", price: "$$20 a month", list: [
+        ichor.Plan { mark: ichor.service("Codex"), plan: "Plus", price: "$$20 a month", list: [
             ichor.Allowance { label: "5 hours", used: .Some(0.81), even: 0.5, resets: "Resets 15:10" }
             ichor.Allowance { label: "Week", used: .Some(1.0), even: 0.6, resets: "Back Jan 1" }
         ] }
