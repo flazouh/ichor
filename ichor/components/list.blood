@@ -107,7 +107,7 @@ priv fn option_list<Msg>(
                     raw_row(mut v, "face", ui.Box { h: .Fill, gap, align: .Center, pad: ui.Insets.xy(m.row_pad + XXS, 0.0) }) { mut v =>
                         raw_decorative(mut v)
                         if kind is .Radio | .Check { indicator(mut v, kind, chosen_here, lit == .Some(i), look) }
-                        steady_label(mut v, labels[i], chosen_here, look)
+                        steady_label(mut v, labels[i], chosen_here, lit == .Some(i), look)
                         if kind is .Menu {
                             raw_space(mut v)
                             tick(mut v, chosen_here, m.icon, look.ink())

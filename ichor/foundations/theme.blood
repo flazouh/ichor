@@ -35,6 +35,10 @@ pub extern service System {
     /// Where the window over other apps answers the pointer, from its top left, with frosted glass
     /// behind it when it has a radius. Everywhere else a click goes to the app below.
     fn touches(x: f32, y: f32, w: f32, h: f32, radius: f32) = "ichor_system_touches"
+    /// Whether windows may be see-through. The reader can ask the system for none.
+    fn is_sheer() -> u64 = "ichor_system_is_sheer"
+    /// What the system asked of the app since the last question: 1 it was opened again, 2 it is to quit.
+    fn asked() -> u64 = "ichor_system_asked"
     /// Goes behind the app that was used before.
     fn step_back() = "ichor_system_step_back"
     /// The row that was picked in a menu since the last question, or 0.

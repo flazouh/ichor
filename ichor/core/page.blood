@@ -21,6 +21,18 @@ pub struct Page<Msg> {
     /// What a [[live_region]] has to say.
     priv live: Vec<LiveWords> = []
     priv housing: Housing = Housing {}
+    priv ground: Ground = .Plain
+    /// The one control the pointer or a key holds down.
+    priv pressed: ui.Id = ui.NO_KEY
+}
+
+/// What the window under a page is.
+@derive(Copy, Eq)
+priv enum Ground {
+    /// The page itself.
+    Plain
+    /// What a [[page_card]] stands on, solid or glass.
+    Solid, Sheer
 }
 
 /// How a control looks while something is done to it.
@@ -241,6 +253,10 @@ priv fn raw_on_key<Msg>(mut p: Page<Msg>, key: ui.KeyIn, mods: ui.Mods, move msg
 priv fn raw_key<Msg>(mut p: Page<Msg>, key: ui.KeyIn, mods: ui.Mods, move msg: Msg) { if p.pose is .None { p.v.key(key, mods, Sent<Msg> { msg: .Some(move msg) }) } else { let _ = move msg } }
 
 priv fn raw_is_hovered<Msg>(mut p: Page<Msg>, id: ui.Id) -> bool { if p.pose is .Some(k) { k is .Hover | .Press } else { p.v.is_hovered(id) } }
+
+/// Whether `id` is held down. A part asks this and leaves the engine's `inherit_hover` alone: that one
+/// answers for the nearest thing around a part that takes a click, which can be the whole window.
+priv fn raw_is_pressed<Msg>(p: Page<Msg>, id: ui.Id) -> bool { if p.pose is .Some(k) { k is .Press } else { !id.is_none() && p.pressed == id } }
 
 /// Lets the pointer be felt on all of the part just drawn, its text and gaps too. The engine only
 /// tells of controls, and never of one that is faded out, so whatever comes in under the pointer needs it.

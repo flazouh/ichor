@@ -40,6 +40,47 @@ pub fn keys<Msg>(mut v: Page<Msg>, key: str, combo: str) {
     }
 }
 
+/// The lowest row of a Mac's keyboard, to turn some of its keys on where the hand will look for them.
+/// `names` are the ones to choose from, as "Fn", "Left Option" or "Right Option". The rest only show
+/// the place. `on` holds those that are on, and `turn` gets the one that was pressed.
+pub fn key_row<Msg>(mut v: Page<Msg>, key: str, names: [str], on: [u64], turn: |u64| -> Msg) {
+    raw_row(mut v, key, ui.Box { gap: XS }) { mut v =>
+        for i in 0..KEY_ROW.len() {
+            let (name, sign, word, wide) = KEY_ROW[i]
+            let at: Option<u64> = .None
+            for k in 0..names.len() { if names[k] == name { at = .Some(k) } }
+            raw_stack_ix(mut v, i, ui.Box { w: if wide == 0.0 { .Fill } else { .Fixed(wide) }, h: .Fixed(KEY_H) }) { mut v =>
+                let lit = at is .Some(k) && has(on, k)
+                if at is .Some(k) { hit(mut v, name, R_SM, turn(k)); raw_describe_switch(mut v, lit) }
+                key_face(mut v, sign, word, at is .Some(_), lit)
+            }
+        }
+    }
+}
+
+/// The key called `name` in a [[key_row]].
+pub fn key_row_key(id: Id, name: str) -> Id {
+    for i in 0..KEY_ROW.len() { if KEY_ROW[i].0 == name { return id.index(i).child("hit") } }
+    id
+}
+
+priv const KEY_H: f32 = 60.0
+/// What it is called, its sign, its word and its width. The space bar takes what is left.
+priv const KEY_ROW: [(str, str, str, f32); 7] = [("Fn", "", "fn", 52.0), ("Left Control", "⌃", "control", 52.0), ("Left Option", "⌥", "option", 52.0), ("Left Command", "⌘", "command", 64.0), ("Space", "", "", 0.0), ("Right Command", "⌘", "command", 64.0), ("Right Option", "⌥", "option", 52.0)]
+
+priv fn key_face<Msg>(mut v: Page<Msg>, sign: str, word: str, live: bool, on: bool) {
+    let look = v.look
+    let warm = live && raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+    let bg = if on { look.accent_ink() } else if warm { look.tint(.Press) } else if live { look.selected() } else { look.hover() }
+    let ink = if on { ON_COLOR } else if live { look.ink() } else { look.faded() }
+    let st = raw_style(mut v, ui.Style { bg: .Some(bg), radius: R_SM, transition: .Curve(FAST.enter) })
+    raw_col(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .SpaceBetween, style: st, pad: ui.Insets.xy(0.0, SM) }) { mut v =>
+        raw_decorative(mut v)
+        if word == "fn" { draw_icon(mut v, "sign", .Globe, 14.0, ink) } else { draw_text(mut v, "sign", sign, .Body, .Normal, ink, look) }
+        draw_text(mut v, "word", word, .Micro, .Normal, ink, look)
+    }
+}
+
 priv fn cap_of(name: str) -> str {
     match name {
         "mod" => "⌘", "shift" => "⇧", "alt" => "⌥", "ctrl" => "⌃", "enter" => "↵", "esc" => "Esc", "tab" => "Tab"
@@ -90,7 +131,7 @@ pub fn on_shortcut<Msg>(mut v: Page<Msg>, combo: str, move msg: Msg) {
 fn Look.on_card(l: Look) -> Look { l.raise(2) }
 
 /// The look for what is drawn on a [[dialog]].
-fn Look.on_dialog(l: Look) -> Look { Look { level: 5, shade: 0.0, depth: 1, ..l } }
+fn Look.on_dialog(l: Look) -> Look { Look { level: 5, shade: 0.0, depth: 1, window: false, ..l } }
 
 pub struct Section { title: str, body: str }
 
@@ -134,7 +175,7 @@ pub fn accordion<Msg>(mut v: Page<Msg>, key: str, sections: [Section], open: [bo
                         raw_describe(mut v, if shown { ui.EXPANDED } else { 0 }, "")
                         raw_row(mut v, "face", ui.Box { h: .Fill, gap: m.gap, align: .Center, pad: ui.Insets.xy(side, 0.0) }) { mut v =>
                             raw_decorative(mut v)
-                            steady_label(mut v, sections[i].title, shown, look)
+                            steady_label(mut v, sections[i].title, shown, lit == .Some(i), look)
                             raw_space(mut v)
                             chevron(mut v, shown, shown || lit == .Some(i), m.icon, look.muted())
                         }

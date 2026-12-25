@@ -20,9 +20,7 @@ pub fn checkbox<Msg>(mut v: Page<Msg>, key: str, label: str, state: Tick, move m
             tick_box(mut v, state, warm, look)
             let ink = raw_style(mut v, ui.Style {
                 font: look.font(.Body, .Normal)
-                color: .Some(if state is .Off { look.muted() } else { look.ink() })
-                hover_color: .Some(look.ink())
-                inherit_hover: true
+                color: .Some(if state is .Off && !warm { look.muted() } else { look.ink() })
             })
             raw_text_box(mut v, "label", label, .Fill, .Hug, ink)
         }
@@ -53,7 +51,7 @@ pub fn choice_card<Msg>(mut v: Page<Msg>, key: str, label: str, detail: str, on:
             raw_decorative(mut v)
             tick_box(mut v, if on { .On } else { .Off }, warm, look)
             raw_col(mut v, "words", ui.Box { gap: XXS }) { mut v =>
-                steady_label(mut v, label, on, look)
+                steady_label(mut v, label, on, warm, look)
                 if detail != "" { draw_prose(mut v, "d", detail, .Caption, look.muted(), look) }
             }
         }

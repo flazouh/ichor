@@ -348,9 +348,11 @@ priv fn heads(items: [MenuItem], rows: [u64], r: u64, top: u64) -> bool {
 /// The floating panel a list opens in, below or above its trigger.
 @inline
 priv fn panel<Msg>(mut v: Page<Msg>, at: Side, h: f32, width: f32, grow: f32, come: ui.Style, up: Look, body: |mut Page<Msg>| -> ()) {
-    let g = open_beside(mut v, at, 0.0, h, 6.0, come)
-    floating(mut v, FloatSpec { width: width + LIST_PAD * 2.0, radius: R_LG, grow }, up) { mut v => body(mut v) }
-    end_beside(mut v, at, move g)
+    let side = fit_side(v, at)
+    let end = fit_end(v) > 0.0
+    let g = open_beside(mut v, side, 0.0, h, 6.0, come)
+    floating(mut v, FloatSpec { width: width + LIST_PAD * 2.0, radius: R_LG, grow, end }, up) { mut v => body(mut v) }
+    end_beside(mut v, side, move g)
 }
 
 priv fn nothing<Msg>(mut v: Page<Msg>, said: str, look: Look) {

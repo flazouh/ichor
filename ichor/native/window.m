@@ -1,6 +1,29 @@
 // What the engine does not pass on from the Mac: a pinch on the trackpad, and the wish of the system
 // for two clicks on a title bar, words for who listens to the screen, and the menus of the system.
 #import <AppKit/AppKit.h>
+#import <QuartzCore/CAMetalLayer.h>
+#import <objc/runtime.h>
+
+// A window that was hidden may never give its pictures back, and to ask for another then holds up the
+// whole app for a second. So it fails at once: the engine drops that frame, and draws again when the
+// window shows. One that was never shown still has its first pictures, and needs them to appear.
+@interface CAMetalLayer (Ichor)
+@end
+@implementation CAMetalLayer (Ichor)
++ (void)load {
+    method_exchangeImplementations(class_getInstanceMethod(self, @selector(nextDrawable)), class_getInstanceMethod(self, @selector(ichor_nextDrawable)));
+}
+- (id<CAMetalDrawable>)ichor_nextDrawable {
+    static const char spent;
+    if (!NSThread.isMainThread) return [self ichor_nextDrawable];
+    NSView *view = [(id)self.delegate isKindOfClass:NSView.class] ? (NSView *)self.delegate : nil;
+    int n = [objc_getAssociatedObject(self, &spent) intValue];
+    if (view.window.isVisible) n = 2;
+    else if (view.window != nil && ++n > 2) return nil;
+    objc_setAssociatedObject(self, &spent, @(n), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return [self ichor_nextDrawable];
+}
+@end
 
 static double pinched = 0.0;
 
@@ -261,3 +284,34 @@ void ichor_system_touches(float x, float y, float w, float h, float radius) {
 }
 
 void ichor_system_step_back(void) { [NSApp hide:nil]; }
+
+uint64_t ichor_system_is_sheer(void) { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency ? 0 : 1; }
+
+// The engine hears that the app was opened again and tells nobody. When the system asks it to quit it
+// says no and closes the windows, which an app in the menu bar outlives: updates and a shutdown would
+// wait for it. So both events are taken here: 1 for opened again, 2 for quit.
+static uint64_t asked = 0;
+
+@interface IchorAsked : NSObject
+- (void)hear:(NSAppleEventDescriptor *)event with:(NSAppleEventDescriptor *)reply;
+@end
+@implementation IchorAsked
+- (void)hear:(NSAppleEventDescriptor *)event with:(NSAppleEventDescriptor *)reply {
+    (void)reply;
+    if (event.eventID == kAEQuitApplication) asked = 2;
+    else if (asked == 0) asked = 1;
+    [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
+}
+@end
+
+uint64_t ichor_system_asked(void) {
+    static IchorAsked *hears = nil;
+    if (hears == nil) {
+        hears = [[IchorAsked alloc] init];
+        for (NSNumber *what in @[@(kAEReopenApplication), @(kAEQuitApplication)])
+            [NSAppleEventManager.sharedAppleEventManager setEventHandler:hears andSelector:@selector(hear:with:) forEventClass:kCoreEventClass andEventID:what.unsignedIntValue];
+    }
+    uint64_t was = asked;
+    asked = 0;
+    return was;
+}

@@ -43,12 +43,11 @@ pub fn switch<Msg: std.Clone>(mut v: Page<Msg>, key: str, label: str, on: bool, 
             })
             raw_text_box(mut v, "label", label, .Fixed(label_w), .Hug, ink)
         }
-        // Drawn over the track from the stack that holds the hit area, because only there does the
-        // engine tell a shape that it is pressed.
         let at = raw_spring(mut v, "at", if on { 1.0 } else { 0.0 }, MODERATE)
+        let down = raw_is_pressed(v, owner)
         let wide = raw_spring(mut v, "wide", if warm { thumb + 2.0 } else { thumb }, MODERATE)
-        let rest = raw_style(mut v, ui.Style { pressed_opacity: .Some(0.0), inherit_hover: true })
-        let held = raw_style(mut v, ui.Style { opacity: 0.0, pressed_opacity: .Some(1.0), inherit_hover: true })
+        let rest = raw_style(mut v, ui.Style { opacity: if down { 0.0 } else { 1.0 } })
+        let held = raw_style(mut v, ui.Style { opacity: if down { 1.0 } else { 0.0 } })
         let mid = m.control * 0.5
         raw_canvas_styled(mut v, "thumb", ui.Size { w, h: m.control }, rest) { mut c => capsule(mut c, 2.0 + at * (w - 4.0 - wide), mid, wide, thumb) }
         raw_decorative(mut v)
@@ -97,7 +96,7 @@ pub fn tabs<Msg>(mut v: Page<Msg>, key: str, labels: [str], chosen: u64, pick: |
                     raw_on_key(mut v, .Left, ui.Mods {}, pick(wrap_step(i, n, false)))
                     raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
                         raw_decorative(mut v)
-                        steady_label(mut v, labels[i], i == chosen, look)
+                        steady_label(mut v, labels[i], i == chosen, raw_is_hovered(mut v, row_id(Id { raw: list }, i).raw), look)
                     }
                 }
             }
@@ -437,14 +436,16 @@ priv fn select_box<Msg: std.Clone>(
         posed_ring(mut v, m.radius)
         let value: u64 = chosen ?? options.len()
         raw_describe(mut v, if open { ui.EXPANDED } else { 0 }, if value < options.len() { options[value] } else { "" })
-        raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(m.pad_x - XS, 0.0) }) { mut v =>
+        raw_row(mut v, "face", ui.Box { h: .Fill, gap: if quiet { SM } else { 0.0 }, align: .Center, pad: ui.Insets.xy(m.pad_x - XS, 0.0) }) { mut v =>
             raw_decorative(mut v)
+            // At the end of a row the words stand by the chevron, whatever the longest option needs.
+            if quiet { raw_space(mut v) }
             if value < options.len() {
                 draw_text(mut v, "value", options[value], .Body, .Normal, look.ink(), look)
             } else {
                 draw_text(mut v, "value", label, .Body, .Normal, look.muted(), look)
             }
-            raw_space(mut v)
+            if !quiet { raw_space(mut v) }
             draw_icon(mut v, "chevron", .ChevronUpDown, m.icon, look.muted())
         }
         let seen = lingers(mut v, open, value)

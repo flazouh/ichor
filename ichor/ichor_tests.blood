@@ -78,6 +78,10 @@ test "everything that floats is glass on the page, and solid over glass" {
         let over = page.on_dialog().float()
         assert !over.is_frost() && over.glass(12.0).frost == 0.0
         assert (over.glass(12.0).bg ?? ui.Color.clear()).a == 1.0 && over.hover().a == 1.0
+        // A window that is glass is the page itself.
+        let menu = page.on_pane().float()
+        assert menu.is_frost() && menu.glass(12.0).frost == 1.0 && (menu.glass(12.0).bg ?? ui.Color.clear()).a < 1.0
+        assert !menu.float().is_frost() && !page.on_pane().on_dialog().float().is_frost()
     }
 }
 
@@ -595,4 +599,129 @@ test "a window over other apps keeps off the edges and knows the camera" {
     let flat = ui.DisplayMetrics { frame: std.simd.f32x4.from_array([0.0, 0.0, 1920.0, 1080.0]), visible: std.simd.f32x4.from_array([0.0, 0.0, 1920.0, 1055.0]), safe_insets: std.simd.f32x4.from_array([0.0, 0.0, 0.0, 0.0]), aux_top_left_w: 0.0, aux_top_right_w: 0.0, scale: 1.0, flags: 2 }
     place_over(mut one, flat, 640.0, 220.0, .Top)
     assert one.housing == (Housing { w: 0.0, h: 25.0 })
+}
+
+enum Pressed { It { i: u64 } }
+struct Presses {}
+impl App<Pressed> for Presses {
+    fn draw(_s: Presses, mut v: Page<Pressed>) {
+        column(mut v, "all", Flow { pad: .Xxxl }) { mut v =>
+            row(mut v, "line", Flow {}) { mut v =>
+                button(mut v, "a", "One", .None, ButtonSpec {}, .It { i: 0 })
+                button(mut v, "b", "Two", .None, ButtonSpec { kind: .Primary }, .It { i: 1 })
+                icon_button(mut v, "c", "Three", .Add, ButtonSpec { kind: .Ghost }, .It { i: 2 })
+            }
+            button(mut v, "d", "Four", .None, ButtonSpec {}, .It { i: 3 })
+        }
+    }
+    fn on(mut _s: Presses, _msg: Pressed, mut _cmds: Cmds<Pressed>) {}
+    fn writings(mut _s: Presses, _each: |mut Writing| -> ()) {}
+}
+
+test "a pressed button is the only one that looks pressed" {
+    let r = Rig.new<Presses, Pressed>(Presses {}, 900.0, 600.0)
+    let line = root().child("all").child("line")
+    let ids = [line.child("a"), line.child("b"), line.child("c"), root().child("all").child("d")]
+    for i in 0..ids.len() {
+        let at = r.spot(ids[i].child("hit"))
+        assert at.w > 0.0
+        r.move_to(at.x + 5.0, at.y + 5.0)
+        r.press_at(at.x + 5.0, at.y + 5.0)
+        r.settle()
+        for k in 0..ids.len() { assert (r.shade(ids[k].child("pressed")) > 0.99) == (k == i) }
+        r.release_at(at.x + 5.0, at.y + 5.0)
+        r.settle()
+        assert r.shade(ids[i].child("pressed")) < 0.01
+    }
+}
+
+/// A menu in a corner of its window.
+struct Nook { right: bool = false, foot: bool = false, open: bool = false }
+
+impl App<TrayMsg> for Nook {
+    fn draw(s: Nook, mut v: Page<TrayMsg>) {
+        column(mut v, "col", Flow { h: .Fill }) { mut v =>
+            if s.foot { space(mut v) }
+            row(mut v, "row", Flow {}) { mut v =>
+                if s.right { space(mut v) }
+                let items: Vec<MenuItem> = [MenuItem { label: "One" }, MenuItem { label: "Two" }, MenuItem { label: "Three" }]
+                dropdown(mut v, "menu", "Date", .None, items, Popup { open: s.open }, MenuSpec {}, { _ => false }, { move _e => .Turn }, { _ => .Turn })
+            }
+        }
+    }
+    fn writings(mut _s: Nook, _each: |mut Writing| -> ()) {}
+    fn on(mut s: Nook, _m: TrayMsg, mut _cmds: Cmds<TrayMsg>) { s.open = !s.open }
+}
+
+test "a menu that would leave the window moves back into it, and only then" {
+    for k in 0..4u64 {
+        let c = Nook { right: k % 2 == 1, foot: k > 1 }
+        let (right, foot) = (c.right, c.foot)
+        let r = Rig.new<Nook, TrayMsg>(move c, 500.0, 400.0)
+        r.settle()
+        let menu = root().child("col").child("row").child("menu")
+        // Twice, because it is measured afresh each time.
+        for _ in 0..2 {
+            r.app.state.open = true
+            r.redraw()
+            let (b, at) = (r.spot(menu), r.spot(menu.child("drop").child("float")))
+            assert at.w > 150.0 && at.h > 60.0
+            assert at.x >= 0.0 && at.x + at.w <= 500.0 - FIT_EDGE + 0.5
+            assert at.y >= 0.0 && at.y + at.h <= 400.0
+            assert if foot { at.y + at.h < b.y } else { at.y > b.y + b.h }
+            if !right { assert std.f32.abs(at.x - b.x) < FIT_EDGE + 0.5 }
+            r.app.state.open = false
+            r.redraw()
+            assert !r.has(menu.child("drop"))
+        }
+    }
+}
+
+/// Two menus in a row that ends at the edge, as the filters of a list. The first one opens.
+struct TwoMenus { foot: bool = false, open: bool = false }
+
+impl App<TrayMsg> for TwoMenus {
+    fn draw(s: TwoMenus, mut v: Page<TrayMsg>) {
+        column(mut v, "col", Flow { h: .Fill }) { mut v =>
+            if s.foot { space(mut v) }
+            row(mut v, "row", Flow {}) { mut v =>
+                space(mut v)
+                for key in ["first", "second"] {
+                    let items: Vec<MenuItem> = [MenuItem { label: "One" }, MenuItem { label: "Two" }, MenuItem { label: "Three" }]
+                    dropdown(mut v, key, "App", .None, items, Popup { open: s.open && key == "first" }, MenuSpec {}, { _ => false }, { move _e => .Turn }, { _ => .Turn })
+                }
+            }
+        }
+    }
+    fn writings(mut _s: TwoMenus, _each: |mut Writing| -> ()) {}
+    fn on(mut s: TwoMenus, _m: TrayMsg, mut _cmds: Cmds<TrayMsg>) { s.open = !s.open }
+}
+
+test "a menu that moves back into the window moves nothing around it" {
+    for foot in [false, true] {
+        let r = Rig.new<TwoMenus, TrayMsg>(TwoMenus { foot }, 500.0, 400.0)
+        r.settle()
+        let line = root().child("col").child("row")
+        let (a, b) = (r.spot(line.child("first")), r.spot(line.child("second")))
+        r.app.state.open = true
+        r.redraw()
+        r.settle()
+        let at = r.spot(line.child("first").child("drop").child("float"))
+        // It had to move, and by more than its own trigger is wide.
+        assert at.x < a.x - FIT_EDGE && at.x + at.w > a.x + a.w && at.x + at.w <= 500.0 - FIT_EDGE + 0.5
+        assert r.spot(line.child("first")) == a
+        assert r.spot(line.child("second")) == b
+    }
+}
+
+test "the overlay stands at the right edge, and beside the caret it follows" {
+    let one = Opened { key: 1 }
+    let flat = ui.DisplayMetrics { frame: std.simd.f32x4.from_array([0.0, 0.0, 1920.0, 1080.0]), visible: std.simd.f32x4.from_array([0.0, 0.0, 1920.0, 1055.0]), safe_insets: std.simd.f32x4.from_array([0.0, 0.0, 0.0, 0.0]), aux_top_left_w: 0.0, aux_top_right_w: 0.0, scale: 1.0, flags: 2 }
+    place_over(mut one, flat, 640.0, 220.0, OverlayStyle.Right.perch())
+    assert one.at == .Some(ui.app.Point.new(1280.0, 417.5))
+    let screen = Spot { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0 }
+    // Under the caret, over it at the foot of the screen, and never past the right edge.
+    assert beside_caret(Spot { x: 300.0, y: 500.0, w: 1.0, h: 18.0 }, screen) == (.Spot { x: 300.0, y: 494.0, above: false })
+    assert beside_caret(Spot { x: 300.0, y: 20.0, w: 1.0, h: 18.0 }, screen) == (.Spot { x: 300.0, y: 44.0, above: true })
+    assert beside_caret(Spot { x: 1910.0, y: 500.0, w: 1.0, h: 18.0 }, screen) is .Spot { x, .. } && x == 1720.0
 }

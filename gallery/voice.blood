@@ -139,7 +139,7 @@ fn a_setup(k: str) -> ichor.VoiceSetup {
     match k {
         "Model" => ichor.VoiceSetup { at: 1, granted: all, model: a_file(getting("Downloading")) }
         "Key" => ichor.VoiceSetup { at: 2, granted: all, model: a_file(.Ready), key, hold: false }
-        "Three keys" => ichor.VoiceSetup { at: 2, granted: all, model: a_file(.Ready), keys: ["Fn", "Right Option", "Left Option"], picked: .Some(0) }
+        "Three keys" => ichor.VoiceSetup { at: 2, granted: all, model: a_file(.Ready), keys: ["Fn", "Right Option", "Left Option"], picked: [0, 1] }
         "It worked" => ichor.VoiceSetup { at: 3, granted: all, model: a_file(.Ready), key, tried: "Hello from my own voice" }
         _ => ichor.VoiceSetup { granted: part, model: a_file(.Available) }
     }

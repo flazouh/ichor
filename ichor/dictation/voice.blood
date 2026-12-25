@@ -138,7 +138,7 @@ fn Permission.name(p: Permission) -> str { match p { .Microphone => "Microphone"
 fn Permission.icon(p: Permission) -> Icon { match p { .Microphone => .Mic, .Typing => .Edit, .Keys => .Keyboard, .Sound => .Speaker } }
 fn Permission.why(p: Permission) -> str {
     match p {
-        .Microphone => "Hears you while you hold the key", .Typing => "Puts the words where you write", .Keys => "Hears the key in any app"
+        .Microphone => "Hears you while you hold the key", .Typing => "Hears your key, and puts the words where you write", .Keys => "Hears the key in any app"
         .Sound => "Writes down the other side of a call"
     }
 }

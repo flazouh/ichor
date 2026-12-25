@@ -122,6 +122,41 @@ pub fn Rig.shade<S, Msg>(r: Rig<S, Msg>, id: Id) -> f32 {
     0.0
 }
 
+/// Presses each control that shows it is held, one after the other, and counts those that show it while
+/// another one is held, or do not while they are. Gives how many were pressed as well.
+pub fn Rig.presses<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>) -> (u64, u64) {
+    let spots: Vec<(ui.Id, ui.Rect)> = []
+    for o in r.holders() { if r.w.rect_of(o.child("hit")) is .Some(at) { spots.push((o, at)) } }
+    let (tried, wrong): (u64, u64) = (0, 0)
+    for one in spots {
+        let (x, y) = (one.1.x + one.1.w * 0.5, one.1.y + one.1.h * 0.5)
+        r.move_to(x, y)
+        r.press_at(x, y)
+        // Something may lie over it, or it has gone since.
+        if r.w.eph.press == one.0.child("hit") {
+            tried += 1
+            for _ in 0..30 { r.frame() }
+            for o in r.holders() { if (r.shade(Id { raw: o.child("pressed") }) > 0.5) != (o == one.0) { wrong += 1 } }
+        }
+        // Let go of elsewhere, it does nothing.
+        r.put(.Cancel)
+        r.move_to(1.0, 1.0)
+    }
+    (tried, wrong)
+}
+
+/// What holds a surface that shows a press.
+priv fn Rig.holders<S, Msg>(r: Rig<S, Msg>) -> Vec<ui.Id> {
+    let d: view ui.engine.Decl = r.w.slab.v.decl
+    let out: Vec<ui.Id> = []
+    for i in 0..d.id.len() {
+        if d.parent[i] == ui.NO_NODE { continue }
+        let o = d.id[d.parent[i].to_u64()]
+        if d.id[i] == o.child("pressed") { out.push(o) }
+    }
+    out
+}
+
 /// The farthest an edge of anything on the page goes in `n` frames. A page at rest gives 0.
 pub fn Rig.stray<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, n: u64) -> f32 {
     let far: f32 = 0.0

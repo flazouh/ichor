@@ -8,3 +8,5 @@ unsigned long long ichor_system_chosen(void) { return 0; }
 void ichor_system_bar(const unsigned char *text, unsigned long long len) { (void)text; (void)len; }
 void ichor_system_touches(float x, float y, float w, float h, float radius) { (void)x; (void)y; (void)w; (void)h; (void)radius; }
 void ichor_system_step_back(void) {}
+unsigned long long ichor_system_is_sheer(void) { return 0; }
+unsigned long long ichor_system_asked(void) { return 0; }

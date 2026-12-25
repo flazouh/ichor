@@ -60,6 +60,8 @@ pub struct Look {
     priv shade: f32 = 0.0
     /// How many floating things this stands on: 0 on the page, 1 on frosted glass. Set by [[Look.float]].
     priv depth: u64 = 0
+    /// The glass is that of the window itself, which holds the page. Set by [[Look.on_pane]].
+    priv window: bool = false
 }
 
 pub fn Look.new(mode: Mode) -> Look { Look { mode } }

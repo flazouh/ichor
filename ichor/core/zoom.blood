@@ -18,6 +18,8 @@ priv enum Wish {
     Rest { turn: u64 }
     /// Two clicks on an empty place.
     Widen
+    /// The system asked the app to quit.
+    Leave
     /// Down to the end of what a [[message_scroller]] holds.
     Newest { of: ui.Id }
 }

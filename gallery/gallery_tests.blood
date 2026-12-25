@@ -423,6 +423,31 @@ test "nothing is off the scales, light pages 4 of 6" { assert off_scale(.Light, 
 test "nothing is off the scales, light pages 5 of 6" { assert off_scale(.Light, 4) == "" }
 test "nothing is off the scales, light pages 6 of 6" { assert off_scale(.Light, 5) == "" }
 
+/// Where a press shows on more than the one control that is held, on every sixth page from page `at`.
+/// Nothing pressed at all is wrong too: the look would then have gone by without a word.
+fn loose_presses(at: u64) -> str {
+    let found = ""
+    let sum: u64 = 0
+    let h = stage(.Overview)
+    for i in 0..PARTS.len() {
+        if i % 6 != at { continue }
+        h.app.state.go(PARTS[i])
+        h.turn()
+        let (tried, wrong) = h.presses()
+        sum += tried
+        if wrong > 0 { found.push("${PARTS[i]} ${wrong} of ${tried}, ") }
+    }
+    if sum == 0 { found.push("nothing was pressed") }
+    move found
+}
+
+test "a press shows on the control that is held and no other, 1 of 6" { assert loose_presses(0) == "" }
+test "a press shows on the control that is held and no other, 2 of 6" { assert loose_presses(1) == "" }
+test "a press shows on the control that is held and no other, 3 of 6" { assert loose_presses(2) == "" }
+test "a press shows on the control that is held and no other, 4 of 6" { assert loose_presses(3) == "" }
+test "a press shows on the control that is held and no other, 5 of 6" { assert loose_presses(4) == "" }
+test "a press shows on the control that is held and no other, 6 of 6" { assert loose_presses(5) == "" }
+
 /// The parts of one third whose page lacks something, or shows a state that is empty.
 fn thin_pages(third: u64) -> str {
     let thin = ""
@@ -1084,7 +1109,7 @@ test "a pressed button gives up one point on every side" {
     let list = stage(.Dropdown)
     for (h, id) in [(button, demo(.Button).child("acts").child("draft")), (list, demo(.Dropdown).child("shown").child("button"))] {
         let full = h.spot(id.child("full"))
-        let held = h.spot(id.child("held").child("r"))
+        let held = h.spot(id.child("pressed").child("r"))
         assert full.w > 2.0 && held.x == full.x + 1.0 && held.y == full.y + 1.0
         assert held.w == full.w - 2.0 && held.h == full.h - 2.0
     }

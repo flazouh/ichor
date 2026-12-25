@@ -223,26 +223,29 @@ priv fn past_locked<Msg>(mut v: Page<Msg>, look: Look, move msg: Msg) {
     }
 }
 
+/// A line of what was said, and one of where and when.
+priv const PAST_H: f32 = 44.0
+/// The room its three tools take.
+priv const PAST_TOOLS: f32 = 96.0
+
 priv fn past_row<Msg>(mut v: Page<Msg>, s: Spoken, i: u64, p: Past, width: f32, look: Look, send: |PastEvent| -> Msg) {
     let open = p.open == .Some(i)
     let ticked = has(p.ticked, i)
-    raw_stack(mut v, "head", ui.Box { h: .Fixed(LINE_H) }) { mut v =>
-        let warm = raw_hover_within(mut v, raw_scope_id(v))
-        let tools = warm || open
-        press_line(mut v, "row", s.words, LINE_H, open || ticked, 0.0, send(.Open { i })) { mut v, _warm =>
+    raw_stack(mut v, "head", ui.Box { h: .Fixed(PAST_H) }) { mut v =>
+        // The tools are always there, and take on ink under the pointer.
+        let ink = if raw_hover_within(mut v, raw_scope_id(v)) || open { look.ink() } else { look.muted() }
+        press_line(mut v, "row", s.words, PAST_H, open || ticked, 0.0, send(.Open { i })) { mut v, _warm =>
             raw_spacer(mut v, "tick", .Fixed(XL), .Fill)
-            raw_row(mut v, "at", ui.Box { w: .Fixed(34.0), align: .Center }) { mut v => draw_text(mut v, "t", s.time, .Caption, .Normal, look.muted(), look) }
-            cut_line(mut v, "t", if open { s.app } else { s.words }, .Body, if open { .Semibold } else { .Normal }, look.ink(), width - XL - 72.0 - if tools { 96.0 } else { 110.0 }, look)
-            raw_space(mut v)
-            if !tools { draw_text(mut v, "app", s.app, .Caption, .Normal, look.muted(), look) }
+            raw_col(mut v, "words", ui.Box { w: .Hug }) { mut v =>
+                cut_line(mut v, "t", s.words, .Body, .Normal, look.ink(), width - XL - MD * 3.0 - PAST_TOOLS, look)
+                draw_text(mut v, "at", "${s.app} \u{b7} ${s.time}", .Caption, .Normal, look.muted(), look)
+            }
         }
         raw_row(mut v, "box", ui.Box { w: .Fixed(XL + MD), h: .Fill, align: .Center, pad: ui.Insets { left: SM, ..ui.Insets.zero() } }) { mut v => raw_col(mut v, "c", ui.Box { w: .Fixed(XXL) }) { mut v => checkbox(mut v, "b", "", if ticked { .On } else { .Off }, send(.Tick { i })) } }
-        if tools {
-            raw_row(mut v, "end", ui.Box { h: .Fill, gap: XXS, align: .Center, justify: .End, pad: ui.Insets { right: XS, ..ui.Insets.zero() } }) { mut v =>
-                tap(mut v, "copy", "Copy", .Copy, look.ink(), send(.Copy { i, raw: false }))
-                tap(mut v, "again", "Insert again", .Undo, look.ink(), send(.Again { i }))
-                tap(mut v, "delete", "Delete", .Delete, look.ink(), send(.Delete { i }))
-            }
+        raw_row(mut v, "end", ui.Box { h: .Fill, gap: XXS, align: .Center, justify: .End, pad: ui.Insets { right: XS, ..ui.Insets.zero() } }) { mut v =>
+            tap(mut v, "copy", "Copy", .Copy, ink, send(.Copy { i, raw: false }))
+            tap(mut v, "again", "Insert again", .Redo, ink, send(.Again { i }))
+            tap(mut v, "delete", "Delete", .Delete, ink, send(.Delete { i }))
         }
     }
     feel(mut v)

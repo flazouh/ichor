@@ -11,6 +11,23 @@ pub enum Perch {
     Top
     /// Over the Dock.
     Foot
+    /// At the right edge, halfway up.
+    Right
+    /// Beside a place on the screen, which it follows while it shows. See [[beside_caret]].
+    Spot { x: f32, y: f32, above: bool }
+}
+
+/// How far a part keeps from the caret it stands at, and the room it is sure to find there.
+priv const CARET_GAP: f32 = 6.0
+priv const CARET_ROOM: (f32, f32) = (200.0, 56.0)
+
+/// Under the caret, or over it near the foot of the screen. Both are told as the system does, from the
+/// left and from the bottom.
+pub fn beside_caret(caret: Spot, screen: Spot) -> Perch {
+    let right = screen.x + screen.w - CARET_ROOM.0
+    let x = std.num.max<f32>(std.num.min<f32>(caret.x, right), screen.x + SM)
+    let above = caret.y - CARET_GAP - CARET_ROOM.1 < screen.y
+    .Spot { x, y: if above { caret.y + caret.h + CARET_GAP } else { caret.y - CARET_GAP }, above }
 }
 
 @derive(Copy, Eq)
@@ -25,7 +42,27 @@ pub enum WindowKind {
 }
 
 @derive(Eq)
-pub struct Window { key: u64 = MAIN, title: str, kind: WindowKind = .Whole, shown: bool = true }
+pub struct Window {
+    key: u64 = MAIN
+    title: str
+    kind: WindowKind = .Whole
+    shown: bool = true
+    /// The window is a pane of glass, and its page a [[page_card]] on it. A [[side]] then stands on the
+    /// glass itself. It is solid where the system has no glass, or where the reader asked for none.
+    glass: bool = false
+    /// How much of a window that is `glass` lies under the sky. Panes over a page never have it.
+    sky: Sky = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Sky {
+    None
+    /// Over the top, thinning out into the glass: a small window for one moment, such as a first run.
+    Dawn
+    /// All of it, for the one main window of an app. It shows at the [[side]], and the [[page_card]]
+    /// only lets it through.
+    Whole
+}
 
 fn Window.is_over(w: Window) -> bool { w.kind is .Over { .. } }
 
@@ -41,8 +78,14 @@ priv struct Opened {
     shown: bool = false
     at: Option<ui.app.Point> = .None
     housing: Housing = Housing {}
+    /// How the glass behind it was last asked for: 0 none yet, then 1 more than the theme.
+    glass: u64 = 0
     heard: Option<Vec<LiveWords>> = .None
     follows: Vec<Follow> = []
+    /// What was open beside something, see [[fit]].
+    opened: Vec<ui.Id> = []
+    /// What was held down when it was last looked at.
+    pressed: ui.Id = ui.NO_KEY
 }
 
 priv fn standing_ix(mut wins: Vec<Opened>, key: u64) -> u64 {
@@ -75,6 +118,7 @@ priv fn stand(mut wins: Vec<Opened>, list: [Window], host: u64) needs { ui.Windo
             let slot: [ui.DisplayMetrics; 1] = [ui.DisplayMetrics.zero()]
             if ui.WindowHost.display_at_pointer(host, mut slot) == 1 { place_over(mut one, slot[0], wide, high, at) }
         }
+        if w.kind is .Over { h: high, at, .. } && at is .Spot { x, y, above } { one.at = .Some(ui.app.Point.new(x, if above { y } else { y - high })) }
         one.shown = w.shown
         rest.push(move one)
     }
@@ -88,7 +132,8 @@ priv fn place_over(mut one: Opened, d: ui.DisplayMetrics, w: f32, h: f32, at: Pe
     let (frame, free, safe) = (std.simd.f32x4.to_array(d.frame), std.simd.f32x4.to_array(d.visible), std.simd.f32x4.to_array(d.safe_insets))
     let (x, y) = match at {
         .Top => (frame[0] + (frame[2] - w) * 0.5, frame[1] + frame[3] - h)
-        .Foot => (free[0] + (free[2] - w) * 0.5, free[1] + OVER_DOCK)
+        .Right => (free[0] + free[2] - w, free[1] + (free[3] - h) * 0.5)
+        _ => (free[0] + (free[2] - w) * 0.5, free[1] + OVER_DOCK)
     }
     one.at = .Some(ui.app.Point.new(x, y))
     let camera = safe[1] > 0.0 && d.aux_top_left_w > 0.0
@@ -97,9 +142,35 @@ priv fn place_over(mut one: Opened, d: ui.DisplayMetrics, w: f32, h: f32, at: Pe
     one.housing = Housing { w: if camera { frame[2] - d.aux_top_left_w - d.aux_top_right_w } else { 0.0 }, h: if camera { safe[1] } else { bar } }
 }
 
-/// The window of `list` in use, or else the first that is open.
+/// Puts glass behind the windows that want it, in the theme they are drawn in.
+priv fn glaze<Msg>(mut wins: Vec<Opened>, list: [Window], r: ui.app.Runner<u64, Msg>, mode: Mode, sheer: bool) -> bool needs { ui.WindowHost } {
+    let changed = false
+    for w in list {
+        if !w.glass || w.is_over() { continue }
+        let ix = standing_ix(mut wins, w.key)
+        // A window that opens again is a new one to the system.
+        if !r.is_open(w.key) { wins[ix].glass = 0; continue }
+        let to: u64 = if !sheer { 3 } else if mode is .Dark { 1 } else { 2 }
+        if wins[ix].glass == to { continue }
+        let k = ui.GlassKnobs.off()
+        if sheer { k.frost_opacity = 1.0 }
+        k.appearance = if mode is .Dark { .Dark } else { .Light }
+        let one: [ui.GlassKnobs; 1] = [k]
+        // Without glass the ground stays solid, so nothing shows through that is not blurred.
+        wins[ix].glass = if ui.WindowHost.set_glass(r.window_handle(w.key), one) == 1 { to } else { 3 }
+        changed = true
+    }
+    changed
+}
+
+/// Whether `o` has glass behind it now.
+priv fn is_sheer(o: Opened) -> bool { o.glass == 1 || o.glass == 2 }
+
+/// The window of `list` in use, or else the first that is open. One over other apps comes last, as it
+/// takes no words.
 priv fn front_window<Msg>(list: [Window], r: ui.app.Runner<u64, Msg>) -> u64 needs { ui.WindowHost } {
     for w in list { if !w.is_over() && r.window(w.key) is .Some(i) && i.focused { return w.key } }
+    for w in list { if !w.is_over() && r.is_open(w.key) { return w.key } }
     for w in list { if r.is_open(w.key) { return w.key } }
     list[0].key
 }
@@ -110,7 +181,9 @@ priv fn front_window<Msg>(list: [Window], r: ui.app.Runner<u64, Msg>) -> u64 nee
 pub fn standing<Msg>(mut v: Page<Msg>, key: str, at: Perch, clear: bool, body: |mut Page<Msg>| -> ()) {
     let top = if at is .Top && clear { v.housing.h + SM } else { 0.0 }
     let foot = if at is .Foot { XL } else { 0.0 }
-    raw_col(mut v, key, ui.Box { h: .Fill, align: .Center, justify: if at is .Top { .Start } else { .End }, pad: ui.Insets { top, bottom: foot, ..ui.Insets.zero() } }) { mut v => body(mut v) }
+    let align: ui.Align = match at { .Right => .End, .Spot { .. } => .Start, _ => .Center }
+    let justify: ui.Justify = match at { .Top => .Start, .Right => .Center, .Spot { above, .. } => if above { .End } else { .Start }, _ => .End }
+    raw_col(mut v, key, ui.Box { h: .Fill, align, justify, pad: ui.Insets { top, bottom: foot, right: if at is .Right { LG } else { 0.0 }, ..ui.Insets.zero() } }) { mut v => body(mut v) }
 }
 
 /// The mark in a part that answers the pointer over other apps. Its height is the radius of the part.

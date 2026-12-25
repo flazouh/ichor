@@ -1,25 +1,55 @@
-/// Glaze's sky, as artwork for what is new: a [[tip]], the [[news]] and the [[changelog]]. An app has
-/// no way to ask for it, so it cannot end up behind a page. Words never stand on it, only a picture
-/// or an icon does; they go on something solid.
+/// Glaze's sky, as artwork for what is new: a [[tip]], the [[news]] and the [[changelog]]. Words
+/// never stand on that, only a picture or an icon does; they go on something solid. An app can also
+/// ask for it at the top of a glass window, see `Window.sky`, thin enough there to be read on. It has
+/// no other way to draw it.
 namespace ichor
 
 /// The sky over the whole of a `w` by `h` area, its corners shared so that no seam shows.
-priv fn draw_sky<Msg>(mut v: Page<Msg>, key: str, w: f32, h: f32) {
+priv fn draw_sky<Msg>(mut v: Page<Msg>, key: str, w: f32, h: f32) { sky_mesh(mut v, key, w, h, .None) }
+
+/// The sky of a window that asked for it, on its glass.
+priv fn draw_window_sky<Msg>(mut v: Page<Msg>, key: str, sky: Sky, w: f32, h: f32) {
+    let dark = v.look.mode is .Dark
+    match sky {
+        .None => {}
+        .Dawn => sky_mesh(mut v, key, w, DAWN, .Some((if dark { 0.85 } else { 0.70 }, true)))
+        .Whole => sky_mesh(mut v, key, w, h, .Some((if dark { 0.94 } else { 0.62 }, false)))
+    }
+}
+priv const DAWN: f32 = 300.0
+
+/// `thin` is how much of the sky shows, and whether that lessens to nothing at the foot. `.None` is
+/// all of it.
+priv fn sky_mesh<Msg>(mut v: Page<Msg>, key: str, w: f32, h: f32, thin: Option<(f32, bool)>) {
     let light = v.look.mode is .Light
     raw_stack(mut v, key, ui.Box.fixed(w, h)) { mut v =>
         raw_decorative(mut v)
         let (dx, dy) = (w / SKY_ACROSS.to_f32(), h / SKY_DOWN.to_f32())
         for r in 0..SKY_DOWN {
             for c in 0..SKY_ACROSS {
-                let (x, y) = (c.to_f32() * dx, r.to_f32() * dy)
-                let (a, b) = (sky_at(light, c, r), sky_at(light, c + 1, r))
-                let (d, e) = (sky_at(light, c, r + 1), sky_at(light, c + 1, r + 1))
-                raw_tri(mut v, ui.engine.tri_inst(x, y, x + dx, y, x + dx, y + dy, a, b, e, 1.0, ui.engine.NO_CLIP, SEAMLESS))
-                raw_tri(mut v, ui.engine.tri_inst(x, y, x + dx, y + dy, x, y + dy, a, e, d, 1.0, ui.engine.NO_CLIP, SEAMLESS))
+                let (x, y) = (sky_line(c, dx, 0.013), sky_line(r, dy, 0.029))
+                let (x2, y2) = (sky_line(c + 1, dx, 0.013), sky_line(r + 1, dy, 0.029))
+                let (up, low) = (sky_share(thin, r), sky_share(thin, r + 1))
+                let (a, b) = (sky_at(light, c, r).with_alpha(up), sky_at(light, c + 1, r).with_alpha(up))
+                let (d, e) = (sky_at(light, c, r + 1).with_alpha(low), sky_at(light, c + 1, r + 1).with_alpha(low))
+                raw_tri(mut v, ui.engine.tri_inst(x, y, x2, y, x2, y2, a, b, e, 1.0, ui.engine.NO_CLIP, SEAMLESS))
+                raw_tri(mut v, ui.engine.tri_inst(x, y, x2, y2, x, y2, a, e, d, 1.0, ui.engine.NO_CLIP, SEAMLESS))
             }
         }
     }
 }
+
+/// Eased at both ends, so that no edge shows where it stops.
+priv fn sky_share(thin: Option<(f32, bool)>, r: u64) -> f32 {
+    let .Some((most, ends)) = thin else { return 1.0 }
+    if !ends { return most }
+    let t = 1.0 - r.to_f32() / SKY_DOWN.to_f32()
+    most * t * t * (3.0 - 2.0 * t)
+}
+
+/// Where line `i` of the mesh runs: a hair off the whole points. A pixel with its centre on a line
+/// is drawn by both sides, which shows as soon as the sky is thin.
+priv fn sky_line(i: u64, step: f32, off: f32) -> f32 { std.f32.floor(i.to_f32() * step + 0.5) + off }
 
 /// All three sides sharp: the engine softens the edge of a triangle, which between two of them is
 /// a line.

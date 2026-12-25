@@ -7,15 +7,16 @@ pub const SETUP_STEPS: [str; 4] = ["Permissions", "Speech model", "Key", "Try it
 @derive(Eq)
 pub struct VoiceSetup {
     at: u64 = 0
-    /// One for each of [[PERMISSIONS]]. The last is optional, and an app that has no use for it
-    /// gives three.
+    /// One for each of [[PERMISSIONS]], from the first, as many as the app needs. The fourth is
+    /// optional. An app that types needs only two: on a Mac the second lets it hear the key as well,
+    /// and the system then never lists it under the third.
     granted: Vec<Granted> = [.NotAsked, .NotAsked, .NotAsked, .NotAsked]
     model: Download
     key: KeyHearing = KeyHearing {}
     /// The only keys that can be used, by name. Empty takes any that is pressed.
     keys: Vec<str> = []
-    /// The one of `keys` in use.
-    picked: Option<u64> = .None
+    /// Those of `keys` that are on. Each of them starts dictation.
+    picked: Vec<u64> = []
     /// Hold the key while speaking, or press it once to begin and once to end.
     hold: bool = true
     tried: str = ""
@@ -29,7 +30,7 @@ pub fn VoiceSetup.apply(mut s: VoiceSetup, ev: SetupEvent) {
     match ev {
         .Go { to } => s.at = to
         .Key { ev } => s.key.apply(ev)
-        .Pick { i } => s.picked = .Some(i)
+        .Pick { i } => s.picked = turned(s.picked, i)
         .Hold { on } => s.hold = on
         .Try { text } => s.tried = text.clone()
         .Login => s.login = !s.login
@@ -37,46 +38,65 @@ pub fn VoiceSetup.apply(mut s: VoiceSetup, ev: SetupEvent) {
     }
 }
 
+/// `list` with `i` taken out, or put in when it was not there.
+pub fn turned(list: [u64], i: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in list { if k != i { out.push(k) } }
+    if out.len() == list.len() { out.push(i) }
+    move out
+}
+
 /// Whether step `i` holds nothing more to do.
 pub fn VoiceSetup.done(s: VoiceSetup, i: u64) -> bool {
     match i {
-        0 => { for k in 0..3 { if !(s.granted[k] is .Allowed) { return false } }; true }
+        0 => { for k in 0..std.num.min<u64>(s.granted.len(), 3) { if !(s.granted[k] is .Allowed) { return false } }; true }
         1 => s.model.at is .Ready
-        2 => if s.keys.len() > 0 { s.picked is .Some(_) } else { s.key.on != "" && !s.key.hearing }
+        2 => if s.keys.len() > 0 { s.picked.len() > 0 } else { s.key.on != "" && !s.key.hearing }
         _ => s.tried.trim() != ""
     }
 }
 
-/// Sets dictation up in four steps. They open in any order from the list, and Continue waits until
-/// the one on show is done.
+/// Sets dictation up, one step at a time: a bar for each step, what it is about, and its parts under
+/// that. A bar opens its step, in any order, and Continue waits until the one on show is done. The try
+/// is not asked for: Done always works. Give it
+/// a small window of its own, on a [[page_card]] that is `.Bare`: Continue is then in its corner.
 pub fn voice_setup<Msg>(mut v: Page<Msg>, key: str, s: VoiceSetup, send: |move SetupEvent| -> Msg) {
     let look = v.look
-    let width = v.room
-    let side = Span.Xs.pt()
     let last = s.at + 1 == SETUP_STEPS.len()
-    raw_row(mut v, key, ui.Box { gap: XXL }) { mut v =>
-        raw_col(mut v, "steps", ui.Box { w: .Fixed(side), gap: XXS }) { mut v =>
-            for i in 0..SETUP_STEPS.len() {
-                raw_col_ix(mut v, i, ui.Box {}) { mut v =>
-                    press_line(mut v, "row", SETUP_STEPS[i], LINE_H, i == s.at, 0.0, send(.Go { to: i })) { mut v, _warm =>
-                        if s.done(i) { tone_mark(mut v, "m", .Done, 14.0, look) } else { draw_open_ring(mut v, "m", 14.0, look.muted(), false) }
-                        draw_text(mut v, "t", SETUP_STEPS[i], .Body, .Normal, if i == s.at { look.ink() } else { look.muted() }, look)
-                    }
-                }
+    let (title, says) = match s.at {
+        0 => ("Permissions", "It hears you, and types for you when you press its key."), 1 => ("Speech model", "Your voice is turned into words on this machine, and never leaves it.")
+        2 => ("Dictation key", if s.keys.len() > 1 { "Any key you turn on starts dictation, in any app." } else { "It starts dictation in any app." }), _ => ("Try it", if s.hold { "Hold your key, say something, and let go." } else { "Press your key, say something, and press it again." })
+    }
+    raw_col(mut v, key, ui.Box { h: .Fill, gap: XXL }) { mut v =>
+        raw_col(mut v, "top", ui.Box { gap: XL, align: .Center }) { mut v =>
+            raw_row(mut v, "steps", ui.Box { w: .Hug, gap: XS }) { mut v => for i in 0..SETUP_STEPS.len() { setup_bar(mut v, i, i == s.at, s.done(i), look, send(.Go { to: i })) } }
+            raw_col_at(mut v, "head", s.at, ui.Box { gap: XS, align: .Center }) { mut v =>
+                draw_text(mut v, "t", title, .Display, .Semibold, look.ink(), look)
+                draw_text(mut v, "d", says, .Body, .Normal, look.muted(), look)
             }
         }
-        raw_col(mut v, "step", ui.Box { gap: LG }) { mut v =>
-            let (title, says) = match s.at {
-                0 => ("Let it hear and write", "The system asks once for each."), 1 => ("Get a speech model", "Your voice is turned into words on this machine.")
-                2 => ("Pick a key", "It starts dictation in any app."), _ => ("Say something", "Put the caret in the box, then use your key.")
-            }
-            raw_col(mut v, "head", ui.Box { gap: XXS }) { mut v => draw_text(mut v, "t", title, .Title, .Semibold, look.ink(), look); draw_text(mut v, "d", says, .Body, .Normal, look.muted(), look) }
-            raw_within(mut v, width - side - XXL) { mut v => raw_col_at(mut v, "at", s.at, ui.Box { gap: SM }) { mut v => setup_step(mut v, s, look, send) } }
-            raw_row(mut v, "acts", ui.Box { gap: SM, justify: .End }) { mut v =>
-                if s.at > 0 { button(mut v, "back", "Back", .None, ButtonSpec {}, send(.Go { to: s.at - 1 })) }
-                button(mut v, "next", if last { "Done" } else { "Continue" }, .None, ButtonSpec { kind: .Primary, disabled: !s.done(s.at) }, if last { send(.Finish) } else { send(.Go { to: s.at + 1 }) })
-            }
+        // In the middle of what is left, and as high as the longest step, so that the buttons keep their place.
+        raw_col_at(mut v, "at", s.at, ui.Box { h: .Fill, gap: XL, justify: .Center }.with_min(0.0, STEP_H)) { mut v => setup_step(mut v, s, look, send) }
+        raw_row(mut v, "acts", ui.Box { gap: SM, justify: .End }) { mut v =>
+            if s.at > 0 { button(mut v, "back", "Back", .None, ButtonSpec { kind: .Ghost }, send(.Go { to: s.at - 1 })) }
+            button(mut v, "next", if last { "Done" } else { "Continue" }, .None, ButtonSpec { kind: .Primary, disabled: !last && !s.done(s.at) }, if last { send(.Finish) } else { send(.Go { to: s.at + 1 }) })
         }
+    }
+}
+
+/// A field, what is said under it and a choice, with the room between them.
+priv const STEP_H: f32 = 132.0
+
+/// The bar of a step: bright for the one on show, half for one that is done, faint for one to come.
+priv fn setup_bar<Msg>(mut v: Page<Msg>, i: u64, on: bool, done: bool, look: Look, move msg: Msg) {
+    let w: f32 = 24.0
+    raw_stack_ix(mut v, i, ui.Box.fixed(w + MD, 20.0)) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        let ink = if on { look.ink() } else if warm || done { look.muted() } else { look.tint(.Bold) }
+        let st = raw_style(mut v, ui.Style { bg: .Some(ink), radius: 1.0, transition: .Curve(MODERATE.enter) })
+        hit(mut v, SETUP_STEPS[i], R_XS, move msg)
+        raw_describe(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if done { "Done" } else { "" })
+        raw_col(mut v, "bar", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); raw_rect(mut v, "r", ui.Box { style: st, ..ui.Box.fixed(w, 2.0) }) }
     }
 }
 
@@ -85,9 +105,9 @@ priv fn setup_step<Msg>(mut v: Page<Msg>, s: VoiceSetup, look: Look, send: |move
         0 => for i in 0..s.granted.len() { permission_line(mut v, "p-${i}", PERMISSIONS[i], s.granted[i], i == 3, { ev => send(.Allow { i, ev }) }) }
         1 => download_row(mut v, "model", s.model, { ev => send(.Model { ev }) })
         2 => {
-            if s.keys.len() > 0 { tabs(mut v, "keys", s.keys, s.picked ?? s.keys.len(), { i => send(.Pick { i }) }) }
+            if s.keys.len() > 0 { key_row(mut v, "keys", s.keys, s.picked, { i => send(.Pick { i }) }) }
             else { key_recorder(mut v, "key", "Dictate", s.key, { move ev => send(.Key { ev: move ev }) }) }
-            tabs(mut v, "how", ["Hold to speak", "Press to start and stop"], if s.hold { 0 } else { 1 }, { i => send(.Hold { on: i == 0 }) })
+            raw_row(mut v, "mode", ui.Box { justify: .Center }) { mut v => tabs(mut v, "how", ["Hold to speak", "Press to start and stop"], if s.hold { 0 } else { 1 }, { i => send(.Hold { on: i == 0 }) }) }
         }
         _ => {
             entry(mut v, "try", "Try it", "Your words show here", s.tried, EntrySpec {}, look, { move t => send(.Try { text: move t }) })
@@ -97,7 +117,9 @@ priv fn setup_step<Msg>(mut v: Page<Msg>, s: VoiceSetup, look: Look, send: |move
     }
 }
 
-pub fn setup_step_id(id: Id, i: u64) -> Id { id.child("steps").index(i).child("row").child("hit") }
+pub fn setup_step_id(id: Id, i: u64) -> Id { id.child("top").child("steps").index(i).child("hit") }
 /// Where the reader tries it, for [[Cmds.focus]] once that step opens.
-pub fn setup_try(id: Id) -> Id { id.child("step").child("at").index(3).child("try").child("field") }
-pub fn setup_next(id: Id) -> Id { id.child("step").child("acts").child("next").child("hit") }
+pub fn setup_try(id: Id) -> Id { id.child("at").index(3).child("try").child("field") }
+/// The keys to choose from, for [[key_row_key]].
+pub fn setup_keys(id: Id) -> Id { id.child("at").index(2).child("keys") }
+pub fn setup_next(id: Id) -> Id { id.child("acts").child("next").child("hit") }

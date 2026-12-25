@@ -54,6 +54,21 @@ pub fn settings_view<Msg>(mut v: Page<Msg>, key: str, pages: [SideItem], spots: 
 pub fn settings_page(id: Id, i: u64) -> Id { side_id(id.child("side").child("in").child("pages"), i) }
 pub fn settings_found(id: Id, r: u64) -> Id { id.child("side").child("in").child("found").index(r).child("hit") }
 
+/// The side of a [[settings_view]] on its own, for a window that has it in a [[side]] with its page on
+/// a [[page_card]]: the search, and under it the pages or what it found.
+pub fn settings_nav<Msg>(mut v: Page<Msg>, key: str, pages: [SideItem], spots: [SettingSpot], s: SettingsState, send: |move SettingsEvent| -> Msg) {
+    raw_col(mut v, key, ui.Box { gap: MD }) { mut v => settings_list(mut v, pages, spots, s, send) }
+}
+
+pub fn settings_nav_page(id: Id, i: u64) -> Id { side_id(id.child("pages"), i) }
+pub fn settings_nav_find(id: Id) -> Id { id.child("search").child("box").child("field") }
+pub fn settings_nav_found(id: Id, r: u64) -> Id { id.child("found").index(r).child("hit") }
+
+priv fn settings_list<Msg>(mut v: Page<Msg>, pages: [SideItem], spots: [SettingSpot], s: SettingsState, send: |move SettingsEvent| -> Msg) {
+    input_search(mut v, "search", "Search the settings", .Search, "Search", s.query, { move t => send(.Type { text: move t }) })
+    if s.query == "" { side_nav(mut v, "pages", pages, s.page, { i => send(.Page { i }) }) } else { found_settings(mut v, pages, spots, s.query, send) }
+}
+
 priv fn settings_side<Msg>(mut v: Page<Msg>, key: str, pages: [SideItem], spots: [SettingSpot], s: SettingsState, send: |move SettingsEvent| -> Msg) -> ui.Group {
     let look = v.look
     let g = raw_open_row(mut v, key, ui.Box {})
@@ -61,8 +76,7 @@ priv fn settings_side<Msg>(mut v: Page<Msg>, key: str, pages: [SideItem], spots:
     raw_col(mut v, "side", ui.Box { w: .Fixed(SIDE), h: .Fill }) { mut v =>
         raw_col(mut v, "in", ui.Box { h: .Fill, gap: MD, style: st, pad: ui.Insets.all(LG) }) { mut v =>
             raw_standing(mut v, look.on_strip(), SIDE - LG * 2.0) { mut v =>
-                input_search(mut v, "search", "Search the settings", .Search, "Search", s.query, { move t => send(.Type { text: move t }) })
-                if s.query == "" { side_nav(mut v, "pages", pages, s.page, { i => send(.Page { i }) }) } else { found_settings(mut v, pages, spots, s.query, send) }
+                settings_list(mut v, pages, spots, s, send)
             }
         }
     }

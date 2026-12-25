@@ -14,11 +14,14 @@ pub trait App<Msg> {
     /// The reader closes window `key`. Leave it out of [[App.windows]] from then on. Without an answer
     /// it closes by itself.
     fn closed(_s: Self, _key: u64) -> Option<Msg> { .None }
-    /// How the app stands in the menu bar. An app that says so at the start lives there: it has no
-    /// place in the Dock and goes on when its last window closes. It keeps one window at all times,
+    /// How the app stands in the menu bar. An app that says so at the start lives there: it is in
+    /// the Dock only while it has an ordinary window open, and goes on when the last one closes. It keeps one window at all times,
     /// which may be hidden.
     fn bar(_s: Self) -> Option<BarMenu> { .None }
     fn from_bar(_s: Self, _act: BarAct) -> Option<Msg> { .None }
+    /// The reader opened the app again while it runs, from the Dock or its folder. An app in the menu
+    /// bar has a window to show then.
+    fn reopened(_s: Self) -> Option<Msg> { .None }
     /// Something that can be read when there is news from outside, for an app under [[run_beside]].
     fn wakes(_s: Self) -> Option<i32> { .None }
     fn on(mut s: Self, msg: Msg, mut cmds: Cmds<Msg>)
@@ -34,6 +37,9 @@ pub trait App<Msg> {
     fn menus(_s: Self) -> Vec<MenuList> { [] }
     /// What to do when row `i` of the menu `name` was picked, in the bar or in a [[Cmds.system_menu]].
     fn from_menu(_s: Self, _name: str, _i: u64) -> Option<Msg> { .None }
+    /// What to do when the system asks the app to quit. It quits at once unless this says otherwise: an
+    /// app with something to finish first names its message here, and answers it with [[Cmds.quit]].
+    fn leaving(_s: Self) -> Option<Msg> { .None }
     /// Hand every [[Writing]] the app keeps to `each`, so that they can cut, copy and paste.
     fn writings(mut s: Self, each: |mut Writing| -> ())
 }
@@ -48,7 +54,7 @@ pub fn Id.child(id: Id, key: str) -> Id { Id { raw: id.raw.child(key) } }
 pub fn Id.index(id: Id, i: u64) -> Id { Id { raw: id.raw.index(i) } }
 
 /// What an app can ask for while it answers a message.
-pub struct Cmds<Msg> { priv c: ui.Cmds<Sent<Msg>>, priv from: ui.Id = ui.Id.none(), priv clip: Option<str> = .None, priv menu: Option<MenuAsk> = .None, priv raise: Option<u64> = .None, priv back: bool = false }
+pub struct Cmds<Msg> { priv c: ui.Cmds<Sent<Msg>>, priv from: ui.Id = ui.Id.none(), priv clip: Option<str> = .None, priv menu: Option<MenuAsk> = .None, priv raise: Option<u64> = .None, priv back: bool = false, priv typed: Option<str> = .None }
 
 pub fn Cmds.focus<Msg>(mut c: Cmds<Msg>, id: Id) { if id.raw != c.from { c.c.focus(id.raw) } }
 /// Sends `msg` once `wait` is over.
@@ -63,10 +69,12 @@ pub fn Cmds.system_menu<Msg>(mut c: Cmds<Msg>, menu: MenuList) { c.menu = .Some(
 pub fn Cmds.raise<Msg>(mut c: Cmds<Msg>, key: u64) { c.raise = .Some(key) }
 /// Steps behind the app that was used before.
 pub fn Cmds.step_back<Msg>(mut c: Cmds<Msg>) { c.back = true }
+/// Types `t` into the field in use, as if someone had. With no field in use it goes on the clipboard.
+pub fn Cmds.write<Msg>(mut c: Cmds<Msg>, t: str) { c.typed = .Some(t.clone()) }
 pub fn Cmds.quit<Msg>(mut c: Cmds<Msg>) { c.c.quit() }
 
 /// An app, and what its last message wants on the clipboard, which only the run loop can reach.
-pub struct Held<S> { state: S, priv system: Mode = .Light, clip: Option<str> = .None, notes: Vec<Memo> = [], priv zoom: Zoom = Zoom {}, priv widen: bool = false, priv menu: Option<MenuAsk> = .None, priv bar: str = "", priv pace: Pace = Pace {}, priv seen: Option<Inspected> = .None, priv title: str = "", priv wins: Vec<Opened> = [], priv shows: u64 = MAIN, priv raise: Option<u64> = .None, priv back: bool = false, priv told: str = "", priv moved_in: bool = false }
+pub struct Held<S> { state: S, priv system: Mode = .Light, clip: Option<str> = .None, notes: Vec<Memo> = [], priv zoom: Zoom = Zoom {}, priv widen: bool = false, priv menu: Option<MenuAsk> = .None, priv bar: str = "", priv pace: Pace = Pace {}, priv seen: Option<Inspected> = .None, priv title: str = "", priv wins: Vec<Opened> = [], priv shows: u64 = MAIN, priv raise: Option<u64> = .None, priv back: bool = false, priv told: str = "", priv docked: Option<bool> = .None, priv typed: Option<str> = .None }
 
 /// `state`, ready for a window or a test.
 priv fn held<S: App<Msg>, Msg>(move state: S, system: Mode) -> Held<S> {
@@ -94,9 +102,10 @@ impl<S: App<Msg>, Msg: std.Storable> ui.App<Sent<Msg>> for Held<S> {
                 .Whole => zoom_set(mut h.zoom, 100)
                 .Rest { turn } => if turn == h.zoom.turn { h.zoom.shown = false }
                 .Widen => h.widen = true
+                .Leave => cmds.quit()
                 .Newest { of } => for w in 0..h.wins.len() { for i in 0..h.wins[w].follows.len() { if h.wins[w].follows[i].id == of { h.wins[w].follows[i].on = true } } }
             }
-            if !(w is .Rest { .. } | .Widen | .Newest { .. }) {
+            if !(w is .Rest { .. } | .Widen | .Leave | .Newest { .. }) {
                 App.zoomed(mut h.state, h.zoom.to)
                 cmds.after(std.time.millis(ZOOM_STAY_MS), Sent<Msg> { wish: .Some(.Rest { turn: h.zoom.turn }) })
             }
@@ -104,10 +113,11 @@ impl<S: App<Msg>, Msg: std.Storable> ui.App<Sent<Msg>> for Held<S> {
         let .Some(word) = msg.msg else { return }
         let c = Cmds<Msg> { c: std.mem.replace(mut cmds, ui.Cmds.new<Sent<Msg>>()), from: msg.from }
         App.on(mut h.state, word, mut c)
-        let Cmds { c: rest, clip, menu, raise, back, .. } = move c
+        let Cmds { c: rest, clip, menu, raise, back, typed, .. } = move c
         cmds = move rest
         if raise is .Some(key) { h.raise = .Some(key) }
         if back { h.back = true }
+        if move typed is .Some(t) { h.typed = .Some(move t) }
         if move clip is .Some(t) { h.clip = .Some(move t) }
         if move menu is .Some(m) { h.menu = .Some(move m) }
     }
@@ -116,19 +126,34 @@ impl<S: App<Msg>, Msg: std.Storable> ui.App<Sent<Msg>> for Held<S> {
 /// What the page is drawn with. Only the theme is the app's to choose.
 fn Held.look<S: App<Msg>, Msg>(h: Held<S>) -> Look { Look.new(App.theme(h.state).mode(h.system)) }
 
+/// Whether the page of window `key` is a card on the window.
+priv fn Held.framed<S: App<Msg>, Msg>(h: Held<S>, key: u64) -> bool {
+    for w in App.windows(h.state) { if w.key == key { return w.glass } }
+    false
+}
+
+priv fn Held.sky<S: App<Msg>, Msg>(h: Held<S>, key: u64) -> Sky {
+    for w in App.windows(h.state) { if w.key == key { return if w.glass { w.sky } else { .None } } }
+    .None
+}
+
 /// Draws window `key` and says whether something on it runs.
 priv fn paint<S: App<Msg>, Msg: std.Storable>(h: Held<S>, key: u64, mut v: ui.View<Sent<Msg>>) -> bool {
     let runs = false
     let look = h.look<S, Msg>()
+    let high = v.height()
     let stands: Option<Opened> = .None
     for w in h.wins { if w.key == key { stands = .Some(w.clone()) } }
     let over = stands is .Some(w) && w.over
     // Over other apps nothing but the part itself shows.
-    let st = v.style(ui.Style { bg: if over { .None } else { .Some(look.surface()) } })
+    let ground: Ground = if h.framed(key) { if stands is .Some(w) && is_sheer(w) { .Sheer } else { .Solid } } else { .Plain }
+    let st = v.style(ui.Style { bg: if over { .None } else { .Some(if ground is .Sheer { look.pane() } else { look.surface() }) } })
     v.stack("root", ui.Box { h: .Fill, style: st }) { mut v =>
         runs = on_page(mut v, look, h.notes, if over { 1.0 } else { h.zoom.now }) { mut p =>
-            if stands is .Some(w) { p.housing = w.housing }
+            if stands is .Some(w) { p.housing = w.housing; p.pressed = w.pressed }
+            p.ground = ground
             if over { App.draw_window(h.state, key, mut p) } else {
+                draw_window_sky(mut p, "ichor-sky", h.sky(key), p.room * p.scale, high)
                 App.draw_window(h.state, key, mut p)
                 zoom_keys(mut p)
                 zoom_pill(mut p, h.zoom)
@@ -143,6 +168,18 @@ priv fn paint<S: App<Msg>, Msg: std.Storable>(h: Held<S>, key: u64, mut v: ui.Vi
 
 /// When the run loop last did what it does now and then.
 priv struct Pace { looked: u64 = 0, beaten: u64 = 0, fresh: bool = true }
+
+/// Types what an app asked for into the field in use, or leaves it for the clipboard.
+priv fn type_in<S: App<Msg>, Msg: std.Clone + std.Storable>(mut h: Held<S>, key: u64, mut w: ui.Scene<Sent<Msg>>) -> bool {
+    let .Some(text) = std.mem.replace(mut h.typed, .None) else { return false }
+    let taken = w.field_route(w.focused()) is .Some(_)
+    App.writings(mut h.state) { mut at => if at.focused { taken = true } }
+    if !taken { h.clip = .Some(move text); return true }
+    let was = std.mem.replace(mut h.shows, key)
+    w.input(mut h, .Commit { text })
+    h.shows = was
+    true
+}
 
 /// All that is left to do after a turn: the clipboard, the size, the theme and what runs. `runs` has
 /// the windows on which something did when they were last drawn.
@@ -171,6 +208,7 @@ priv fn attend<S: App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(mut h:
         if r.find_slot(one.key) is .Some(ix) {
             let lent = r.take_slot(ix)
             if move lent is .Some(w) {
+                if one.key == front && type_in<S, Msg>(mut h, one.key, mut w.session.scene) { again = true }
                 let (moved, words) = look_over<S, Msg>(mut h, one.key, mut w.session.scene)
                 let at = if one.is_over() && one.shown { touched(w.session.scene) } else { Option<(ui.Rect, f32)>.None }
                 r.restore_slot(ix, move w)
@@ -181,6 +219,7 @@ priv fn attend<S: App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(mut h:
         }
     }
     stand(mut h.wins, list, r.window_handle(list[0].key))
+    if glaze(mut h.wins, list, r, h.look<S, Msg>().mode(), System.is_sheer() == 1) { again = true }
     if run_menus<S, Msg>(mut h, mut r, front) { again = true }
     if std.mem.replace(mut h.back, false) { System.step_back() }
     if h.raise is .Some(key) && r.is_open(key) { let _ = ui.WindowHost.set_visible(r.window_handle(key), 1); h.raise = .None }
@@ -205,8 +244,11 @@ priv fn run_menus<S: App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(mut
     let bar = App.bar(h.state)
     let stands = if bar is .Some(b) { b.told() } else { "" }
     if stands != h.told { let b = std.bytes.of_str(stands); System.bar(b.view_of()); h.told = move stands }
-    // The engine gives every app a place in the Dock when its first window opens.
-    if bar is .Some(_) && !h.moved_in { h.moved_in = ui.WindowHost.set_dock_icon_visible(r.window_handle(front), 0) == 1 }
+    // The engine gives every app a place in the Dock when its first window opens. One in the menu bar
+    // keeps it while it has a window that others can cover, as that would be lost without it.
+    let open = false
+    for w in windows_of<S, Msg>(h) { if !w.is_over() && w.shown { open = true } }
+    if bar is .Some(_) && h.docked != .Some(open) && ui.WindowHost.set_dock_icon_visible(r.window_handle(front), if open { 1 } else { 0 }) == 1 { h.docked = .Some(open) }
     // What was picked in the bar is asked for first, as an open menu gives its own answer.
     let from_bar = menu_answer(System.chosen())
     let said: Option<Msg> = .None
@@ -219,6 +261,13 @@ priv fn run_menus<S: App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(mut
         System.open_menu(b.view_of())
         if menu_answer(System.chosen()) is .Some(a) { said = App.from_menu(h.state, ask.name, a.1) }
     }
+    let asked = System.asked()
+    if asked == 1 && said is .None { said = App.reopened(h.state) }
+    // A shutdown or an update waits for this one, so it goes before what was picked.
+    if asked == 2 {
+        said = App.leaving(h.state)
+        if said is .None { return r.send(mut h, front, Sent<Msg> { wish: .Some(.Leave) }, { mut h, move m, mut c => ui.App.on(mut h, m, mut c) }) }
+    }
     if move said is .Some(msg) { r.send(mut h, front, Sent<Msg> { msg: .Some(move msg) }, { mut h, move m, mut c => ui.App.on(mut h, m, mut c) }) } else { false }
 }
 
@@ -228,6 +277,8 @@ priv fn look_over<S: App<Msg>, Msg: std.Storable>(mut h: Held<S>, key: u64, mut 
     let ix = standing_ix(mut h.wins, key)
     let words = newly_said(mut h.wins[ix].heard, words_of(w))
     let again = follow(mut h.wins[ix].follows, mut h.notes, mut w)
+    if fit(mut h.notes, mut h.wins[ix].opened, w) { again = true }
+    if h.wins[ix].pressed != w.eph.press { h.wins[ix].pressed = w.eph.press; again = true }
     if !h.wins[ix].over {
         let seen: Option<Inspected> = if App.inspects(h.state) { under_pointer(w, h.look<S, Msg>()) } else { .None }
         if seen != h.seen { again = true }

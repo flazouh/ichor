@@ -2,14 +2,14 @@
 namespace ichor
 
 /// The shapes of an [[overlay]]. `Notch` hangs from the top edge of the screen, round the camera, and
-/// `Caret` stands at the place the words go.
+/// `Caret` stands at the place the words go. The words show there already, so it has none itself.
 @derive(Copy, Eq, Show)
-pub enum OverlayStyle { Notch, Line, Card, Caret }
+pub enum OverlayStyle { Notch, Line, Card, Right, Caret }
 
-pub const OVERLAYS: [OverlayStyle; 4] = [.Notch, .Line, .Card, .Caret]
+pub const OVERLAYS: [OverlayStyle; 5] = [.Notch, .Line, .Card, .Right, .Caret]
 
 /// Where its window stands.
-pub fn OverlayStyle.perch(s: OverlayStyle) -> Perch { if s is .Notch { .Top } else { .Foot } }
+pub fn OverlayStyle.perch(s: OverlayStyle) -> Perch { match s { .Notch => .Top, .Right => .Right, _ => .Foot } }
 
 @derive(Eq)
 pub enum Speaking {
@@ -75,21 +75,24 @@ pub fn overlay<Msg>(mut v: Page<Msg>, key: str, o: Overlay, send: |OverlayEvent|
     let look = v.look.float()
     let shape = o.shape()
     let card = shape is .Card
+    let small = shape is .Caret
     let live = o.at is .Listening
     let font = look.font(.Body, .Normal)
-    let bars: u64 = if shape is .Caret { 6 } else { 14 }
+    let bars: u64 = if small { 10 } else { 14 }
     let trail = bars.to_f32() * XS
     let (said, tone) = o.at.said()
     let does = o.at.way_out()
     let ends = if live { 24.0 + if o.held { 24.0 + XXS } else { 0.0 } + if card { 24.0 + XXS } else { 0.0 } } else { 0.0 }
-    let notes = if live && !(shape is .Caret) { words_w(mut v, o.language, .Caption, .Normal, look) + if o.muted { ICON_MD + SM } else { 0.0 } + if o.language != "" { SM } else { 0.0 } } else { 0.0 }
-    let most: f32 = match shape { .Line => Span.Lg.pt(), .Card => Span.Lg.pt(), .Caret => Span.Md.pt(), .Notch => Span.Lg.pt() }
+    let notes = if live && !small { words_w(mut v, o.language, .Caption, .Normal, look) + if o.muted { ICON_MD + SM } else { 0.0 } + if o.language != "" { SM } else { 0.0 } } else { 0.0 }
+    let most: f32 = match shape { .Line | .Right => Span.Lg.pt(), .Card => Span.Lg.pt(), .Caret => Span.Md.pt(), .Notch => Span.Lg.pt() }
     let edges = SM * 3.0 + MD * 4.0
     let room = most - trail - ends - notes - edges
-    let line = if live && !card { tail_to(mut v, if o.words == "" { "Listening" } else { o.words }, font, room) } else { "" }
+    let line = if live && !card && !small { tail_to(mut v, if o.words == "" { "Listening" } else { o.words }, font, room) } else { "" }
     let action = if does is .Some(d) { words_w(mut v, d.0, .Body, .Semibold, look) + look.metrics().pad_x * 2.0 + MD } else { 0.0 }
     // It hugs what it says and widens as the words come. Once they are cut it stays as wide as it goes.
-    let want = if card { most } else if live { edges + trail + if line.starts_with("…") { room } else { text_w(mut v, line, font) } + notes + ends } else { edges - MD + ICON_MD + text_w(mut v, said, font) + action }
+    // At the caret it is the voice and the ways to end it, and while it finishes only a mark.
+    let bare = small && (live || o.at is .Finishing)
+    let want = if bare { SM * 3.0 + if live { trail + MD + ends } else { ICON_MD } } else if card { most } else if live { edges + trail + if line.starts_with("…") { room } else { text_w(mut v, line, font) } + notes + ends } else { edges - MD + ICON_MD + text_w(mut v, said, font) + action }
     let w = raw_spring(mut v, "${key}-w", want, MODERATE)
     raw_stack(mut v, key, ui.Box { w: .Fixed(w), h: .Hug }) { mut v =>
         mark_touched(mut v, if card { R_LG } else { R_MD })
@@ -103,7 +106,7 @@ pub fn overlay<Msg>(mut v: Page<Msg>, key: str, o: Overlay, send: |OverlayEvent|
                     draw_trail(mut v, "bars", o.levels, bars, XL, look)
                     // The words keep to the room there is, so what stands after them glides with the edge.
                     let room = raw_style(mut v, ui.Style { clip_children: true })
-                    raw_row(mut v, "say", ui.Box { h: .Fill, align: .Center, style: room }) { mut v => if !card { draw_text(mut v, "words", line, .Body, .Normal, if o.words == "" { look.muted() } else { look.ink() }, look) } }
+                    if !small { raw_row(mut v, "say", ui.Box { h: .Fill, align: .Center, style: room }) { mut v => if !card { draw_text(mut v, "words", line, .Body, .Normal, if o.words == "" { look.muted() } else { look.ink() }, look) } } }
                     if notes > 0.0 {
                         raw_row(mut v, "notes", ui.Box { w: .Hug, gap: SM, align: .Center }) { mut v =>
                             if o.muted { draw_icon(mut v, "muted", .Offline, ICON_MD, look.muted()) }
@@ -117,8 +120,7 @@ pub fn overlay<Msg>(mut v: Page<Msg>, key: str, o: Overlay, send: |OverlayEvent|
                     }
                 } else {
                     tone_mark(mut v, "mark", tone, ICON_MD, look)
-                    draw_text(mut v, "said", said, .Body, .Normal, look.ink(), look)
-                    raw_space(mut v)
+                    if !bare { draw_text(mut v, "said", said, .Body, .Normal, look.ink(), look); raw_space(mut v) }
                     if does is .Some(d) { button(mut v, "act", d.0, .None, ButtonSpec {}, send(d.1)) }
                 }
             }
@@ -202,16 +204,70 @@ priv fn notch_end<Msg>(mut v: Page<Msg>, at: Speaking, look: Look, send: |Overla
 pub fn notch_stop(id: Id) -> Id { id.child("all").child("strip").child("ends").child("stop").child("hit") }
 pub fn overlay_stop(id: Id) -> Id { id.child("float").child("panel").child("at").index(0).child("ends").child("stop").child("hit") }
 
-/// Picks the shape of the [[overlay]]. Offer the one at the caret only when the app knows where it is.
+/// Picks the shape of the [[overlay]], each on a small screen of its own. Offer the one at the caret
+/// only when the app knows where it is.
 pub fn overlay_styles<Msg>(mut v: Page<Msg>, key: str, chosen: OverlayStyle, carets: bool, pick: |u64| -> Msg) {
-    let at: u64 = match chosen { .Notch => 0, .Line => 1, .Card => 2, .Caret => 3 }
-    let tiles: Vec<Tile> = [
-        Tile { title: "Notch", detail: "Round the camera, at the top", icon: .Some(.Window) }
-        Tile { title: "Line", detail: "One line at the foot of the screen", icon: .Some(.Remove) }
-        Tile { title: "Card", detail: "The last lines you said", icon: .Some(.Card) }
-    ]
-    if carets { tiles.push(Tile { title: "At the caret", detail: "Beside the place you write", icon: .Some(.Edit) }) }
-    tile_grid(mut v, key, tiles, if carets { 2 } else { 3 }, .Some(at), pick)
+    let look = v.look
+    let n: u64 = if carets { 5 } else { 4 }
+    let at: u64 = match chosen { .Notch => 0, .Line => 1, .Card => 2, .Right => 3, .Caret => 4 }
+    let (w, h) = (SHAPE_W + MD * 2.0, SHAPE_H + MD * 2.0 + 20.0)
+    let pitch = w + XS
+    raw_stack(mut v, key, ui.Box.fixed(n.to_f32() * pitch - XS, h)) { mut v =>
+        let list = raw_scope_id(v)
+        let lit: Option<u64> = .None
+        for i in 0..n { if raw_is_hovered(mut v, list.index(i).child("tile").child("hit")) { lit = .Some(i) } }
+        glide(mut v, "lit", lit is .Some(_) && lit != .Some(at), ui.Rect.new((lit ?? 0).to_f32() * pitch, 0.0, w, h), R_MD, look.hover(), FAST)
+        glide(mut v, "chosen", at < n, ui.Rect.new(at.to_f32() * pitch, 0.0, w, h), R_MD, look.selected(), MODERATE)
+        for i in 0..n {
+            raw_col_ix(mut v, i, ui.Box { h: .Fill, pad: ui.Insets { left: i.to_f32() * pitch, ..ui.Insets.zero() } }) { mut v =>
+                raw_stack(mut v, "tile", ui.Box.fixed(w, h)) { mut v =>
+                    hit(mut v, SHAPES[i], R_MD, pick(i))
+                    raw_describe(mut v, if i == at { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, SHAPE_SAYS[i])
+                    raw_col(mut v, "face", ui.Box { h: .Fill, gap: SM, align: .Center, pad: ui.Insets.all(MD) }) { mut v =>
+                        raw_decorative(mut v)
+                        shape_picture(mut v, OVERLAYS[i], look)
+                        draw_text(mut v, "t", SHAPES[i], .Body, if i == at { .Semibold } else { .Normal }, look.ink(), look)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv const SHAPES: [str; 5] = ["Notch", "Line", "Card", "Right", "At the caret"]
+priv const SHAPE_SAYS: [str; 5] = ["Round the camera, at the top", "One line at the foot of the screen", "The last lines you said", "One line at the right of the screen", "Follows the place you write"]
+/// Five of them fit in a [[page_part]].
+priv const SHAPE_W: f32 = 84.0
+priv const SHAPE_H: f32 = 52.5
+/// The pictures are drawn for a screen 96 wide.
+priv const SHAPE_S: f32 = SHAPE_W / 96.0
+
+/// A small screen with a page on it, and the overlay where it stands.
+priv fn shape_picture<Msg>(mut v: Page<Msg>, s: OverlayStyle, look: Look) {
+    let up = look.raise(2)
+    // A tint, as it darkens or lightens whatever it is on, also the fill of the tile that is chosen.
+    let screen = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Fill)), radius: R_SM, clip_children: true })
+    let line = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Well)), radius: 1.0 })
+    let pane = raw_style(mut v, up.raise(3).solid(R_XS))
+    let said = raw_style(mut v, ui.Style { bg: .Some(up.ink()), radius: 1.0 })
+    let house = raw_style(mut v, ui.Style { bg: .Some(HOUSING), radii: .Some(ui.CornerRadii { br: R_XS, bl: R_XS }) })
+    raw_stack(mut v, "screen", ui.Box { style: screen, ..ui.Box.fixed(SHAPE_W, SHAPE_H) }) { mut v =>
+        shape_bar(mut v, "a", 10.0, 18.0, 44.0, 2.0, line)
+        shape_bar(mut v, "b", 10.0, 24.0, 60.0, 2.0, line)
+        shape_bar(mut v, "c", 10.0, 30.0, 30.0, 2.0, line)
+        match s {
+            .Notch => { shape_bar(mut v, "o", 24.0, 0.0, 48.0, 13.0, house); shape_bar(mut v, "w", 34.0, 7.0, 28.0, 2.0, raw_style(mut v, ui.Style { bg: .Some(ON_COLOR), radius: 1.0 })) }
+            .Line => { shape_bar(mut v, "o", 20.0, 46.0, 56.0, 8.0, pane); shape_bar(mut v, "w", 26.0, 49.0, 32.0, 2.0, said) }
+            .Card => { shape_bar(mut v, "o", 16.0, 36.0, 64.0, 18.0, pane); shape_bar(mut v, "w", 22.0, 41.0, 46.0, 2.0, said); shape_bar(mut v, "x", 22.0, 47.0, 30.0, 2.0, said) }
+            .Right => { shape_bar(mut v, "o", 48.0, 26.0, 44.0, 8.0, pane); shape_bar(mut v, "w", 54.0, 29.0, 24.0, 2.0, said) }
+            .Caret => { shape_bar(mut v, "i", 42.0, 28.0, 1.0, 6.0, said); shape_bar(mut v, "o", 42.0, 38.0, 20.0, 8.0, pane); shape_bar(mut v, "w", 47.0, 41.0, 10.0, 2.0, said) }
+        }
+    }
+}
+
+priv fn shape_bar<Msg>(mut v: Page<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, st: ui.StyleId) {
+    let s = SHAPE_S
+    raw_col(mut v, key, ui.Box { h: .Fill, pad: ui.Insets { left: x * s, top: y * s, ..ui.Insets.zero() } }) { mut v => raw_rect(mut v, "r", ui.Box { style: st, ..ui.Box.fixed(w * s, h * s) }) }
 }
 
 @derive(Copy, Eq)
