@@ -1,0 +1,186 @@
+/// An app on a phone. There the system owns the loop: it says what a finger did and when a frame is due,
+/// and [[Phone.event]] answers it.
+namespace ichor
+
+/// An app on the one page of a phone. It lives as long as its scene.
+pub struct Phone<S, Msg> { priv surface: ui.ios.Surface<Sent<Msg>>, priv app: Held<S>, priv beaten: u64 = 0, priv fresh: bool = true, priv told: str = "", priv news: str = "", priv at: str = "" }
+
+/// What the system says: one of its events, in its own numbers.
+@derive(Copy)
+pub struct PhoneEvent { kind: u32, mods: u32, a: i32, b: i32, at_ns: u64, dark: bool, calm: bool }
+
+pub fn Phone.new<S: App<Msg>, Msg: std.Clone + std.Storable>(move state: S) -> Phone<S, Msg> {
+    let app = held<S, Msg>(move state, .Light)
+    app.touch = true
+    let theme = app.look<S, Msg>().engine_theme()
+    Phone<S, Msg> { surface: ui.ios.Surface.new<Sent<Msg>>(4096, theme), app: move app }
+}
+
+/// The app's own state, for what comes from outside. See [[Phone.news]].
+pub fn Phone.state<S, Msg>(p: Phone<S, Msg>) -> view S { p.app.state }
+
+/// Tells a page that slept what time it is. It has that of its last frame, and what moves or waits from there would be
+/// at its end at once.
+priv fn Phone.wakes<S: App<Msg>, Msg: std.Clone + std.Storable>(mut p: Phone<S, Msg>, at_ns: u64) {
+    if at_ns > p.surface.window.now_ns + 100_000_000 { p.surface.window.input(mut p.app, .Tick { now_ns: at_ns - 8_000_000 }) }
+}
+
+/// Gives the app a message from outside. The next frame shows it. `at_ns` is the time now, on the clock of [[PhoneEvent]].
+pub fn Phone.news<S: App<Msg>, Msg: std.Clone + std.Storable>(mut p: Phone<S, Msg>, at_ns: u64, msg: Msg) {
+    p.wakes(at_ns)
+    ui.dispatch(mut p.surface.window, mut p.app, Sent<Msg> { msg: .Some(msg.clone()) })
+    p.surface.window.invalidate()
+}
+
+/// What [[run_beside]] is on a Mac: asks `each` for messages until there is none. True when one came.
+pub fn Phone.beside<S: App<Msg>, Msg: std.Clone + std.Storable>(mut p: Phone<S, Msg>, at_ns: u64, each: |mut S| -> Option<Msg>) -> bool {
+    let came = false
+    while each(mut p.app.state) is .Some(msg) {
+        p.news(at_ns, msg)
+        came = true
+    }
+    came
+}
+
+priv const RESIZE: u32 = 2
+priv const MOVE: u32 = 3
+priv const DOWN: u32 = 4
+/// Someone used a bar of the system or answered its question: `mods` says which, and `a` its number.
+priv const DID: u32 = 200
+/// The system scrolls: `b` is where the page has to be.
+priv const REACH: u32 = 201
+/// The system has turned to the page that is due, and wants it drawn.
+priv const STANDS: u32 = 202
+
+/// Which page the bars of the system stand around. With no bars it is none.
+priv fn place_at<S: App<Msg>, Msg: std.Clone + std.Storable>(s: S) -> str {
+    if App.around(s) is .Some(a) && !a.tabs.is_empty() { "${a.chosen}/${std.text.join(a.trail, "/")}" } else { "" }
+}
+
+/// What of a page scrolls it as a whole: the tallest of its views.
+priv struct MainScroll { id: ui.Id, at: ui.Rect, most: f32 }
+
+priv fn main_scroll<Msg>(w: ui.Scene<Msg>) -> Option<MainScroll> {
+    let best = Option<MainScroll>.None
+    let d: view ui.engine.Decl = w.slab.v.decl
+    for hit in w.slab.out.hits {
+        if !(hit.kind is .Scroll) { continue }
+        let i = hit.node.to_u64()
+        let high = ui.engine.scroll_viewport_h(d, i, w.slab.laid.target[i])
+        if best is .Some(b) && b.at.h >= high { continue }
+        let at = w.slab.shown.presented[i]
+        best = .Some(MainScroll { id: hit.id, at: ui.Rect.new(at.x, at.y, at.w, high), most: std.num.max<f32>(ui.engine.content_h_laid(d, i, w.slab.laid.target) - high, 0.0) })
+    }
+    best
+}
+
+/// Scrolls by what the page is off. The event stands at its very edge, where nothing else scrolls.
+priv fn reaches<S: App<Msg>, Msg: std.Clone + std.Storable>(mut h: Held<S>, mut w: ui.Scene<Sent<Msg>>, to: f32) {
+    let .Some(m) = main_scroll(w) else { return }
+    let by = to - w.eph.scroll_at(m.id, w.now_ns).x
+    if by != 0.0 { w.input(mut h, .Wheel { x: m.at.x + 1.0, y: m.at.y + m.at.h * 0.5, dy: by }) }
+}
+
+priv fn scrolls_inside<Msg>(w: ui.Scene<Msg>, x: f32, y: f32) -> bool {
+    let (.Some(m), .Some(r)) = (main_scroll(w), w.scroll_range(x, y)) else { return false }
+    r.key != m.id.bits && r.most > 0.5
+}
+
+/// Does what one event asks and draws. `text` is what the keyboard wrote. The answer is for the system: bit 0 to
+/// come again at the next frame, bit 1 for the keyboard, and bit 2 when it has to be the secure one. Bit 5 says that
+/// another page is due: nothing is drawn, so the one in sight stays as it is until the system has turned and says so.
+pub fn Phone.event<S: App<Msg>, Msg: std.Clone + std.Storable>(mut p: Phone<S, Msg>, handle: u64, ev: PhoneEvent, text: [u8]) -> u32 needs { ui.WindowHost } {
+    let mode: Mode = if ev.dark { .Dark } else { .Light }
+    if p.app.system != mode || p.fresh { p.app.system = mode; p.surface.window.invalidate() }
+    // While the system slides a page in, nothing of the page before fades out in it.
+    p.surface.window.prefer(if ev.kind == STANDS { .Instant } else if ev.calm { .Reduced } else { .Full })
+    p.app.turns = ev.kind == STANDS && !ev.calm
+    p.wakes(ev.at_ns)
+    // What the bars of the system say brings no time of its own.
+    if (ev.kind == DID || ev.kind == REACH) && ev.at_ns > p.surface.window.now_ns { p.surface.window.input(mut p.app, .Tick { now_ns: ev.at_ns }) }
+    if ev.kind == DID {
+        let did: AroundDid = match ev.mods { 0 => .Tab { at: ev.a.to_u64() }, 1 => .Back, 2 => .Act { at: ev.a.to_u64() }, 3 => .Yes, _ => .No }
+        if App.around(p.app.state) is .Some(around) && around.says(did) is .Some(msg) { p.news(ev.at_ns, msg) }
+    }
+    if ev.kind == REACH { reaches(mut p.app, mut p.surface.window, ev.b.to_f32() / 16.0) }
+    // With its size the page hears how much of it the bars at the top and the foot cover.
+    let grown = ev.kind == RESIZE
+    if grown {
+        p.app.bar_h = (ev.mods & 0xffff).to_f32() / 16.0
+        p.app.foot_h = (ev.mods >> 16).to_f32() / 16.0
+        sized(mut p.app, mut p.surface.window, ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+    }
+    let e = ui.engine.HostEvent { kind: if ev.kind == STANDS { ui.engine.EV_TICK } else { ev.kind }, mods: if grown { 0 } else { ev.mods }, a: ev.a, b: ev.b, t_ns: ev.at_ns }
+    if ev.kind == DID || ev.kind == REACH {}
+    else if e.ime_input(std.text.from_utf8_lossy(text)) is .Some(typed) { p.surface.window.input(mut p.app, typed) }
+    else { ui.ios.route(mut p.surface.window, mut p.app, e) }
+    if e.input(0.0, 0.0) is .Some(typed) && typed is .Key { key, .. } && key is .Enter { ends_line<S, Msg>(mut p.app, mut p.surface.window) }
+    keep_running(mut p.surface.window, ev.at_ns, mut p.beaten)
+    let at = place_at<S, Msg>(p.app.state)
+    if at != p.at && ev.kind != STANDS {
+        p.surface.window.invalidate()
+        return 32 | (p.surface.requests(0, false) & 1) | p.tells()
+    }
+    p.at = move at
+    p.surface.frame(p.app, handle)
+    if in_sight(mut p.app, mut p.surface.window, ev.kind != DOWN && ev.kind != MOVE) { p.surface.frame(p.app, handle) }
+    let (again, _words) = look_over<S, Msg>(mut p.app, p.app.shows, mut p.surface.window)
+    let runs = p.surface.window.rect_of(root().raw.child(RUNS)) is .Some(_)
+    if again || std.mem.replace(mut p.fresh, false) { p.surface.window.invalidate() }
+    let types = p.surface.window.field_route(p.surface.window.focused()) is .Some(_)
+    App.writings(mut p.app.state) { mut at => if at.focused { types = true } }
+    let asks = p.surface.requests(if types { 4096 } else { 0 }, false) & 3
+    let hides = types && p.surface.window.rect_of(root().raw.child(HIDES)) is .Some(_)
+    // The clipboard is that of the phone.
+    if std.mem.replace(mut p.app.clip, .None) is .Some(t) { let _ = ui.engine.host_clipboard_write(handle, t) }
+    let pasted = false
+    App.writings(mut p.app.state) { mut w => if settle_clip(mut w, handle) { pasted = true } }
+    let ix = standing_ix(mut p.app.wins, p.app.shows)
+    if take_photos<S, Msg>(p.app.state, mut p.app.wins[ix].hung, handle) { pasted = true }
+    if pasted { p.surface.window.invalidate() }
+    let more = asks | (if again || runs || pasted { 1 } else { 0 }) | (if hides { 4 } else { 0 })
+    if ev.kind == REACH { return more }
+    // Under this finger is something that scrolls by itself, such as a field of many lines.
+    let inner = ev.kind == DOWN && scrolls_inside(p.surface.window, ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+    more | (if inner { 8 } else { 0 }) | p.tells()
+}
+
+/// Writes down what the system has to know, and answers with the bit that says so.
+priv fn Phone.tells<S: App<Msg>, Msg: std.Clone + std.Storable>(mut p: Phone<S, Msg>) -> u32 {
+    let bars = if App.around(p.app.state) is .Some(around) { around.told(p.app.look<S, Msg>().surface()) } else { "null" }
+    let feels = std.mem.replace(mut p.app.feels, [])
+    let new = bars != p.told
+    if new || !feels.is_empty() { p.news = "{\"new\":$new,\"bars\":${if new { bars.clone() } else { "null" }},\"feels\":[${told_feels(feels)}]}" }
+    p.told = move bars
+    if p.news.is_empty() { 0 } else { 16 }
+}
+
+/// What the system has to change around the page, as JSON, once. It is there when the answer of [[Phone.event]] has bit 4. The answer
+/// is how long it is, and it stays for another try when `out` is too short.
+pub fn Phone.says<S, Msg>(mut p: Phone<S, Msg>, mut out: [u8]) -> u64 {
+    let bytes = std.bytes.of_str(p.news)
+    let n = bytes.len()
+    if n > out.len() { return n }
+    let all = bytes.view_of()
+    for i in 0..n { out[i] = all[i] }
+    p.news = ""
+    n
+}
+
+priv fn sixteenths(x: f32) -> u64 { std.f32.floor(std.num.max<f32>(x, 0.0) * 16.0 + 0.5).to_u64() }
+
+/// How far the page can scroll, and in the low half where it is, both in sixteenths of a point.
+pub fn Phone.reach<S, Msg>(p: Phone<S, Msg>) -> u64 {
+    let .Some(m) = main_scroll(p.surface.window) else { return 0 }
+    (sixteenths(m.most) << 32) | sixteenths(p.surface.window.eph.scroll_at(m.id, p.surface.window.now_ns).x)
+}
+
+/// Return is done with a field of one line, and the keyboard goes. In a longer one it is a new line.
+priv fn ends_line<S: App<Msg>, Msg: std.Clone + std.Storable>(mut h: Held<S>, mut w: ui.Scene<Sent<Msg>>) {
+    if w.rect_of(root().raw.child(MANY)) is .Some(_) { return }
+    let on = w.field_route(w.focused()) is .Some(_)
+    App.writings(mut h.state) { mut at => if at.focused { on = true } }
+    if !on { return }
+    w.input(mut h, .Down { x: -1.0, y: -1.0 })
+    w.input(mut h, .Up { x: -1.0, y: -1.0 })
+}

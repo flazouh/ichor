@@ -4,17 +4,20 @@ namespace ichor
 /// A project by name. Leave the hue out and the name picks one, the same everywhere. A service has its
 /// own logo, which stands bare in its own colours: make those with [[service]].
 @derive(Eq)
-pub struct Project { name: str, hue: Option<Hue> = .None, icon: Option<Icon> = .None, logo: Option<Logo> = .None }
+pub struct Project { name: str, hue: Option<Hue> = .None, icon: Option<Icon> = .None, logo: Option<Logo> = .None
+    /// The name of a [[Photo]] that is drawn as the whole tile. Until the app has it, the tile is as without.
+    photo: str = ""
+}
 
-/// How large the tile is: in a line of words, in a row, in a list or at the head of a page.
+/// How large the tile is: in a line of words, in a row, in a list, at the head of a page, or leading a [[setup_page]].
 @derive(Copy, Eq, Show)
-pub enum TileSize { Sm, Md, Lg, Xl }
+pub enum TileSize { Sm, Md, Lg, Xl, Xxl }
 
 /// The mark of a service an app connects to or signs in to: its logo when it is one of [[LOGOS]], and
 /// otherwise a tile with its letters. `name` is what the row says, when that is not the service's own name.
 pub fn service(who: str, name: str = "") -> Project { Project { name: if name == "" { who.clone() } else { name.clone() }, logo: logo_of(who) } }
 
-fn TileSize.pt(s: TileSize) -> f32 { match s { .Sm => 14.0, .Md => 16.0, .Lg => 20.0, .Xl => 32.0 } }
+fn TileSize.pt(s: TileSize) -> f32 { match s { .Sm => 14.0, .Md => 16.0, .Lg => 20.0, .Xl => 32.0, .Xxl => 56.0 } }
 
 pub fn Project.shade(p: Project) -> Hue { p.hue ?? person_hue(Person { name: p.name.clone() }) }
 
@@ -24,11 +27,15 @@ priv fn project_letters(name: str, most: u64) -> str { initials(name, most) }
 priv fn draw_project<Msg>(mut v: Page<Msg>, key: str, p: Project, size: TileSize, look: Look) {
     let s = size.pt()
     if p.logo is .Some(l) { draw_logo(mut v, key, l, s); return }
-    let st = raw_style(mut v, ui.Style { bg: .Some(p.shade().fill()), radius: match size { .Sm | .Md | .Lg => R_XS, .Xl => R_MD } })
+    if photo_of(v, p.photo) is .Some(image) { raw_stack(mut v, key, ui.Box.fixed(s, s)) { mut v => raw_decorative(mut v); raw_image(mut v, "photo", s, image) }; return }
+    // Gray says nothing of its own, so an icon on it stays quiet: the ink of the page on a light fill.
+    let quiet = p.icon is .Some(_) && p.hue is .Some(h) && h is .Gray
+    let ink = if quiet { look.ink() } else { ON_HUE }
+    let st = raw_style(mut v, ui.Style { bg: .Some(if quiet { look.tint(.Selected) } else { p.shade().fill() }), radius: match size { .Sm | .Md | .Lg => R_XS, .Xl => R_MD, .Xxl => R_XL } })
     raw_row(mut v, key, ui.Box { style: st, align: .Center, justify: .Center, ..ui.Box.fixed(s, s) }) { mut v =>
         raw_decorative(mut v)
-        if p.icon is .Some(i) { draw_icon(mut v, "i", i, match size { .Sm => 10.0, .Md => ICON_SM, .Lg => 14.0, .Xl => ICON_XL }, ON_HUE) }
-        else { draw_text(mut v, "t", project_letters(p.name, if size is .Sm | .Md { 1 } else { 2 }), if size is .Xl { .Subtitle } else { .Micro }, .Semibold, ON_HUE, look) }
+        if p.icon is .Some(i) { draw_icon(mut v, "i", i, match size { .Sm => 10.0, .Md => ICON_SM, .Lg => 14.0, .Xl => ICON_XL, .Xxl => 32.0 }, ink) }
+        else { draw_text(mut v, "t", project_letters(p.name, if size is .Sm | .Md { 1 } else { 2 }), match size { .Xxl => .Display, .Xl => .Subtitle, _ => .Micro }, .Semibold, ON_HUE, look) }
     }
 }
 

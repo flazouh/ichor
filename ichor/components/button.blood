@@ -13,6 +13,8 @@ pub struct ButtonSpec {
     /// Shows the [[agent_mark]] at work before the label, in the place of the icon if there is one.
     loading: bool = false
     disabled: bool = false
+    /// A copy action that has completed successfully.
+    copied: bool = false
 }
 
 priv struct Paint { rest: ui.Color, hover: ui.Color, press: ui.Color, ink: ui.Color, hover_ink: ui.Color }
@@ -86,7 +88,7 @@ priv fn press_box<Msg>(mut v: Page<Msg>, key: str, name: str, icon: Option<Icon>
         let owner = raw_scope_id(v).child("hit")
         let warm = live && raw_is_hovered(mut v, owner)
         surface(mut v, w, m.control, m.radius, if warm { p.hover } else { p.rest }, p.press)
-        if live { hit(mut v, name, m.radius, move msg) } else {
+        if live { hit(mut v, if spec.copied { "Copied" } else { name }, m.radius, move msg) } else {
             let _ = move msg
             raw_col(mut v, "off", ui.Box { h: .Fill }) { mut v => raw_describe(mut v, ui.DISABLED, name) }
         }
@@ -100,7 +102,7 @@ priv fn press_box<Msg>(mut v: Page<Msg>, key: str, name: str, icon: Option<Icon>
                 raw_row(mut v, "lead", ui.Box { w: .Fixed(if shown == "" { m.icon } else { icon_w }), h: .Fill, align: .Center }) { mut v =>
                     if icon is .Some(mark) && busy < 1.0 {
                         let out = raw_style(mut v, ui.Style { opacity: ui.clamp01(1.0 - busy * 1.6) })
-                        raw_row(mut v, "still", ui.Box { w: .Fixed(m.icon), h: .Fill, align: .Center, style: out }) { mut v => draw_icon(mut v, "icon", mark, m.icon, if stops && spec.kind is .Secondary | .Ghost { look.danger_text() } else { shade }) }
+                        raw_row(mut v, "still", ui.Box { w: .Fixed(m.icon), h: .Fill, align: .Center, style: out }) { mut v => if mark is .Copy { copy_mark(mut v, spec.copied, m.icon, look, .Some(shade)) } else { draw_icon(mut v, "icon", mark, m.icon, if stops && spec.kind is .Secondary | .Ghost { look.danger_text() } else { shade }) } }
                     }
                 }
             }

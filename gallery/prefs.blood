@@ -218,6 +218,8 @@ fn pref_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
                 "Note" => ichor.Item { label: "Ichor", note: "Not reached since 14:02", tone: .Some(.Warning), icon: .Some(.Server) }
                 "Off" => ichor.Item { label: "Ichor", note: "Not on this plan", icon: .Some(.Server), off: true }
                 "Long" => ichor.Item { label: "A name that goes on for longer than the row it stands in has room for", note: "And a line under it that does the same thing", icon: .Some(.Server) }
+                "Ticked" => ichor.Item { label: "Ichor", icon: .Some(.Server), end: "3 tools", tick: .Some(.On) }
+                "Mixed" => ichor.Item { label: "Ichor", icon: .Some(.Server), end: "3 tools", tick: .Some(.Mixed) }
                 _ => ichor.Item { label: "Ichor", icon: .Some(.Server), end: "3 tools" }
             }
             let acts: Vec<ichor.ItemAct> = if k == "Note" { [ichor.ItemAct { label: "Try again" }] } else { [] }

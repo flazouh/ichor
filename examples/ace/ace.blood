@@ -1,0 +1,52 @@
+namespace ace
+
+struct State { at: u64 = 0, selected: Option<u64> = .None }
+
+@derive(Eq)
+enum Msg { Go(u64), Choose(u64), Finish }
+
+impl ichor.App<Msg> for State {
+    fn windows(_s: State) -> Vec<ichor.Window> {
+        [ichor.Window { title: "Set up Ace", kind: .Small { w: 640.0, h: 580.0 }, glass: true, sky: .Dawn }]
+    }
+    fn draw(s: State, mut v: ichor.Page<Msg>) {
+        let first = s.at == 0
+        let page = ichor.SetupPage {
+            steps: [ichor.SetupStep { name: "Welcome", done: !first }, ichor.SetupStep { name: "Accounts" }],
+            at: s.at, slim: true,
+            picture: .Some(if first { .Conversation } else { .Providers }),
+            title: if first { "Welcome to Ace" } else { "Choose an account" },
+            detail: if first { "Start with a question or open a project to work on it with Ace." } else { "Pick a provider for your first conversation. You can add more in Settings." }
+        }
+        ichor.page_card(mut v, "first", .Bare) { mut v =>
+            ichor.setup_page(mut v, "setup", page, { i => .Go(i) }, { mut v =>
+                if !first { ichor.button(mut v, "back", "Back", .None, ichor.ButtonSpec { kind: .Ghost }, .Go(0)) }
+                ichor.button(mut v, "next", if first { "Continue" } else { "Finish preview" }, .None, ichor.ButtonSpec { kind: .Primary }, if first { .Go(1) } else { .Finish })
+            }) { mut v =>
+                if !first { ichor.radio_group(mut v, "accounts", ["ChatGPT", "Claude", "OpenRouter"], s.selected, { i => .Choose(i) }) }
+            }
+        }
+    }
+    fn on(mut s: State, msg: Msg, mut cmds: ichor.Cmds<Msg>) {
+        match msg {
+            .Go(i) => s.at = i
+            .Choose(i) => s.selected = .Some(i)
+            .Finish => cmds.quit()
+        }
+    }
+    fn writings(mut _s: State, _each: |mut ichor.Writing| -> ()) {}
+}
+
+pub fn main() -> u8 { provide { ui.WindowHost, ichor.System } { ichor.run<State, Msg>("Set up Ace", State {}) } }
+
+test "Ace welcome continues to accounts and goes back" {
+    let r = ichor.Rig.new<State, Msg>(State {}, 640.0, 580.0)
+    r.settle()
+    let setup = ichor.page_card_body(ichor.root().child("first")).child("setup")
+    r.click(setup.child("acts").child("next").child("hit"))
+    assert r.app.state.at == 1
+    r.click(setup.child("acts").child("back").child("hit"))
+    assert r.app.state.at == 0
+    r.click(ichor.setup_bar_id(setup, 1))
+    assert r.app.state.at == 1
+}

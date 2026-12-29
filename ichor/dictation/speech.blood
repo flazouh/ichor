@@ -149,9 +149,10 @@ priv fn draw_found<Msg>(mut v: Page<Msg>, key: str, s: str, find: str, ink: ui.C
     }
 }
 
-/// Something dictated: the words as they were put in, and as they were heard.
+/// Something dictated: the words as they were put in, and as they were heard. `icon` is the path of the
+/// app they went to, for its own icon, or "" when it is not on this machine.
 @derive(Eq)
-pub struct Spoken { app: str, day: str, time: str, words: str, raw: str, seconds: u64 }
+pub struct Spoken { app: str, icon: str = "", day: str, time: str, words: str, raw: str, seconds: u64 }
 
 /// How a [[dictations]] list stands: which entry is open, which are ticked, and its player.
 @derive(Eq)
@@ -209,7 +210,7 @@ pub fn dictations<Msg>(mut v: Page<Msg>, key: str, list: [Spoken], rows: [u64], 
         let day = ""
         for i in rows {
             let s: view Spoken = list[i]
-            if s.day != day { day = s.day.clone(); raw_col(mut v, "day-${i}", ui.Box { pad: ui.Insets.xy(MD, 0.0) }) { mut v => small_head(mut v, "h", s.day, "", look) } }
+            if s.day != day { day = s.day.clone(); group_head(mut v, "day-${i}", s.day) }
             raw_col_ix(mut v, i, ui.Box {}) { mut v => past_row(mut v, s, i, p, width, look, send) }
         }
     }
@@ -223,33 +224,50 @@ priv fn past_locked<Msg>(mut v: Page<Msg>, look: Look, move msg: Msg) {
     }
 }
 
+/// A line of what was said, and one of where and when.
+priv const PAST_H: f32 = 44.0
+/// The icon of the app, which has some room of its own in its picture.
+priv const PAST_APP: f32 = 24.0
+/// The room its three tools take.
+priv const PAST_TOOLS: f32 = 96.0
+
 priv fn past_row<Msg>(mut v: Page<Msg>, s: Spoken, i: u64, p: Past, width: f32, look: Look, send: |PastEvent| -> Msg) {
     let open = p.open == .Some(i)
     let ticked = has(p.ticked, i)
-    raw_stack(mut v, "head", ui.Box { h: .Fixed(LINE_H) }) { mut v =>
-        let warm = raw_hover_within(mut v, raw_scope_id(v))
-        let tools = warm || open
-        press_line(mut v, "row", s.words, LINE_H, open || ticked, 0.0, send(.Open { i })) { mut v, _warm =>
-            raw_spacer(mut v, "tick", .Fixed(XL), .Fill)
-            raw_row(mut v, "at", ui.Box { w: .Fixed(34.0), align: .Center }) { mut v => draw_text(mut v, "t", s.time, .Caption, .Normal, look.muted(), look) }
-            cut_line(mut v, "t", if open { s.app } else { s.words }, .Body, if open { .Semibold } else { .Normal }, look.ink(), width - XL - 72.0 - if tools { 96.0 } else { 110.0 }, look)
-            raw_space(mut v)
-            if !tools { draw_text(mut v, "app", s.app, .Caption, .Normal, look.muted(), look) }
-        }
-        raw_row(mut v, "box", ui.Box { w: .Fixed(XL + MD), h: .Fill, align: .Center, pad: ui.Insets { left: SM, ..ui.Insets.zero() } }) { mut v => raw_col(mut v, "c", ui.Box { w: .Fixed(XXL) }) { mut v => checkbox(mut v, "b", "", if ticked { .On } else { .Off }, send(.Tick { i })) } }
-        if tools {
-            raw_row(mut v, "end", ui.Box { h: .Fill, gap: XXS, align: .Center, justify: .End, pad: ui.Insets { right: XS, ..ui.Insets.zero() } }) { mut v =>
-                tap(mut v, "copy", "Copy", .Copy, look.ink(), send(.Copy { i, raw: false }))
-                tap(mut v, "again", "Insert again", .Undo, look.ink(), send(.Again { i }))
-                tap(mut v, "delete", "Delete", .Delete, look.ink(), send(.Delete { i }))
+    raw_stack(mut v, "head", ui.Box { h: .Fixed(PAST_H) }) { mut v =>
+        // The tools are always there, and take on ink under the pointer.
+        let ink = if raw_hover_within(mut v, raw_scope_id(v)) || open { look.ink() } else { look.muted() }
+        press_line(mut v, "row", s.words, PAST_H, open || ticked, 0.0, send(.Open { i })) { mut v, _warm =>
+            raw_spacer(mut v, "tick", .Fixed(PAST_APP), .Fill)
+            raw_col(mut v, "words", ui.Box { w: .Hug }) { mut v =>
+                cut_line(mut v, "t", s.words, .Body, .Normal, look.ink(), width - PAST_APP - MD * 3.0 - PAST_TOOLS, look)
+                draw_text(mut v, "at", "${s.app} \u{b7} ${s.time}", .Caption, .Normal, look.muted(), look)
             }
+        }
+        // The app it went to, and in its place the box once the pointer is here or something is ticked.
+        let boxed = ticked || p.ticked.len() > 0 || raw_hover_within(mut v, raw_scope_id(v))
+        raw_row(mut v, "box", ui.Box { w: .Fixed(MD + PAST_APP), h: .Fill, align: .Center, pad: ui.Insets { left: MD, ..ui.Insets.zero() } }) { mut v =>
+            raw_stack(mut v, "b", ui.Box.fixed(PAST_APP, PAST_APP)) { mut v =>
+                hit(mut v, "Select", R_SM, send(.Tick { i }))
+                raw_describe_switch(mut v, ticked)
+                let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+                raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    raw_decorative(mut v)
+                    if boxed { tick_box(mut v, if ticked { .On } else { .Off }, warm, look) } else { draw_app(mut v, "app", s.icon, PAST_APP, look) }
+                }
+            }
+        }
+        raw_row(mut v, "end", ui.Box { h: .Fill, gap: XXS, align: .Center, justify: .End, pad: ui.Insets { right: XS, ..ui.Insets.zero() } }) { mut v =>
+            tap(mut v, "copy", "Copy", .Copy, ink, send(.Copy { i, raw: false }))
+            tap(mut v, "again", "Insert again", .Redo, ink, send(.Again { i }))
+            tap(mut v, "delete", "Delete", .Delete, ink, send(.Delete { i }))
         }
     }
     feel(mut v)
     if !open { return }
-    let room = width - XL - MD * 3.0
+    let room = width - PAST_APP - MD * 3.0
     let half = (room - XL) * 0.5
-    raw_col(mut v, "body", ui.Box { gap: MD, pad: ui.Insets { left: XL + MD * 2.0, top: SM, right: MD, bottom: MD } }) { mut v =>
+    raw_col(mut v, "body", ui.Box { gap: MD, pad: ui.Insets { left: PAST_APP + MD * 2.0, top: SM, right: MD, bottom: MD } }) { mut v =>
         raw_row(mut v, "both", ui.Box { gap: XL }) { mut v =>
             raw_col(mut v, "clean", ui.Box { w: .Fixed(half) }) { mut v => small_head(mut v, "h", "Put in", "", look); draw_lines(mut v, "t", s.words, .Body, look.ink(), half, look) }
             raw_col(mut v, "raw", ui.Box { w: .Fixed(half) }) { mut v => small_head(mut v, "h", "Heard", "", look); draw_lines(mut v, "t", s.raw, .Body, look.muted(), half, look) }
@@ -263,5 +281,5 @@ priv fn past_row<Msg>(mut v: Page<Msg>, s: Spoken, i: u64, p: Past, width: f32, 
 
 /// Entry `i` of [[dictations]], its box, and the tools at its end: "copy", "again" or "delete".
 pub fn past_id(id: Id, i: u64) -> Id { id.index(i).child("head").child("row").child("hit") }
-pub fn past_tick(id: Id, i: u64) -> Id { id.index(i).child("head").child("box").child("c").child("b").child("hit") }
+pub fn past_tick(id: Id, i: u64) -> Id { id.index(i).child("head").child("box").child("b").child("hit") }
 pub fn past_tool(id: Id, i: u64, tool: str) -> Id { id.index(i).child("head").child("end").child(tool).child("hit") }

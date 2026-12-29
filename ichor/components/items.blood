@@ -14,16 +14,24 @@ pub struct Item {
     hue: Option<Hue> = .None
     /// A badge in place of the icon.
     mark: Option<Project> = .None
+    /// A short state at the end, with a dot of its hue.
+    badge: str = ""
+    badge_hue: Hue = .Gray
     /// Muted words at the end, with a mark of their own.
     end: str = ""
     end_tone: Option<Tone> = .None
     /// It cannot be used now.
     off: bool = false
+    /// A box before it, for a list to pick from. The whole row turns it, so it takes [[ItemSpec]]'s `opens`.
+    tick: Option<Tick> = .None
 }
 
 /// A thing to do with an [[Item]]. The `main` one is the reason the reader came.
 @derive(Eq)
-pub struct ItemAct { label: str, icon: Option<Icon> = .None, main: bool = false, quiet: bool = false, off: bool = false }
+pub struct ItemAct { label: str, icon: Option<Icon> = .None, main: bool = false, quiet: bool = false, off: bool = false
+    /// Only its icon, muted until the pointer is on the row: what each row of a long list can do.
+    tool: bool = false
+}
 
 @derive(Copy, Eq)
 pub enum ItemEvent { Open, Act { i: u64 }, More }
@@ -35,6 +43,7 @@ pub struct ItemSpec { opens: bool = false, on: bool = false, more: bool = false 
 
 priv fn button_w<Msg>(mut v: Page<Msg>, a: ItemAct, look: Look) -> f32 {
     let m = look.metrics()
+    if a.tool { return m.control }
     m.pad_x * 2.0 + words_w(mut v, a.label, .Body, .Semibold, look) + if a.icon is .Some(_) { m.icon + m.gap } else { 0.0 }
 }
 
@@ -55,13 +64,18 @@ priv fn next_said<Msg>(mut says: Vec<Msg>) -> Option<Msg> { try { .Some(says.pop
 priv fn draw_item<Msg>(mut v: Page<Msg>, key: str, it: Item, acts: [ItemAct], spec: ItemSpec, mut says: Vec<Msg>) {
     let look = v.look
     let width = v.room
-    let h: f32 = if it.note != "" { 44.0 } else { 36.0 }
+    // Under a finger a row is taller, and one that opens says so, as nothing lights up before the press.
+    let hand = look.touch
+    let arrow = hand && spec.opens && acts.len() == 0 && it.tick is .None
+    let h: f32 = (if it.note != "" { 44.0 } else { 36.0 }) + if hand { XS } else { 0.0 }
     let end: f32 = MD
     if it.end != "" { end += words_w(mut v, it.end, .Caption, .Normal, look) + MD + if it.end_tone is .Some(_) { XL + XXS } else { 0.0 } }
     for a in acts { end += button_w(mut v, a, look) + SM }
     if spec.more { end += LINE_H + SM }
-    let badge = if it.mark is .Some(_) || it.icon is .Some(_) { 24.0 + MD } else { 0.0 }
-    let room = width - end - badge - MD
+    if it.badge != "" { end += words_w(mut v, it.badge, .Caption, .Normal, look) + MD * 2.0 + SM * 3.0 }
+    if arrow { end += ICON_SM + SM }
+    let side = if it.mark is .Some(_) || it.icon is .Some(_) { 24.0 + MD } else { 0.0 } + if it.tick is .Some(_) { MARK + MD } else { 0.0 }
+    let room = width - end - side - MD
     let ink = if it.off { look.muted() } else { look.ink() }
     raw_stack(mut v, key, ui.Box { h: .Fixed(h) }) { mut v =>
         let warm = spec.opens && !it.off && raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
@@ -70,11 +84,13 @@ priv fn draw_item<Msg>(mut v: Page<Msg>, key: str, it: Item, acts: [ItemAct], sp
         raw_decorative(mut v)
         if next_said(mut says) is .Some(msg) && spec.opens && !it.off {
             hit(mut v, it.label, R_MD, move msg)
-            raw_describe(mut v, if spec.on { ui.SELECTABLE | ui.SELECTED } else { 0 }, if it.note != "" { it.note.clone() } else { it.end.clone() })
+            if it.tick is .Some(t) { raw_describe_switch(mut v, t is .On); if t is .Mixed { raw_describe(mut v, 0, "mixed") } }
+            else { raw_describe(mut v, if spec.on { ui.SELECTABLE | ui.SELECTED } else { 0 }, if it.note != "" { it.note.clone() } else { it.end.clone() }) }
         }
         raw_row(mut v, "face", ui.Box { h: .Fill, gap: MD, align: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
             if spec.opens { raw_decorative(mut v) }
-            if it.mark is .Some(p) { draw_project(mut v, "mark", p, .Md, look) } else if it.icon is .Some(icon) { icon_cell(mut v, "icon", icon, ICON_LG, 24.0, if it.off { look.muted() } else { look.hued(it.hue, look.ink()) }) }
+            if it.tick is .Some(t) { tick_box(mut v, t, warm, look) }
+            if it.mark is .Some(p) { raw_row(mut v, "place", ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(24.0, 24.0) }) { mut v => draw_project(mut v, "mark", p, .Lg, look) } } else if it.icon is .Some(icon) { icon_cell(mut v, "icon", icon, ICON_LG, 24.0, if it.off { look.muted() } else { look.hued(it.hue, look.ink()) }) }
             raw_col(mut v, "words", ui.Box { w: .Hug }) { mut v =>
                 raw_row(mut v, "top", ui.Box { w: .Hug, gap: SM, align: .Center }) { mut v =>
                     let word = if it.word == "" { 0.0 } else { words_w(mut v, it.word, .Caption, .Normal, look) + SM }
@@ -97,11 +113,15 @@ priv fn draw_item<Msg>(mut v: Page<Msg>, key: str, it: Item, acts: [ItemAct], sp
                     draw_text(mut v, "t", it.end, .Caption, .Normal, look.muted(), look)
                 }
             }
+            if it.badge != "" { badge(mut v, "state", it.badge, .Dot, it.badge_hue) }
             for i in 0..acts.len() {
                 let a: view ItemAct = acts[i]
-                if next_said(mut says) is .Some(msg) { button(mut v, "act-${i}", a.label, a.icon, ButtonSpec { kind: if a.main { .Primary } else if a.quiet { .Ghost } else { .Secondary }, disabled: a.off }, move msg) }
+                if a.tool {
+                    if next_said(mut says) is .Some(msg) { icon_button(mut v, "act-${i}", a.label, a.icon ?? .More, ButtonSpec { kind: .Ghost, disabled: a.off }, move msg) }
+                } else if next_said(mut says) is .Some(msg) { button(mut v, "act-${i}", a.label, a.icon, ButtonSpec { kind: if a.main { .Primary } else if a.quiet { .Ghost } else { .Secondary }, disabled: a.off }, move msg) }
             }
             if next_said(mut says) is .Some(msg) && spec.more { icon_button(mut v, "more", "More on ${it.label}", .More, ButtonSpec { kind: .Ghost }, move msg) }
+            if arrow { raw_decorative(mut v); draw_icon(mut v, "arrow", .ChevronRight, ICON_SM, look.muted()) }
         }
     }
 }

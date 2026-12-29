@@ -1,0 +1,7 @@
+Package {
+    name: "ace"
+    version: "0.4.0"
+    entry: "ace.main"
+    ffi: Ffi { symbols: [] }
+    deps: [Dep { name: "ichor", allow_ffi: true }]
+}

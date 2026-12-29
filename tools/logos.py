@@ -14,48 +14,62 @@ import icons, languages
 HERE = pathlib.Path(__file__).parent
 # The name in code, the name people read, and what else people call it.
 LOGOS = [line.split("|") for line in """
+AceVault|Ace Vault
 Airtable|Airtable
 Anthropic|Anthropic|claude
+Apple|Apple
 Asana|Asana
 Atlassian|Atlassian|jira confluence
+Bitwarden|Bitwarden
 Box|Box
 Canva|Canva
+Chrome|Google Chrome|chrome
 Cloudflare|Cloudflare
 Context7|Context7
 Cursor|Cursor
+Dashlane|Dashlane
 DeepSeek|DeepSeek
+Doppler|Doppler
 Exa|Exa
 Figma|Figma
+Firefox|Firefox
 Gemini|Gemini
 GitHub|GitHub
 Gmail|Gmail
+Google|Google
 GoogleCalendar|Google Calendar
 GoogleDrive|Google Drive
 Granola|Granola
 Grok|Grok|xai
 HubSpot|HubSpot
 HuggingFace|Hugging Face
+Infisical|Infisical
 Intercom|Intercom
 Kimi|Kimi|moonshot
+LastPass|LastPass
 Linear|Linear
 Monday|monday.com|monday
 Neon|Neon
 Netlify|Netlify
 Notion|Notion
+OnePassword|1Password
 OpenAi|OpenAI|chatgpt codex
+OpenBao|OpenBao
 OpenRouter|OpenRouter
 Postgres|PostgreSQL|postgres
 PostHog|PostHog
+ProtonPass|Proton Pass
 Sentry|Sentry
 Slack|Slack
 Square|Square
 Stripe|Stripe
 Supabase|Supabase
+Vault|HashiCorp Vault
 Vercel|Vercel
 Webflow|Webflow
 Zapier|Zapier
 """.strip().splitlines()]
-FILES = {"GoogleCalendar": "google-calendar", "GoogleDrive": "google-drive", "HuggingFace": "hugging-face"}
+FILES = {"AceVault": "ace-vault", "OnePassword": "1password", "ProtonPass": "proton-pass", "GoogleCalendar": "google-calendar", "GoogleDrive": "google-drive", "HuggingFace": "hugging-face"}
 # A colour that a project draws differently in a dark window: the file has the one for a light window.
 DARK = {("Netlify", "014847"): "FFFFFF", ("PostHog", "000000"): "FFFFFF"}
 # What shows through the cuts of a logo that has a tile of its own: a colour in a box of the square of 24.
@@ -83,6 +97,7 @@ def matrix(text):
         if name == "translate": t = (1, 0, 0, 1, v[0], v[1])
         elif name == "scale": t = (v[0], 0, 0, v[-1], 0, 0)
         elif name == "rotate": c, s = math.cos(math.radians(v[0])), math.sin(math.radians(v[0])); t = (c, s, -s, c, 0, 0)
+        elif name == "matrix": t = tuple(v)
         else: raise SystemExit(f"unknown transform {name}")
         a, b, c, d, e, f = m
         m = (a * t[0] + c * t[1], b * t[0] + d * t[1], a * t[2] + c * t[3], b * t[2] + d * t[3], a * t[4] + c * t[5] + e, b * t[4] + d * t[5] + f)

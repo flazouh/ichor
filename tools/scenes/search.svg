@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120">
+<g data-move="slide 9 9 .05"><path d="M95 77l19 19" stroke="blue" stroke-width="11" data-deep="3"/></g>
+<path d="M105 54A33 33 0 0 1 39 54A33 33 0 0 1 105 54ZM95 54A23 23 0 0 1 49 54A23 23 0 0 1 95 54Z" fill="mid" fill-rule="evenodd" data-deep="3.5"/>
+<path d="M57.5 51a15 15 0 0 1 11-11.5" stroke="body" stroke-width="5"/>
+</svg>

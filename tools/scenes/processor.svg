@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120">
+<ellipse cx="80" cy="107" rx="46" ry="4" fill="ground"/>
+<rect x="53" y="16" width="6" height="84" rx="3" fill="firm" data-deep="2"/>
+<rect x="65" y="16" width="6" height="84" rx="3" fill="firm" data-deep="2"/>
+<rect x="77" y="16" width="6" height="84" rx="3" fill="firm" data-deep="2"/>
+<rect x="89" y="16" width="6" height="84" rx="3" fill="firm" data-deep="2"/>
+<rect x="101" y="16" width="6" height="84" rx="3" fill="firm" data-deep="2"/>
+<rect x="37" y="31" width="86" height="6" rx="3" fill="firm" data-deep="2"/>
+<rect x="37" y="43" width="86" height="6" rx="3" fill="firm" data-deep="2"/>
+<rect x="37" y="55" width="86" height="6" rx="3" fill="firm" data-deep="2"/>
+<rect x="37" y="67" width="86" height="6" rx="3" fill="firm" data-deep="2"/>
+<rect x="37" y="79" width="86" height="6" rx="3" fill="firm" data-deep="2"/>
+<g data-move="pop 80 58 .8 5 0">
+  <rect x="44" y="21" width="72" height="70" rx="14" fill="body" data-deep="5"/>
+  <rect x="50" y="27" width="60" height="58" rx="10" fill="bodyshade"/>
+  <rect x="52" y="29" width="56" height="54" rx="9" fill="mid" data-deep="2"/>
+</g>
+<g data-move="pop 62 56 .1 0 0.240">
+  <rect x="59.5" y="50.5" width="5" height="11" rx="2.5" fill="blue"/>
+  <g data-move="flash 0.00 1.15">
+  <rect x="59.5" y="50.5" width="5" height="11" rx="2.5" fill="white"/>
+</g>
+</g>
+<g data-move="pop 71 56 .1 0 0.305">
+  <rect x="68.5" y="44.0" width="5" height="24" rx="2.5" fill="blue"/>
+  <g data-move="flash 0.09 1.15">
+  <rect x="68.5" y="44.0" width="5" height="24" rx="2.5" fill="white"/>
+</g>
+</g>
+<g data-move="pop 80 56 .1 0 0.370">
+  <rect x="77.5" y="38.0" width="5" height="36" rx="2.5" fill="blue"/>
+  <g data-move="flash 0.18 1.15">
+  <rect x="77.5" y="38.0" width="5" height="36" rx="2.5" fill="white"/>
+</g>
+</g>
+<g data-move="pop 89 56 .1 0 0.435">
+  <rect x="86.5" y="46.5" width="5" height="19" rx="2.5" fill="blue"/>
+  <g data-move="flash 0.27 1.15">
+  <rect x="86.5" y="46.5" width="5" height="19" rx="2.5" fill="white"/>
+</g>
+</g>
+<g data-move="pop 98 56 .1 0 0.500">
+  <rect x="95.5" y="51.0" width="5" height="10" rx="2.5" fill="blue"/>
+  <g data-move="flash 0.36 1.15">
+  <rect x="95.5" y="51.0" width="5" height="10" rx="2.5" fill="white"/>
+</g>
+</g>
+</svg>

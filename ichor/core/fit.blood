@@ -1,0 +1,52 @@
+/// What opens beside something stays inside the window.
+namespace ichor
+
+/// How near to an edge of the window it may come.
+priv const FIT_EDGE: f32 = SM
+
+/// The place something opened in is `of`. The run loop looks at it once, right after it was first
+/// drawn and still faint: `at` is where its right edge has to stand, from the left of what opened it, or 0
+/// when it may stay, and `by` whether it goes over what opened it instead of under.
+priv fn fit_id(of: ui.Id) -> ui.Id { of.child("ichor-fit") }
+
+/// Where the right edge of what opens from here stands, or 0 when it starts at the left as it likes.
+priv fn fit_end<Msg>(v: Page<Msg>) -> f32 { if raw_memo(v, fit_id(raw_scope_id(v).child("drop"))) is .Some(m) { m.at } else { 0.0 } }
+
+/// The side it opens on, which is the other one when the window ends too soon under it.
+priv fn fit_side<Msg>(v: Page<Msg>, side: Side) -> Side {
+    if side is .Bottom && raw_memo(v, fit_id(raw_scope_id(v).child("drop"))) is .Some(m) && m.by > 0.0 { .Top } else { side }
+}
+
+/// How far a part from `x`, `w` wide, moves to be in a window `room` wide. The left edge wins.
+priv fn fit_shift(x: f32, w: f32, room: f32) -> f32 {
+    let by = std.num.min<f32>(room - FIT_EDGE - x - w, 0.0)
+    if x + by < FIT_EDGE { std.num.max<f32>(FIT_EDGE - x, by) } else { by }
+}
+
+/// Finds a place for all that has just opened, and forgets what has closed. True when one has to move.
+priv fn fit<Msg>(mut notes: Vec<Memo>, mut seen: Vec<ui.Id>, w: ui.Scene<Msg>) -> bool {
+    let d: view ui.engine.Decl = w.slab.v.decl
+    let size = w.vp()
+    let now: Vec<ui.Id> = []
+    let again = false
+    for i in 1..d.len() {
+        let drop = d.id[d.parent[i].to_u64()]
+        if d.id[i] != drop.child("float") || d.parent[d.parent[i].to_u64()] == ui.NO_NODE { continue }
+        if drop != d.id[d.parent[d.parent[i].to_u64()].to_u64()].child("drop") { continue }
+        now.push(drop)
+        let known = false
+        for s in seen { if s == drop { known = true } }
+        if known { continue }
+        let (at, from) = (w.rect_of(d.id[i]) ?? ui.Rect.zero(), w.rect_of(drop) ?? ui.Rect.zero())
+        let by = fit_shift(at.x, at.w, size.w)
+        let over = at.y > from.y && at.y + at.h > size.h - XS && from.y - at.h - FIT_EDGE * 2.0 > 0.0
+        if by != 0.0 || over { keep(mut notes, Memo { id: fit_id(drop), at: if by != 0.0 { at.x + at.w + by - from.x } else { 0.0 }, by: if over { 1.0 } else { 0.0 } }); again = true }
+    }
+    for s in seen {
+        let open = false
+        for n in now { if n == s { open = true } }
+        if !open { keep(mut notes, Memo { id: fit_id(s), on: false }) }
+    }
+    seen = move now
+    again
+}

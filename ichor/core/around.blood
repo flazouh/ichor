@@ -1,0 +1,152 @@
+/// What the system draws itself around the page of a phone, and what the hand feels. The page says what is there, and
+/// [[Phone]] tells the system.
+namespace ichor
+
+/// The bars of the system around a page, and the question before a deed. See [[App.around]].
+pub struct Around<Msg> {
+    /// The places at the foot, and the one that is open. With none there are no bars, and only the question.
+    tabs: Vec<AroundTab<Msg>>
+    chosen: u64 = 0
+    /// The pages from the place down to the one that is shown, each by a key of its own. A longer list slides a page in,
+    /// and a shorter one slides it out. A finger from the edge goes back by one.
+    trail: Vec<str> = []
+    title: str
+    /// What goes back by one page.
+    back: Msg
+    /// What can be done with the page, at the end of its bar.
+    acts: Vec<AroundAct<Msg>> = []
+    asks: Option<AroundAsk<Msg>> = .None
+}
+
+/// `glyph` is the name of one of the system's own symbols.
+pub struct AroundTab<Msg> { label: str, glyph: str, count: u64 = 0, go: Msg }
+
+/// With no `glyph` the words stand in the bar. `main` is what the page is for.
+pub struct AroundAct<Msg> { label: str, glyph: str = "", main: bool = false, off: bool = false, go: Msg }
+
+/// What is asked once more, over everything. A `grave` one cannot be taken back.
+pub struct AroundAsk<Msg> { title: str, detail: str, act: str, grave: bool = true, yes: Msg, no: Msg }
+
+/// What the hand feels, and the ear hears with it, by what happened. The switches, tabs and choices of a page do it by themselves.
+@derive(Copy, Eq, Show)
+pub enum Feel {
+    /// One of several was chosen.
+    Select
+    Success, Warning, Error
+    /// Someone waits at the door.
+    Knock
+    Unlock, Lock
+    /// Something new is made and open: a wheel that runs, then the yes. See [[Unlocking.First]].
+    Ready
+    /// One of many goes in, and all of them are in. See [[Gathering]].
+    Enter, Settled
+    /// A yes that lets something happen, on the clock of [[approval]], and a no.
+    Allow, Refuse
+    Copy
+    /// What was hidden comes out, and goes back.
+    Show, Hide
+    /// Something is made up by chance.
+    Shuffle
+    /// Something falls away, and comes back.
+    Drop, Lift
+}
+
+/// One moment of a [[Feel]]: when it starts, how hard and how sharp it is, and how long it hums. 0 is a tap.
+@derive(Copy, Eq)
+pub struct Beat { at_ms: u32, hard: f32, sharp: f32, lasts_ms: u32 = 0 }
+
+/// When the wheel of [[Unlocking.First]] passes a mark, in ms: evenly along its way, so close together in the middle.
+priv const WHEEL_TICKS: [u32; 14] = [173, 252, 316, 373, 426, 476, 526, 574, 624, 674, 727, 784, 848, 927]
+
+/// What the ear hears. The tick is the system's own on a phone, the one of its wheels.
+@derive(Copy, Eq, Show)
+pub enum Cue { Tick, Chime, Note }
+
+/// The name of its file in the resources of the app, from `sounds` of this package.
+pub fn Cue.file(s: Cue) -> str { match s { .Tick => "tick", .Chime => "chime", .Note => "note" } }
+
+/// What the ear hears with it, and when in ms. The system may be told to keep quiet: a phone by its switch, a Mac in its settings.
+pub fn Feel.sounds(f: Feel) -> Vec<(Cue, u32)> {
+    match f {
+        .Unlock => [(.Tick, 0), (.Tick, 80), (.Note, 410)],
+        .Ready => {
+            let all: Vec<(Cue, u32)> = [(.Tick, at) for at in WHEEL_TICKS]
+            all.push((.Chime, 1390))
+            all
+        },
+        .Enter => [(.Tick, 0)],
+        .Settled => [(.Chime, 50)],
+        .Allow => [(.Tick, 0), (.Tick, 330), (.Note, 670)],
+        _ => [],
+    }
+}
+
+/// Empty for what the system has a feel of its own for.
+pub fn Feel.beats(f: Feel) -> Vec<Beat> {
+    match f {
+        .Select | .Success | .Warning | .Error => [],
+        .Knock => [Beat { at_ms: 0, hard: 0.6, sharp: 0.2 }, Beat { at_ms: 150, hard: 0.8, sharp: 0.25 }],
+        // Two marks of the wheel, and the check with its two notes.
+        .Unlock => [Beat { at_ms: 0, hard: 0.45, sharp: 0.9 }, Beat { at_ms: 80, hard: 0.5, sharp: 0.9 }, Beat { at_ms: 410, hard: 0.5, sharp: 0.4 }, Beat { at_ms: 540, hard: 0.95, sharp: 0.5 }],
+        .Ready => {
+            let all: Vec<Beat> = [Beat { at_ms: at, hard: 0.4, sharp: 0.9 } for at in WHEEL_TICKS]
+            all.push(Beat { at_ms: 1390, hard: 0.55, sharp: 0.4 })
+            all.push(Beat { at_ms: 1520, hard: 1.0, sharp: 0.5 })
+            all
+        },
+        .Enter => [Beat { at_ms: 0, hard: 0.4, sharp: 0.9 }],
+        .Settled => [Beat { at_ms: 50, hard: 0.55, sharp: 0.4 }, Beat { at_ms: 180, hard: 1.0, sharp: 0.5 }],
+        .Lock => [Beat { at_ms: 0, hard: 0.35, sharp: 0.15, lasts_ms: 90 }, Beat { at_ms: 100, hard: 1.0, sharp: 0.35 }],
+        .Allow => [Beat { at_ms: 0, hard: 0.45, sharp: 0.9 }, Beat { at_ms: 330, hard: 0.5, sharp: 0.9 }, Beat { at_ms: 670, hard: 0.55, sharp: 0.4 }, Beat { at_ms: 800, hard: 1.0, sharp: 0.5 }],
+        .Refuse => [Beat { at_ms: 0, hard: 1.0, sharp: 0.1 }, Beat { at_ms: 130, hard: 0.7, sharp: 0.05 }],
+        .Copy => [Beat { at_ms: 0, hard: 0.45, sharp: 1.0 }, Beat { at_ms: 55, hard: 0.7, sharp: 1.0 }],
+        .Show => [Beat { at_ms: 0, hard: 0.25, sharp: 0.6 }, Beat { at_ms: 40, hard: 0.4, sharp: 0.75 }, Beat { at_ms: 80, hard: 0.6, sharp: 0.9 }],
+        .Hide => [Beat { at_ms: 0, hard: 0.5, sharp: 0.5 }, Beat { at_ms: 50, hard: 0.25, sharp: 0.3 }],
+        // A wheel that runs out.
+        .Shuffle => {
+            let all: Vec<Beat> = []
+            let at = 0u32
+            for i in 0u32..9u32 {
+                all.push(Beat { at_ms: at, hard: 0.3 + i.to_f32() * 0.07, sharp: 0.8 })
+                at += 24 + i * 8
+            }
+            all
+        },
+        .Drop => [Beat { at_ms: 0, hard: 0.9, sharp: 0.3 }, Beat { at_ms: 40, hard: 0.55, sharp: 0.05, lasts_ms: 120 }, Beat { at_ms: 160, hard: 0.25, sharp: 0.0, lasts_ms: 140 }],
+        .Lift => [Beat { at_ms: 0, hard: 0.25, sharp: 0.05, lasts_ms: 120 }, Beat { at_ms: 120, hard: 0.5, sharp: 0.2, lasts_ms: 80 }, Beat { at_ms: 210, hard: 0.9, sharp: 0.6 }],
+    }
+}
+
+/// What someone did with the bars or answered.
+@derive(Copy, Eq, Show)
+pub enum AroundDid { Tab { at: u64 }, Back, Act { at: u64 }, Yes, No }
+
+/// What that means to the app. None when it is not there any more.
+fn Around.says<Msg: std.Clone>(a: Around<Msg>, did: AroundDid) -> Option<Msg> {
+    match did {
+        .Tab { at } => if at < a.tabs.len() { .Some(a.tabs[at].go.clone()) } else { .None },
+        .Back => if a.trail.len() > 1 { .Some(a.back.clone()) } else { .None },
+        .Act { at } => if at < a.acts.len() && !a.acts[at].off { .Some(a.acts[at].go.clone()) } else { .None },
+        .Yes => if a.asks is .Some(q) { .Some(q.yes.clone()) } else { .None },
+        .No => if a.asks is .Some(q) { .Some(q.no.clone()) } else { .None },
+    }
+}
+
+/// The same for the system, as JSON.
+fn Around.told<Msg>(a: Around<Msg>, ground: ui.Color) -> str {
+    let tabs = std.text.join(["{\"label\":${std.json.encode<str>(each.label)},\"glyph\":${std.json.encode<str>(each.glyph)},\"count\":${each.count}}" for each in a.tabs], ",")
+    let acts = std.text.join(["{\"label\":${std.json.encode<str>(each.label)},\"glyph\":${std.json.encode<str>(each.glyph)},\"main\":${each.main},\"off\":${each.off}}" for each in a.acts], ",")
+    let trail = std.text.join([std.json.encode<str>(each) for each in a.trail], ",")
+    let asks = if a.asks is .Some(it) { "{\"title\":${std.json.encode<str>(it.title)},\"detail\":${std.json.encode<str>(it.detail)},\"act\":${std.json.encode<str>(it.act)},\"grave\":${it.grave}}" } else { "null" }
+    "{\"tabs\":[$tabs],\"chosen\":${a.chosen},\"trail\":[$trail],\"title\":${std.json.encode<str>(a.title)},\"acts\":[$acts],\"asks\":$asks,\"ground\":[${ground.r},${ground.g},${ground.b}]}"
+}
+
+priv fn told_feels(all: [Feel]) -> str {
+    let each_in: Vec<str> = []
+    for f in all {
+        let beats = std.text.join(["{\"at\":${b.at_ms},\"hard\":${b.hard},\"sharp\":${b.sharp},\"lasts\":${b.lasts_ms}}" for b in f.beats()], ",")
+        let sounds = std.text.join(["{\"name\":\"${one.0.file()}\",\"at\":${one.1}}" for one in f.sounds()], ",")
+        each_in.push("{\"name\":\"${f}\",\"beats\":[$beats],\"sounds\":[$sounds]}")
+    }
+    std.text.join(each_in, ",")
+}

@@ -496,8 +496,11 @@ priv fn side_row<Msg>(mut v: Page<Msg>, items: [SideItem], i: u64, chosen: u64, 
     if holds(items, i) { raw_on_key(mut v, if wide { .Left } else { .Right }, ui.Mods {}, pick(i)) }
     raw_row(mut v, "face", ui.Box { h: .Fill, gap: m.gap, align: .Center, pad: ui.Insets { left: m.row_pad + it.level.to_f32() * (m.icon + m.gap), right: m.row_pad, ..ui.Insets.zero() } }) { mut v =>
         raw_decorative(mut v)
-        if it.icon is .Some(mark) { draw_icon(mut v, "icon", mark, m.icon, look.hued(it.hue, if on || lit { look.ink() } else { look.muted() })) }
-        steady_label(mut v, it.label, on, look)
+        if it.icon is .Some(mark) {
+            let ink = look.hued(it.hue, navigation_ink(look.mode, on, lit))
+            draw_icon(mut v, "icon", mark, m.icon, ink)
+        }
+        steady_label(mut v, it.label, on, lit, look)
         raw_space(mut v)
         if it.combo != "" {
             let caps = raw_style(mut v, ui.Style { opacity: if lit { 1.0 } else { 0.0 }, transition: .Curve(FAST.enter) })

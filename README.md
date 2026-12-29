@@ -1,6 +1,6 @@
 # Ichor
 
-A design system for native desktop apps written in [Blood](https://blood-lang.org/). It has 221 parts,
+A design system for native desktop apps written in [Blood](https://blood-lang.org/). It has 229 parts,
 from a button to a whole app, one look in dark and light, and a public surface that an app cannot
 drift from: a colour, a size or a spring of your own does not compile.
 

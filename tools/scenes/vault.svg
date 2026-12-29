@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120">
+<ellipse cx="80" cy="107" rx="50" ry="4.5" fill="ground"/>
+<rect x="48" y="90" width="14" height="13" rx="5" fill="firm" data-deep="3"/>
+<rect x="98" y="90" width="14" height="13" rx="5" fill="firm" data-deep="3"/>
+<rect x="36" y="18" width="88" height="75" rx="17" fill="body" data-deep="5"/>
+<rect x="33" y="36" width="7" height="12.5" rx="3.5" fill="firm" data-deep="2.5"/>
+<rect x="33" y="65" width="7" height="12.5" rx="3.5" fill="firm" data-deep="2.5"/>
+<rect x="42" y="24" width="76" height="66" rx="12" fill="bodyshade"/>
+<rect x="44" y="26" width="72" height="62" rx="10.500" fill="body" data-deep="1"/>
+<circle cx="50.5" cy="33" r="2" fill="firm" data-cast="0.9 body"/>
+<circle cx="109.5" cy="33" r="2" fill="firm" data-cast="0.9 body"/>
+<circle cx="50.5" cy="81" r="2" fill="firm" data-cast="0.9 body"/>
+<circle cx="109.5" cy="81" r="2" fill="firm" data-cast="0.9 body"/>
+<circle cx="80" cy="56.500" r="24.500" fill="mid" data-deep="2" data-cast="2.5 body"/>
+<path d="M85.11 35.59L86.27 35.90L85.7 38.03L84.55 37.72ZM90.48 37.65L91.52 38.25L90.42 40.15L89.38 39.55ZM95.13 41.02L95.98 41.87L94.42 43.42L93.58 42.58ZM98.75 45.48L99.35 46.52L97.45 47.62L96.85 46.58ZM101.1 50.73L101.41 51.89L99.28 52.45L98.97 51.30ZM101.41 62.11L101.1 63.27L98.97 62.70L99.28 61.55ZM99.35 67.48L98.75 68.52L96.85 67.42L97.45 66.38ZM95.98 72.13L95.13 72.98L93.58 71.42L94.42 70.58ZM91.52 75.75L90.48 76.35L89.38 74.45L90.42 73.85ZM86.27 78.10L85.11 78.41L84.55 76.28L85.7 75.97ZM74.89 78.41L73.73 78.10L74.3 75.97L75.45 76.28ZM69.52 76.35L68.48 75.75L69.58 73.85L70.62 74.45ZM64.87 72.98L64.02 72.13L65.58 70.58L66.42 71.42ZM61.25 68.52L60.65 67.48L62.55 66.38L63.15 67.42ZM58.9 63.27L58.59 62.11L60.72 61.55L61.03 62.70ZM58.59 51.89L58.9 50.73L61.03 51.30L60.72 52.45ZM60.65 46.52L61.25 45.48L63.15 46.58L62.55 47.62ZM64.02 41.87L64.87 41.02L66.42 42.58L65.58 43.42ZM68.48 38.25L69.52 37.65L70.62 39.55L69.58 40.15ZM73.73 35.90L74.89 35.59L75.45 37.72L74.3 38.03Z" fill="firm"/>
+<path d="M79.3 35.00L80.7 35.00L80.7 38.40L79.3 38.40ZM102 56.30L102 57.70L98.6 57.70L98.6 56.30ZM80.7 79.00L79.3 79.00L79.3 75.60L80.7 75.60ZM58 57.70L58 56.30L61.4 56.30L61.4 57.70Z" fill="firm"/>
+<g data-move="turn 80 59.5 -120 .1"><path d="M80 45V74M65.5 59.500H94.5" stroke="midshade" stroke-width="5"/></g>
+<g data-move="turn 80 57 -120 .1"><path d="M80 42.500V71.500M65.5 57H94.5" stroke="white" stroke-width="5"/></g>
+<circle cx="80" cy="56" r="8.500" fill="blue" data-deep="2" data-cast="1.5 mid"/>
+</svg>

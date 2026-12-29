@@ -1,0 +1,101 @@
+namespace ichor
+
+/// Centre a filled Ichor glyph in the same coordinate system as the safe.
+fn Pen.glyph<Msg>(p: Pen, mut v: Page<Msg>, icon: Icon, x: f32, y: f32, width: f32, ink: ui.Color) {
+    let at = Pen.at(p, x - width * 0.5, y - width * 0.5)
+    icon_shape(mut v, ICON_STARTS, ICON_CORNERS, ICON_FACES, icon.ix(), width * p.k * p.size, ink, at.0, at.1)
+}
+
+fn Pen.solid<Msg>(p: Pen, mut v: Page<Msg>, x: f32, y: f32, w: f32, h: f32, r: f32, ink: ui.Color) {
+    Pen.frame(p, mut v, x, y, w, h, r, ink, ink)
+}
+
+priv fn sketch<Msg>(mut v: Page<Msg>, p: Pen, scene: Picture, t: f32) {
+    let (cream, copper, face) = illustration_inks(v.look.mode)
+    let d = 6.0 * (1.0 - bounds(t, 1.55))
+    match scene {
+        .Account => {
+            Pen.solid(p, mut v, 0.0, 0.0, 32.0, 22.0, 9.0, cream)
+            Pen.glyph(p, mut v, .User, -13.0, 0.0, 27.0, face)
+            Pen.line(p, mut v, (6.0, -4.0+d), (21.0, -4.0+d), 3.6, face)
+            Pen.line(p, mut v, (6.0, 4.0+d), (15.0, 4.0+d), 3.6, face)
+            Pen.solid(p, mut v, 0.0, -22.0, 8.0, 3.0, 3.0, copper)
+        }
+        .Apart => {
+            Pen.glyph(p, mut v, .Phone, -22.0+d*0.45, 0.0, 45.0, cream)
+            Pen.glyph(p, mut v, .Phone, 22.0-d*0.45, 0.0, 45.0, copper)
+            Pen.line(p, mut v, (-2.5, 7.0), (2.5, -7.0), 2.8, cream)
+        }
+        .Bin => {
+            Pen.solid(p, mut v, 0.0, 6.0, 20.0, 20.0, 8.0, cream)
+            Pen.solid(p, mut v, 0.0, -21.0-d, 25.0, 3.0, 3.0, copper)
+            Pen.solid(p, mut v, 0.0, -25.0-d, 8.0, 3.0, 3.0, copper)
+            for x in [-6.0f32, 6.0f32] { Pen.line(p, mut v, (x,-4.0), (x,15.0), 3.5, face) }
+        }
+        .Chip => {
+            for n in [-12.0f32, 0.0f32, 12.0f32] {
+                Pen.line(p, mut v, (n,-28.0), (n,28.0), 4.5, copper)
+                Pen.line(p, mut v, (-28.0,n), (28.0,n), 4.5, copper)
+            }
+            Pen.solid(p, mut v, 0.0, 0.0, 22.0, 22.0, 8.0, cream)
+            Pen.solid(p, mut v, 0.0, 0.0, 14.0, 14.0, 5.0, face)
+            Pen.band(p, mut v, -6.0, -6.0+d, 0.0, 2.8, 1.0, copper)
+        }
+        .Diary => {
+            Pen.solid(p, mut v, 2.0, 0.0, 23.0, 28.0, 8.0, cream)
+            Pen.solid(p, mut v, 12.0, -23.0-d, 4.0, 10.0, 2.0, copper)
+            for y in [-16.0f32, -5.0f32, 6.0f32, 17.0f32] { Pen.line(p, mut v, (-25.0,y), (-15.0,y), 4.0, copper) }
+            Pen.line(p, mut v, (-6.0,-6.0), (14.0,-6.0), 3.4, face)
+            Pen.line(p, mut v, (-6.0,3.0), (6.0,3.0), 3.4, face)
+        }
+        .Empty => {
+            Pen.glyph(p, mut v, .Inbox, 0.0, 4.0, 66.0, cream)
+            Pen.glyph(p, mut v, .Magic, 0.0, -29.0-d, 20.0, copper)
+        }
+        .Locked => {
+            Pen.glyph(p, mut v, .Lock, 0.0, 0.0, 66.0, cream)
+            Pen.band(p, mut v, 19.0+d, 17.0, 0.0, 15.0, 1.0, face)
+            Pen.glyph(p, mut v, .Key, 19.0+d, 17.0, 24.0, copper)
+        }
+        .Machine => {
+            Pen.solid(p, mut v, 0.0, -4.0, 30.0, 22.0, 9.0, cream)
+            Pen.solid(p, mut v, 0.0, -4.0, 25.0, 17.0, 5.0, face)
+            Pen.line(p, mut v, (-13.0,-10.0), (-6.0,-4.0), 3.5, copper)
+            Pen.line(p, mut v, (-6.0,-4.0), (-13.0,2.0), 3.5, copper)
+            Pen.line(p, mut v, (1.0-d,2.0), (12.0-d,2.0), 3.5, copper)
+            Pen.solid(p, mut v, 0.0, 22.0, 35.0, 3.0, 3.0, cream)
+            Pen.line(p, mut v, (-6.0,19.0), (6.0,19.0), 2.6, face)
+        }
+        .Moving => {
+            Pen.solid(p, mut v, -9.0, -5.0, 20.0, 23.0, 8.0, copper)
+            Pen.frame(p, mut v, 0.0, 5.0, 20.0, 23.0, 8.0, face, cream)
+            Pen.glyph(p, mut v, .ArrowRight, 0.0-d, 5.0, 29.0, face)
+        }
+        .Pair => {
+            Pen.glyph(p, mut v, .User, -16.0, 4.0, 35.0, cream)
+            Pen.glyph(p, mut v, .User, 16.0, 4.0, 35.0, cream)
+            Pen.glyph(p, mut v, .Heart, 0.0, -20.0-d, 17.0, copper)
+        }
+        .Paper => {
+            Pen.glyph(p, mut v, .Document, -3.0, 0.0, 64.0, cream)
+            Pen.band(p, mut v, 19.0+d, 17.0, 0.0, 15.0, 1.0, face)
+            Pen.glyph(p, mut v, .Key, 19.0+d, 17.0, 24.0, copper)
+        }
+        .Rest => {
+            Pen.glyph(p, mut v, .Moon, -3.0, 2.0, 61.0, cream)
+            Pen.glyph(p, mut v, .Magic, 15.0, -16.0-d, 24.0, copper)
+        }
+        .Safe => {
+            Pen.glyph(p, mut v, .Shield, 0.0, 0.0, 66.0, cream)
+            Pen.band(p, mut v, 0.0, -1.0+d, 0.0, 15.0, 1.0, face)
+            Pen.glyph(p, mut v, .Check, 0.0, -1.0+d, 24.0, Hue.Green.mark(v.look))
+        }
+        .Search => {
+            Pen.line(p, mut v, (8.0,8.0), (24.0,24.0), 9.0, copper)
+            Pen.band(p, mut v, -6.0, -6.0, 0.0, 23.0, 1.0, cream)
+            Pen.band(p, mut v, -6.0, -6.0, 0.0, 16.0, 1.0, face)
+            Pen.glyph(p, mut v, .Magic, -7.0+d, -7.0, 17.0, copper)
+        }
+        .Vault | .Microphone | .Processor | .Shortcut | .Transcript | .Conversation | .Providers => {}
+    }
+}

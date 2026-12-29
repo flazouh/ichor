@@ -64,15 +64,13 @@ priv fn draw_prose<Msg>(mut v: Page<Msg>, key: str, s: str, role: Role, color: u
 
 /// The label at both weights in one place, crossfading. The box is as wide as the semibold
 /// one, so selecting a row never moves its neighbours.
-priv fn steady_label<Msg>(mut v: Page<Msg>, s: str, on: bool, look: Look) {
+priv fn steady_label<Msg>(mut v: Page<Msg>, s: str, on: bool, warm: bool, look: Look) {
     let strong = look.font(.Body, .Semibold)
     let w = std.f32.ceil(raw_measure_text(mut v, s, strong)) + 1.0
     raw_stack(mut v, "label", ui.Box { w: .Fixed(w) }) { mut v =>
         let rest = raw_style(mut v, ui.Style {
             font: look.font(.Body, .Normal)
-            color: .Some(look.muted())
-            hover_color: .Some(look.ink())
-            inherit_hover: true
+            color: .Some(if warm { look.ink() } else { look.muted() })
             opacity: if on { 0.0 } else { 1.0 }
             transition: .Curve(FAST.enter)
         })
@@ -127,10 +125,14 @@ pub enum Side { Bottom, Top, Left, Right }
 /// [[end_beside]].
 priv fn open_beside<Msg>(mut v: Page<Msg>, side: Side, w: f32, h: f32, gap: f32, come: ui.Style) -> ui.Group {
     let none = ui.Insets.zero()
+    // Pinned at its right end, or started at the left. The place itself is never wide: a width would
+    // push what is next to the trigger, so the pin is an inset of nothing.
+    let end = fit_end(v)
+    let align: ui.Align = if end > 0.0 { .End } else { .Start }
     let style = raw_style(mut v, come)
     match side {
-        .Bottom => raw_open_col(mut v, "drop", ui.Box { style, w: .Fixed(0.0), pad: ui.Insets { top: h + gap, ..none } })
-        .Top => raw_open_col(mut v, "drop", ui.Box { style, w: .Fixed(0.0), h: .Fixed(0.0), gap, justify: .End })
+        .Bottom => raw_open_col(mut v, "drop", ui.Box { style, w: .Fixed(0.0), align, pad: ui.Insets { top: h + gap, left: end, ..none } })
+        .Top => raw_open_col(mut v, "drop", ui.Box { style, w: .Fixed(0.0), h: .Fixed(0.0), gap, align, justify: .End, pad: ui.Insets { left: end, ..none } })
         .Right => raw_open_row(mut v, "drop", ui.Box { style, w: .Fixed(0.0), h: .Fixed(h), align: .Center, pad: ui.Insets { left: w + gap, ..none } })
         .Left => raw_open_row(mut v, "drop", ui.Box { style, w: .Fixed(0.0), h: .Fixed(h), gap, align: .Center, justify: .End })
     }
@@ -193,20 +195,22 @@ priv fn run_part<Msg>(mut v: Page<Msg>, ix: u64, y: f32, h: f32, top: f32, foot:
 }
 
 /// The surface of a button under its [[hit]]. Pressed, it gives up exactly one point a side at any
-/// width, where a scale would warp a wide one. Call it in the stack that holds the hit area.
+/// width, where a scale would warp a wide one. Call it in the stack that holds the hit area, which is
+/// the one it answers to.
 priv fn surface<Msg>(mut v: Page<Msg>, w: f32, h: f32, radius: f32, rest: ui.Color, press: ui.Color) {
     if v.pose == .Some(.Press) {
         let st = raw_style(mut v, ui.Style { bg: .Some(press), radius })
         raw_col(mut v, "full", ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(w, h) }) { mut v => raw_decorative(mut v); raw_rect(mut v, "r", ui.Box { style: st, ..ui.Box.fixed(w - 2.0, h - 2.0) }) }
         return
     }
-    let full = raw_style(mut v, ui.Style { bg: .Some(rest), radius, pressed_opacity: .Some(0.0), inherit_hover: true, transition: .Curve(FAST.enter) })
-    let held = raw_style(mut v, ui.Style { opacity: 0.0, pressed_opacity: .Some(1.0), inherit_hover: true, transition: .Curve(FAST.enter) })
+    let down = raw_is_pressed(v, raw_scope_id(v).child("hit"))
+    let full = raw_style(mut v, ui.Style { bg: .Some(rest), radius, opacity: if down { 0.0 } else { 1.0 }, transition: .Curve(FAST.enter) })
+    let held = raw_style(mut v, ui.Style { opacity: if down { 1.0 } else { 0.0 }, transition: .Curve(FAST.enter) })
     let small = raw_style(mut v, ui.Style { bg: .Some(press), radius })
     raw_rect(mut v, "full", ui.Box { w: .Fixed(w), h: .Fixed(h), style: full })
     raw_decorative(mut v)
     // A stack puts what is smaller than itself in its top left corner, so the point is given here.
-    raw_col(mut v, "held", ui.Box { style: held, pad: ui.Insets.all(1.0), ..ui.Box.fixed(w, h) }) { mut v =>
+    raw_col(mut v, "pressed", ui.Box { style: held, pad: ui.Insets.all(1.0), ..ui.Box.fixed(w, h) }) { mut v =>
         raw_decorative(mut v)
         raw_rect(mut v, "r", ui.Box { h: .Fill, style: small })
     }

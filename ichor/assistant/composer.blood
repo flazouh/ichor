@@ -130,8 +130,8 @@ pub enum Dictation {
 @derive(Copy, Eq, Show)
 pub enum DictationEvent { Start, Cancel, Stop, Retry, Settings }
 
-/// How many bars of sound it shows, the newest on the right.
-priv const BARS: u64 = 16
+/// How long the line of the voice is.
+priv const WAVE_W: f32 = 64.0
 
 fn Dictation.said(d: Dictation) -> str {
     match d {
@@ -151,7 +151,7 @@ fn Dictation.acts(d: Dictation) -> Option<(str, Icon, DictationEvent)> {
 fn Dictation.place(d: Dictation) -> u64 { match d { .Ready => 0, .Preparing { .. } => 1, .Listening => 2, .Transcribing => 3, .Failed => 4, .Blocked => 5, .Inserted => 6 } }
 
 /// Speaking in place of typing. One control that widens to say where it is: a microphone, a ring
-/// while the model loads, bars that follow the voice, and what came of it. `levels` are the last
+/// while the model loads, a line that sways with the voice, and what came of it. `levels` are the last
 /// loudnesses from 0 to 1, oldest first; send yourself one about every 50 ms. After `.Inserted`
 /// go back to `.Ready` in a second or so.
 pub fn dictation<Msg>(mut v: Page<Msg>, key: str, at: Dictation, levels: [f32], act: |DictationEvent| -> Msg) {
@@ -159,9 +159,8 @@ pub fn dictation<Msg>(mut v: Page<Msg>, key: str, at: Dictation, levels: [f32], 
     let said = at.said()
     let end = at.acts()
     let h: f32 = 28.0
-    let bars = BARS.to_f32() * XS
     let words = if said == "" { 0.0 } else { text_w(mut v, said, look.font(.Caption, .Normal)) }
-    let w = match at { .Ready => h, .Listening => MD + bars + XS + h, _ => MD + ICON_MD + SM + words + if end is .Some(_) { XS + h } else { LG } }
+    let w = match at { .Ready => h, .Listening => MD + WAVE_W + XS + h, _ => MD + ICON_MD + SM + words + if end is .Some(_) { XS + h } else { LG } }
     let now = raw_spring(mut v, "${key}-w", w, MODERATE)
     let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Fill)), radius: R_SM, clip_children: true })
     raw_stack(mut v, key, ui.Box { style: st, ..ui.Box.fixed(std.num.max<f32>(now, h), h) }) { mut v =>
@@ -171,7 +170,7 @@ pub fn dictation<Msg>(mut v: Page<Msg>, key: str, at: Dictation, levels: [f32], 
             match at {
                 .Ready => {}
                 .Preparing { share } => draw_ring(mut v, "ring", .Some(ui.clamp01(share)), ICON_MD, Hue.Blue.mark(look), look)
-                .Listening => draw_trail(mut v, "bars", levels, BARS, XL, look)
+                .Listening => draw_voice(mut v, "wave", levels, WAVE_W, false, look)
                 .Transcribing => tone_mark(mut v, "mark", .Working, ICON_MD, look)
                 .Failed | .Blocked => tone_mark(mut v, "mark", .Warning, ICON_MD, look)
                 .Inserted => tone_mark(mut v, "mark", .Done, ICON_MD, look)

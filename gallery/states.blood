@@ -43,6 +43,7 @@ fn state(p: Part, k: str, mut v: ichor.Page<Msg>) {
         .Some(22) => voice_state(p, k, mut v)
         .Some(23) => small_state(p, k, mut v)
         .Some(24) => start_state(p, k, mut v)
+        .Some(25) => page_state(p, k, mut v)
         _ => {}
     }
 }
@@ -326,7 +327,7 @@ fn feedback_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
         }
         .Tip => ichor.tip(mut v, "f", ichor.TipSpec { title: "Try the command menu", detail: "Most of what you opened today is one search away.", mark: .Some(.Magic), action: "Open it", sky: k == "On the sky" }, .Nothing, .Nothing)
         .Skeleton => ichor.skeleton(mut v, "wait", if k == "One line" { 1 } else { 5 })
-        .Empty => ichor.empty_state(mut v, "none", .Inbox, "No tasks yet", "What you plan shows here.") { mut v => if k == "With a way on" { ichor.button(mut v, "new", "New task", .Some(.Add), ichor.ButtonSpec {}, .Nothing) } }
+        .Empty => if k == "A whole page" { ichor.empty_page(mut v, "none", .Empty, "No keys yet", "What your agents may ask for stands here.") { mut v => ichor.button(mut v, "new", "Add a key", .Some(.Add), ichor.ButtonSpec { kind: .Primary }, .Nothing) } } else { ichor.empty_state(mut v, "none", .Inbox, "No tasks yet", "What you plan shows here.") { mut v => if k == "With a way on" { ichor.button(mut v, "new", "New task", .Some(.Add), ichor.ButtonSpec {}, .Nothing) } } }
         .Progress => ichor.progress(mut v, "f", "Uploading 8 files", share, if k == "Small" { .Small } else if k == "Large" { .Large } else { .Medium })
         .Ring => ichor.progress_ring(mut v, "f", "Uploading", share)
         _ => ichor.tone(mut v, "f", match k { "Working" => .Working, "Done" => .Done, "Warning" => .Warning, "Error" => .Error, _ => .Stopped }, k)

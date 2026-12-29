@@ -1,15 +1,16 @@
 /// What stands over other apps while the reader speaks to them, and what the menu bar says.
 namespace ichor
 
-/// The shapes of an [[overlay]]. `Notch` hangs from the top edge of the screen, round the camera, and
-/// `Caret` stands at the place the words go.
+/// The shapes of an [[overlay]]. `Notch` hangs under the camera, `Right` stands upright at the edge of
+/// the screen, and `Caret` stands at the place the words go. None of them shows what is said: the words
+/// come in where they are written.
 @derive(Copy, Eq, Show)
-pub enum OverlayStyle { Notch, Line, Card, Caret }
+pub enum OverlayStyle { Notch, Line, Right, Caret }
 
-pub const OVERLAYS: [OverlayStyle; 4] = [.Notch, .Line, .Card, .Caret]
+pub const OVERLAYS: [OverlayStyle; 4] = [.Notch, .Line, .Right, .Caret]
 
 /// Where its window stands.
-pub fn OverlayStyle.perch(s: OverlayStyle) -> Perch { if s is .Notch { .Top } else { .Foot } }
+pub fn OverlayStyle.perch(s: OverlayStyle) -> Perch { match s { .Notch => .Top, .Right => .Right, _ => .Foot } }
 
 @derive(Eq)
 pub enum Speaking {
@@ -25,27 +26,26 @@ pub enum Speaking {
     KeyTaken { by: str }
 }
 
-/// What an [[overlay]] shows. Without a `caret` to stand at, `.Caret` is drawn as a line.
+/// How long the line of the voice is.
+priv const WAVE_LONG: f32 = 56.0
+
+/// What an [[overlay]] shows.
 @derive(Eq)
 pub struct Overlay {
     style: OverlayStyle = .Line
     at: Speaking = .Listening
-    words: str = ""
     levels: Vec<f32> = []
     language: str = ""
     /// Other apps are silent meanwhile.
     muted: bool = false
     /// It listens while the key is held, so it can be told to go on without it.
     held: bool = false
-    caret: bool = true
     /// How long it has listened. Only the notch has a place for it.
     seconds: u64 = 0
 }
 
 @derive(Copy, Eq)
 pub enum OverlayEvent { Stop, Cancel, Lock, Settings, GetModel }
-
-pub fn Overlay.shape(o: Overlay) -> OverlayStyle { if o.style is .Caret && !o.caret { .Line } else { o.style } }
 
 fn Speaking.said(s: Speaking) -> (str, Tone) {
     match s {
@@ -61,126 +61,97 @@ fn Speaking.way_out(s: Speaking) -> Option<(str, OverlayEvent)> {
 
 fn Speaking.place(s: Speaking) -> u64 { match s { .Listening => 0, .Finishing => 1, .Inserted => 2, .NothingHeard => 3, .Copied => 4, .Blocked => 5, .NoModel => 6, .KeyTaken { .. } => 7 } }
 
-/// The end of `s` that fits in `width`: the oldest whole words give way to dots.
-priv fn tail_to<Msg>(mut v: Page<Msg>, s: str, font: ui.Font, width: f32) -> str {
-    if text_w(mut v, s, font) <= width { return s.clone() }
-    for i in 0..s.len() { if s.byte(i) == 32u8 && text_w(mut v, "…${s[i + 1..s.len()]}", font) <= width { return "…${s[i + 1..s.len()]}" } }
-    cut_to(mut v, s, font, width)
-}
-
-/// Speaking to any app. It hears, shows the words as they come, and says in a word or two how it
-/// ended. Put it in a window of its own over the others.
+/// Speaking to any app. It says that it hears and offers the ways to end it, and tells in a word or
+/// two how it ended. Put it in a window of its own over the others.
 pub fn overlay<Msg>(mut v: Page<Msg>, key: str, o: Overlay, send: |OverlayEvent| -> Msg) {
-    if o.style is .Notch { notch(mut v, key, o, send); return }
+    if o.style is .Notch && v.housing.w > 0.0 { notch(mut v, key, o, send); return }
     let look = v.look.float()
-    let shape = o.shape()
-    let card = shape is .Card
     let live = o.at is .Listening
-    let font = look.font(.Body, .Normal)
-    let bars: u64 = if shape is .Caret { 6 } else { 14 }
-    let trail = bars.to_f32() * XS
-    let (said, tone) = o.at.said()
+    // While it hears it is only a voice and the ways to end it, and while it finishes only a mark.
+    let bare = live || o.at is .Finishing
+    let upright = o.style is .Right && bare
+    let long: f32 = if o.style is .Caret { 40.0 } else { WAVE_LONG }
+    let (said, _) = o.at.said()
     let does = o.at.way_out()
-    let ends = if live { 24.0 + if o.held { 24.0 + XXS } else { 0.0 } + if card { 24.0 + XXS } else { 0.0 } } else { 0.0 }
-    let notes = if live && !(shape is .Caret) { words_w(mut v, o.language, .Caption, .Normal, look) + if o.muted { ICON_MD + SM } else { 0.0 } + if o.language != "" { SM } else { 0.0 } } else { 0.0 }
-    let most: f32 = match shape { .Line => Span.Lg.pt(), .Card => Span.Lg.pt(), .Caret => Span.Md.pt(), .Notch => Span.Lg.pt() }
-    let edges = SM * 3.0 + MD * 4.0
-    let room = most - trail - ends - notes - edges
-    let line = if live && !card { tail_to(mut v, if o.words == "" { "Listening" } else { o.words }, font, room) } else { "" }
-    let action = if does is .Some(d) { words_w(mut v, d.0, .Body, .Semibold, look) + look.metrics().pad_x * 2.0 + MD } else { 0.0 }
-    // It hugs what it says and widens as the words come. Once they are cut it stays as wide as it goes.
-    let want = if card { most } else if live { edges + trail + if line.starts_with("…") { room } else { text_w(mut v, line, font) } + notes + ends } else { edges - MD + ICON_MD + text_w(mut v, said, font) + action }
+    let ends = 24.0 + if o.held { 24.0 + XXS } else { 0.0 }
+    let notes = words_w(mut v, o.language, .Caption, .Normal, look) + if o.language != "" { MD } else { 0.0 } + if o.muted { ICON_MD + MD } else { 0.0 }
+    let action = if does is .Some(d) { words_w(mut v, d.0, .Body, .Semibold, look) + look.metrics().pad_x * 2.0 + MD * 2.0 } else { 0.0 }
+    let want = if upright { LINE_H + SM * 2.0 } else if live { SM * 3.0 + long + MD + notes + ends } else if bare { LINE_H + SM * 2.0 } else { SM * 4.0 + MD + ICON_MD + words_w(mut v, said, .Body, .Normal, look) + action }
     let w = raw_spring(mut v, "${key}-w", want, MODERATE)
-    raw_stack(mut v, key, ui.Box { w: .Fixed(w), h: .Hug }) { mut v =>
-        mark_touched(mut v, if card { R_LG } else { R_MD })
-        floating(mut v, FloatSpec { width: w, pad: SM, radius: if card { R_LG } else { R_MD }, grow: 1.0 }, look) { mut v =>
-            raw_key(mut v, .Escape, ui.Mods {}, send(.Cancel))
-            if card && (live || o.words != "") { overlay_words(mut v, o, most - SM * 2.0 - MD * 2.0, look) }
-            let come = raw_style(mut v, ui.Style { fade_enter: true, transition: .Curve(FAST.enter), clip_children: true })
-            raw_row_at(mut v, "at", o.at.place(), ui.Box { h: .Fixed(LINE_H), gap: MD, align: .Center, style: come, pad: ui.Insets { left: SM, ..ui.Insets.zero() } }) { mut v =>
-                raw_describe(mut v, 0, if live { "Listening" } else { said })
-                if live {
-                    draw_trail(mut v, "bars", o.levels, bars, XL, look)
-                    // The words keep to the room there is, so what stands after them glides with the edge.
-                    let room = raw_style(mut v, ui.Style { clip_children: true })
-                    raw_row(mut v, "say", ui.Box { h: .Fill, align: .Center, style: room }) { mut v => if !card { draw_text(mut v, "words", line, .Body, .Normal, if o.words == "" { look.muted() } else { look.ink() }, look) } }
-                    if notes > 0.0 {
-                        raw_row(mut v, "notes", ui.Box { w: .Hug, gap: SM, align: .Center }) { mut v =>
-                            if o.muted { draw_icon(mut v, "muted", .Offline, ICON_MD, look.muted()) }
-                            if o.language != "" { draw_text(mut v, "lang", o.language, .Caption, .Normal, look.muted(), look) }
-                        }
-                    }
-                    raw_row(mut v, "ends", ui.Box { w: .Hug, gap: XXS }) { mut v =>
-                        if card { tap(mut v, "cancel", "Cancel", .Close, look.muted(), send(.Cancel)) }
-                        if o.held { tap(mut v, "lock", "Go on without the key", .Lock, look.ink(), send(.Lock)) }
-                        tap(mut v, "stop", "Stop", .Stop, look.danger_text(), send(.Stop))
-                    }
-                } else {
-                    tone_mark(mut v, "mark", tone, ICON_MD, look)
-                    draw_text(mut v, "said", said, .Body, .Normal, look.ink(), look)
-                    raw_space(mut v)
-                    if does is .Some(d) { button(mut v, "act", d.0, .None, ButtonSpec {}, send(d.1)) }
+    // Without a camera it hangs just under the menu bar.
+    let top = if o.style is .Notch { v.housing.h + SM } else { 0.0 }
+    raw_col(mut v, key, ui.Box { w: .Fixed(w), h: .Hug, pad: ui.Insets { top, ..ui.Insets.zero() } }) { mut v =>
+        raw_stack(mut v, "all", ui.Box { h: .Hug }) { mut v =>
+            mark_touched(mut v, R_MD)
+            floating(mut v, FloatSpec { width: w, pad: SM, radius: R_MD, grow: 1.0 }, look) { mut v =>
+                raw_key(mut v, .Escape, ui.Mods {}, send(.Cancel))
+                let come = raw_style(mut v, ui.Style { fade_enter: true, transition: .Curve(FAST.enter), clip_children: true })
+                if upright {
+                    raw_col_at(mut v, "at", o.at.place(), ui.Box { gap: SM, align: .Center, style: come, pad: ui.Insets.xy(0.0, if live { XS } else { XXS }) }) { mut v => overlay_live(mut v, o, long, true, look, send) }
+                    return
+                }
+                raw_row_at(mut v, "at", o.at.place(), ui.Box { h: .Fixed(LINE_H), gap: MD, align: .Center, justify: if bare && !live { .Center } else { .Start }, style: come, pad: ui.Insets { left: if bare && !live { 0.0 } else { SM }, ..ui.Insets.zero() } }) { mut v =>
+                    if bare { overlay_live(mut v, o, long, false, look, send); return }
+                    overlay_end(mut v, o.at, look, send)
                 }
             }
         }
     }
 }
 
-/// The last three lines of what was said, on a card.
-priv fn overlay_words<Msg>(mut v: Page<Msg>, o: Overlay, width: f32, look: Look) {
-    let s = if o.words == "" { "Say something" } else { o.words }
-    let laid = lay_out(mut v, s, look.font(.Body, .Normal), width)
-    let n = laid.lines.len()
-    let from = if n > 3 { laid.lines[n - 3].from } else { 0 }
-    let tall = std.num.max<u64>(std.num.min<u64>(n, 3), 2).to_f32() * line_pt(.Body)
-    raw_col(mut v, "words", ui.Box { h: .Fixed(tall + SM + XS), pad: ui.Insets { left: MD, top: SM, right: MD, bottom: XS } }) { mut v => draw_lines(mut v, "t", s[from..s.len()], .Body, if o.words == "" { look.muted() } else { look.ink() }, width, look) }
+/// What it shows until it has ended, for a row or for an upright column.
+priv fn overlay_live<Msg>(mut v: Page<Msg>, o: Overlay, long: f32, upright: bool, look: Look, send: |OverlayEvent| -> Msg) {
+    let (said, tone) = o.at.said()
+    if !(o.at is .Listening) { raw_describe(mut v, 0, said); tone_mark(mut v, "mark", tone, ICON_MD, look); return }
+    raw_describe(mut v, 0, "Listening")
+    draw_voice(mut v, "wave", o.levels, long, upright, look)
+    if o.muted { draw_icon(mut v, "muted", .Offline, ICON_MD, look.muted()) }
+    if upright { raw_col(mut v, "ends", ui.Box { gap: XXS, align: .Center }) { mut v => overlay_ends(mut v, o, look, send) }; return }
+    if o.language != "" { draw_text(mut v, "lang", o.language, .Caption, .Normal, look.muted(), look) }
+    raw_row(mut v, "ends", ui.Box { w: .Hug, gap: XXS }) { mut v => overlay_ends(mut v, o, look, send) }
 }
 
-/// The room beside the camera, for the voice on the left and the time with Stop on the right.
-priv const NOTCH_WING: f32 = 88.0
+priv fn overlay_ends<Msg>(mut v: Page<Msg>, o: Overlay, look: Look, send: |OverlayEvent| -> Msg) {
+    if o.held { tap(mut v, "lock", "Go on without the key", .Lock, look.ink(), send(.Lock)) }
+    tap(mut v, "stop", "Stop", .Stop, look.danger_text(), send(.Stop))
+}
 
-/// Black as the housing round the camera, so that the two are one shape. It grows down once there
-/// are words, or a trouble with a way out.
+/// Black as the housing round the camera and as wide, so that the camera seems to grow down: all of
+/// it hangs under the camera, and the menu bar beside that stays free. Only a trouble with a way out
+/// makes it wider, and that is under the menu bar too.
 priv fn notch<Msg>(mut v: Page<Msg>, key: str, o: Overlay, send: |OverlayEvent| -> Msg) {
     // The housing is dark in every theme, and what stands on it too.
     let look = Look.new(.Dark)
-    let (camera, strip) = (v.housing.w, std.num.max<f32>(v.housing.h, LINE_H + XS))
+    let camera = v.housing.w
     let live = o.at is .Listening
-    let font = look.font(.Body, .Normal)
+    let bare = live || o.at is .Finishing
     let (said, tone) = o.at.said()
     let does = o.at.way_out()
-    let least = camera + NOTCH_WING * 2.0
-    let most = std.num.max<f32>(least, Span.Lg.pt())
-    let room = most - LG * 2.0
-    let line = if live { tail_to(mut v, o.words, font, room) } else { "" }
-    let wants = if live { text_w(mut v, line, font) } else { ICON_MD + SM + text_w(mut v, said, font) + if does is .Some(d) { words_w(mut v, d.0, .Body, .Semibold, look) + look.metrics().pad_x * 2.0 + LG } else { 0.0 } }
-    // Without a camera in the way, how it ended goes in the strip itself.
-    let ended = !live && !(o.at is .Finishing)
-    let below = if live { o.words != "" } else { ended && camera > 0.0 }
-    let w = raw_spring(mut v, "${key}-w", if below || ended { std.num.min<f32>(std.num.max<f32>(least, wants + LG * 2.0), most) } else { least }, MODERATE)
-    let h = raw_spring(mut v, "${key}-h", strip + if below { LINE_H + SM } else { 0.0 }, MODERATE)
-    let shape = raw_style(mut v, ui.Style { bg: .Some(HOUSING), radii: .Some(ui.CornerRadii { br: R_LG, bl: R_LG }), clip_children: true })
-    raw_stack(mut v, key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: shape }) { mut v =>
-        mark_touched(mut v, 0.0)
-        raw_describe(mut v, 0, if live { "Listening" } else { said })
-        raw_key(mut v, .Escape, ui.Mods {}, send(.Cancel))
-        raw_with(mut v, look) { mut v =>
-            raw_col(mut v, "all", ui.Box {}) { mut v =>
-                raw_row(mut v, "strip", ui.Box { h: .Fixed(strip), align: .Center, pad: ui.Insets.xy(LG, 0.0) }) { mut v =>
-                    if ended && !below { notch_end(mut v, o.at, look, send) }
-                    if !ended { draw_trail(mut v, "bars", if live { o.levels } else { Vec<f32>.new() }, 14, LG, look) }
-                    if !ended { raw_space(mut v) }
-                    if live {
-                        raw_row(mut v, "ends", ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v =>
-                            draw_text(mut v, "time", playtime(o.seconds), .Caption, .Normal, look.muted(), look)
-                            tap(mut v, "stop", "Stop", .Stop, look.danger_text(), send(.Stop))
-                        }
-                    } else if o.at is .Finishing { tone_mark(mut v, "mark", tone, ICON_MD, look) }
-                }
-                if below {
+    let action = if does is .Some(d) { words_w(mut v, d.0, .Body, .Semibold, look) + look.metrics().pad_x * 2.0 + MD * 2.0 } else { 0.0 }
+    let wants = if bare { camera } else { LG * 2.0 + MD + ICON_MD + words_w(mut v, said, .Body, .Normal, look) + action }
+    let w = raw_spring(mut v, "${key}-w", std.num.max<f32>(camera, wants), MODERATE)
+    let round = if w > camera + R_LG { R_LG } else { 0.0 }
+    let house = raw_style(mut v, ui.Style { bg: .Some(HOUSING) })
+    let body = raw_style(mut v, ui.Style { bg: .Some(HOUSING), radii: .Some(ui.CornerRadii { tl: round, tr: round, br: R_LG, bl: R_LG }), clip_children: true })
+    raw_stack(mut v, key, ui.Box { w: .Fixed(w), h: .Hug }) { mut v =>
+        // It goes on behind the body, so that no light comes through where the two meet.
+        raw_col(mut v, "top", ui.Box { align: .Center }) { mut v => raw_rect(mut v, "house", ui.Box { style: house, ..ui.Box.fixed(camera, v.housing.h + R_LG) }) }
+        raw_col(mut v, "under", ui.Box { h: .Hug, pad: ui.Insets { top: v.housing.h, ..ui.Insets.zero() } }) { mut v =>
+            raw_stack(mut v, "all", ui.Box { h: .Fixed(LINE_H + SM * 2.0), style: body }) { mut v =>
+                mark_touched(mut v, R_LG)
+                raw_key(mut v, .Escape, ui.Mods {}, send(.Cancel))
+                raw_with(mut v, look) { mut v =>
                     let come = raw_style(mut v, ui.Style { fade_enter: true, transition: .Curve(FAST.enter) })
-                    raw_row_at(mut v, "at", o.at.place(), ui.Box { h: .Fixed(LINE_H), gap: SM, align: .Center, justify: if live { .Center } else { .Start }, style: come, pad: ui.Insets.xy(LG, 0.0) }) { mut v =>
-                        if live { draw_text(mut v, "words", line, .Body, .Normal, look.ink(), look) } else { notch_end(mut v, o.at, look, send) }
+                    raw_row_at(mut v, "at", o.at.place(), ui.Box { h: .Fill, gap: MD, align: .Center, justify: if live { .Start } else { .Center }, style: come, pad: ui.Insets { left: LG, right: if live { SM } else { LG }, ..ui.Insets.zero() } }) { mut v =>
+                        raw_describe(mut v, 0, if live { "Listening" } else { said })
+                        if !bare { overlay_end(mut v, o.at, look, send); return }
+                        if !live { tone_mark(mut v, "mark", tone, ICON_MD, look); return }
+                        draw_voice(mut v, "wave", o.levels, WAVE_LONG, false, look)
+                        raw_space(mut v)
+                        raw_row(mut v, "ends", ui.Box { w: .Hug, gap: XXS, align: .Center }) { mut v =>
+                            draw_text(mut v, "time", playtime(o.seconds), .Caption, .Normal, look.muted(), look)
+                            overlay_ends(mut v, o, look, send)
+                        }
                     }
                 }
             }
@@ -189,29 +160,87 @@ priv fn notch<Msg>(mut v: Page<Msg>, key: str, o: Overlay, send: |OverlayEvent| 
 }
 
 /// How it ended, and the way out.
-priv fn notch_end<Msg>(mut v: Page<Msg>, at: Speaking, look: Look, send: |OverlayEvent| -> Msg) {
+priv fn overlay_end<Msg>(mut v: Page<Msg>, at: Speaking, look: Look, send: |OverlayEvent| -> Msg) {
     let (said, tone) = at.said()
-    raw_row_at(mut v, "end", at.place(), ui.Box { gap: SM, align: .Center }) { mut v =>
-        tone_mark(mut v, "mark", tone, ICON_MD, look)
-        draw_text(mut v, "said", said, .Body, .Normal, look.ink(), look)
-        raw_space(mut v)
-        if at.way_out() is .Some(d) { button(mut v, "act", d.0, .None, ButtonSpec {}, send(d.1)) }
+    raw_describe(mut v, 0, said)
+    tone_mark(mut v, "mark", tone, ICON_MD, look)
+    draw_text(mut v, "said", said, .Body, .Normal, look.ink(), look)
+    if at.way_out() is .Some(d) { raw_space(mut v); button(mut v, "act", d.0, .None, ButtonSpec {}, send(d.1)) }
+}
+
+/// Stop, on the notch and on every other shape.
+pub fn notch_stop(id: Id) -> Id { id.child("under").child("all").child("at").index(0).child("ends").child("stop").child("hit") }
+pub fn overlay_stop(id: Id) -> Id { id.child("all").child("float").child("panel").child("at").index(0).child("ends").child("stop").child("hit") }
+
+/// Picks the shape of the [[overlay]], each on a small screen of its own. Offer the one at the caret
+/// only when the app knows where it is.
+pub fn overlay_styles<Msg>(mut v: Page<Msg>, key: str, chosen: OverlayStyle, carets: bool, pick: |u64| -> Msg) {
+    let look = v.look
+    let n: u64 = if carets { 4 } else { 3 }
+    let at: u64 = match chosen { .Notch => 0, .Line => 1, .Right => 2, .Caret => 3 }
+    let (w, h) = (SHAPE_W + MD * 2.0, SHAPE_H + MD * 2.0 + 20.0)
+    let pitch = w + XS
+    raw_stack(mut v, key, ui.Box.fixed(n.to_f32() * pitch - XS, h)) { mut v =>
+        let list = raw_scope_id(v)
+        let lit: Option<u64> = .None
+        for i in 0..n { if raw_is_hovered(mut v, list.index(i).child("tile").child("hit")) { lit = .Some(i) } }
+        glide(mut v, "lit", lit is .Some(_) && lit != .Some(at), ui.Rect.new((lit ?? 0).to_f32() * pitch, 0.0, w, h), R_MD, look.hover(), FAST)
+        glide(mut v, "chosen", at < n, ui.Rect.new(at.to_f32() * pitch, 0.0, w, h), R_MD, look.selected(), MODERATE)
+        for i in 0..n {
+            raw_col_ix(mut v, i, ui.Box { h: .Fill, pad: ui.Insets { left: i.to_f32() * pitch, ..ui.Insets.zero() } }) { mut v =>
+                raw_stack(mut v, "tile", ui.Box.fixed(w, h)) { mut v =>
+                    hit(mut v, SHAPES[i], R_MD, pick(i))
+                    raw_describe(mut v, if i == at { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, SHAPE_SAYS[i])
+                    raw_col(mut v, "face", ui.Box { h: .Fill, gap: SM, align: .Center, pad: ui.Insets.all(MD) }) { mut v =>
+                        raw_decorative(mut v)
+                        shape_picture(mut v, OVERLAYS[i], look)
+                        draw_text(mut v, "t", SHAPES[i], .Body, if i == at { .Semibold } else { .Normal }, look.ink(), look)
+                    }
+                }
+            }
+        }
     }
 }
 
-pub fn notch_stop(id: Id) -> Id { id.child("all").child("strip").child("ends").child("stop").child("hit") }
-pub fn overlay_stop(id: Id) -> Id { id.child("float").child("panel").child("at").index(0).child("ends").child("stop").child("hit") }
+priv const SHAPES: [str; 4] = ["Notch", "Line", "Right", "At the caret"]
+priv const SHAPE_SAYS: [str; 4] = ["Under the camera, at the top", "At the foot of the screen", "Upright at the right of the screen", "Follows the place you write"]
+/// Four of them fit in a [[page_part]].
+priv const SHAPE_W: f32 = 96.0
+priv const SHAPE_H: f32 = 60.0
 
-/// Picks the shape of the [[overlay]]. Offer the one at the caret only when the app knows where it is.
-pub fn overlay_styles<Msg>(mut v: Page<Msg>, key: str, chosen: OverlayStyle, carets: bool, pick: |u64| -> Msg) {
-    let at: u64 = match chosen { .Notch => 0, .Line => 1, .Card => 2, .Caret => 3 }
-    let tiles: Vec<Tile> = [
-        Tile { title: "Notch", detail: "Round the camera, at the top", icon: .Some(.Window) }
-        Tile { title: "Line", detail: "One line at the foot of the screen", icon: .Some(.Remove) }
-        Tile { title: "Card", detail: "The last lines you said", icon: .Some(.Card) }
-    ]
-    if carets { tiles.push(Tile { title: "At the caret", detail: "Beside the place you write", icon: .Some(.Edit) }) }
-    tile_grid(mut v, key, tiles, if carets { 2 } else { 3 }, .Some(at), pick)
+/// A small screen with a page on it, and the overlay where it stands.
+priv fn shape_picture<Msg>(mut v: Page<Msg>, s: OverlayStyle, look: Look) {
+    let up = look.raise(2)
+    // A tint, as it darkens or lightens whatever it is on, also the fill of the tile that is chosen.
+    let screen = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Fill)), radius: R_SM, clip_children: true })
+    let line = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Well)), radius: 1.0 })
+    let pane = raw_style(mut v, up.raise(3).solid(R_XS))
+    let said = raw_style(mut v, ui.Style { bg: .Some(up.ink()), radius: 1.0 })
+    let house = raw_style(mut v, ui.Style { bg: .Some(HOUSING), radii: .Some(ui.CornerRadii { br: R_XS, bl: R_XS }) })
+    raw_stack(mut v, "screen", ui.Box { style: screen, ..ui.Box.fixed(SHAPE_W, SHAPE_H) }) { mut v =>
+        shape_bar(mut v, "a", 10.0, 18.0, 44.0, 2.0, line)
+        shape_bar(mut v, "b", 10.0, 24.0, 60.0, 2.0, line)
+        shape_bar(mut v, "c", 10.0, 30.0, 30.0, 2.0, line)
+        match s {
+            .Notch => { shape_bar(mut v, "o", 34.0, 0.0, 28.0, 16.0, house); shape_voice(mut v, 40.0, 7.0, false, ON_COLOR) }
+            .Line => { shape_bar(mut v, "o", 32.0, 46.0, 32.0, 9.0, pane); shape_voice(mut v, 40.0, 47.5, false, up.ink()) }
+            .Right => { shape_bar(mut v, "o", 83.0, 18.0, 9.0, 24.0, pane); shape_voice(mut v, 84.5, 22.0, true, up.ink()) }
+            .Caret => { shape_bar(mut v, "i", 42.0, 28.0, 1.0, 6.0, said); shape_bar(mut v, "o", 42.0, 38.0, 24.0, 9.0, pane); shape_voice(mut v, 46.0, 39.5, false, up.ink()) }
+        }
+    }
+}
+
+/// The line of a voice, still, for a small picture.
+priv fn shape_voice<Msg>(mut v: Page<Msg>, x: f32, y: f32, upright: bool, ink: ui.Color) {
+    raw_col(mut v, "voice", ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y, ..ui.Insets.zero() } }) { mut v =>
+        raw_canvas_static(mut v, "wave", if upright { ui.Size { w: SM, h: XL } } else { ui.Size { w: XL, h: SM } }) { mut c =>
+            paint_strand(mut c, Strand { turns: 1.5, ..STRAND }, XL, SM, 1.0, 0.0, upright, ui.canvas.StrokeStyle { width: 1.25, ink, caps: ui.CAP_ROUND })
+        }
+    }
+}
+
+priv fn shape_bar<Msg>(mut v: Page<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, st: ui.StyleId) {
+    raw_col(mut v, key, ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y, ..ui.Insets.zero() } }) { mut v => raw_rect(mut v, "r", ui.Box { style: st, ..ui.Box.fixed(w, h) }) }
 }
 
 @derive(Copy, Eq)
@@ -271,13 +300,32 @@ pub struct BarMenu {
     asks: bool = false
     /// It has a page about itself.
     about: bool = true
+    /// An app that is not for dictation names its own rows here. Then the menu is how it stands, these, and Quit.
+    own: Vec<BarRow> = []
+    /// How such an app stands, in words, and in a short one beside its glyph.
+    said: str = ""
+    short: str = ""
+    /// Its glyph: the system's name of it, and the same for a page.
+    glyph: str = ""
+    icon: Icon = .Mic
 }
 
+@derive(Eq)
+pub struct BarRow { label: str, icon: Option<Icon> = .None, combo: str = "" }
+
+fn BarMenu.says(b: BarMenu) -> str { if b.own.is_empty() { b.at.said() } else { b.said.clone() } }
+
 @derive(Copy, Eq)
-pub enum BarAct { None, Allow, Dictation, Mute, Detect, Language { i: u64 }, History, Meeting, Offer, Update, About, Settings, Report, Check, Quit }
+pub enum BarAct { None, Allow, Dictation, Mute, Detect, Language { i: u64 }, History, Meeting, Offer, Update, About, Settings, Report, Check, Own { i: u64 }, Quit }
 
 fn BarMenu.rows(b: BarMenu) -> (Vec<MenuItem>, Vec<BarAct>) {
     let (rows, acts): (Vec<MenuItem>, Vec<BarAct>) = ([MenuItem { label: b.at.said(), disabled: true }], [.None])
+    if !b.own.is_empty() {
+        let (rows, acts): (Vec<MenuItem>, Vec<BarAct>) = ([MenuItem { label: b.said.clone(), disabled: true }], [.None])
+        for i in 0..b.own.len() { rows.push(MenuItem { label: b.own[i].label.clone(), icon: b.own[i].icon, combo: b.own[i].combo.clone() }); acts.push(.Own { i }) }
+        rows.push(MenuItem { label: "Quit", icon: .Some(.LogOut), combo: "mod+q" }); acts.push(.Quit)
+        return (move rows, move acts)
+    }
     if b.at is .NotAllowed { rows.push(MenuItem { label: "Allow access", icon: .Some(.Settings) }); acts.push(.Allow) }
     rows.push(MenuItem { label: "Dictation", icon: .Some(.Mic) }); acts.push(.Dictation)
     rows.push(MenuItem { label: "Silence other apps", icon: .Some(.Speaker) }); acts.push(.Mute)
@@ -319,7 +367,8 @@ fn BarMenu.told(b: BarMenu) -> str {
     let (state, title) = match b.at {
         .Ready => ("ready", ""), .Listening => ("listening", ""), .Fetching { share } => ("ready", percent(share)), .NotAllowed => ("stopped", ""), .Off => ("off", ""), .Recording { time } => ("recording", time.clone())
     }
-    "B\t${state}\t${title}\t${b.app}: ${b.at.said()}\n${told_menus([MenuList { name: b.app.clone(), items: move items, on: move on }])}"
+    let (state, title) = if b.own.is_empty() { (state.clone(), title.clone()) } else { (b.glyph.clone(), b.short.clone()) }
+    "B\t${state}\t${title}\t${b.app}: ${b.says()}\n${told_menus([MenuList { name: b.app.clone(), items: move items, on: move on }])}"
 }
 
 /// The app in the menu bar: a glyph that says how it stands, and its menu.
@@ -329,8 +378,8 @@ pub fn bar_menu<Msg>(mut v: Page<Msg>, key: str, b: BarMenu, p: Popup, send: |mo
         let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
         let fill = raw_style(mut v, ui.Style { bg: .Some(if p.open { look.selected() } else if warm { look.hover() } else { ui.Color.clear() }), radius: R_SM })
         hit(mut v, b.app, R_SM, send(.Popup { ev: .Toggle }))
-        raw_describe(mut v, if p.open { ui.EXPANDED } else { 0 }, b.at.said())
-        raw_row(mut v, "face", ui.Box { w: .Hug, h: .Fixed(LINE_H), gap: XS, align: .Center, style: fill, pad: ui.Insets.xy(SM, 0.0) }) { mut v => raw_decorative(mut v); bar_glyph(mut v, b.at, look) }
+        raw_describe(mut v, if p.open { ui.EXPANDED } else { 0 }, b.says())
+        raw_row(mut v, "face", ui.Box { w: .Hug, h: .Fixed(LINE_H), gap: XS, align: .Center, style: fill, pad: ui.Insets.xy(SM, 0.0) }) { mut v => raw_decorative(mut v); if b.own.is_empty() { bar_glyph(mut v, b.at, look) } else { draw_icon(mut v, "i", b.icon, ICON_MD, look.ink()); if !b.short.is_empty() { draw_text(mut v, "t", b.short, .Caption, .Normal, look.ink(), look) } } }
         let grow = opening(mut v, "grow", p.open)
         if p.open { bar_rows(mut v, b, p, grow, look, send) }
     }

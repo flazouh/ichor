@@ -20,9 +20,7 @@ pub fn checkbox<Msg>(mut v: Page<Msg>, key: str, label: str, state: Tick, move m
             tick_box(mut v, state, warm, look)
             let ink = raw_style(mut v, ui.Style {
                 font: look.font(.Body, .Normal)
-                color: .Some(if state is .Off { look.muted() } else { look.ink() })
-                hover_color: .Some(look.ink())
-                inherit_hover: true
+                color: .Some(if state is .Off && !warm { look.muted() } else { look.ink() })
             })
             raw_text_box(mut v, "label", label, .Fill, .Hug, ink)
         }
@@ -53,7 +51,7 @@ pub fn choice_card<Msg>(mut v: Page<Msg>, key: str, label: str, detail: str, on:
             raw_decorative(mut v)
             tick_box(mut v, if on { .On } else { .Off }, warm, look)
             raw_col(mut v, "words", ui.Box { gap: XXS }) { mut v =>
-                steady_label(mut v, label, on, look)
+                steady_label(mut v, label, on, warm, look)
                 if detail != "" { draw_prose(mut v, "d", detail, .Caption, look.muted(), look) }
             }
         }
@@ -65,14 +63,23 @@ pub fn choice_card<Msg>(mut v: Page<Msg>, key: str, label: str, detail: str, on:
 /// A field for a secret: a dot for every letter, and an eye that shows them. The caller keeps the
 /// text in a [[Writing]] and whether it is `shown`. Masked text is not copied or read aloud.
 pub fn input_secret<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w: Writing, shown: bool, note: Note, move toggle: Msg, send: |move Stroke| -> Msg) {
+    secret_field(mut v, key, label, example, w, shown, note, AreaSpec { min_lines: 1, max_lines: 1, enter_sends: true }, move toggle, send)
+}
+
+/// An [[input_secret]] for one of many lines, such as a certificate. In dots a new line is a dot too.
+pub fn secret_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w: Writing, shown: bool, note: Note, move toggle: Msg, send: |move Stroke| -> Msg) {
+    secret_field(mut v, key, label, example, w, shown, note, AreaSpec { min_lines: 3, max_lines: 10 }, move toggle, send)
+}
+
+priv fn secret_field<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w: Writing, shown: bool, note: Note, spec: AreaSpec, move toggle: Msg, send: |move Stroke| -> Msg) {
     let look = v.look
     let m = look.metrics()
     let width = v.room
     field(mut v, key, label, note) { mut v =>
-        raw_stack(mut v, "box", ui.Box { w: .Fixed(width), h: .Fixed(m.control) }) { mut v =>
+        raw_stack(mut v, "box", ui.Box { w: .Fixed(width) }) { mut v =>
             let bad = note is .Error { .. }
-            text_area(mut v, "area", label, example, w, AreaSpec { min_lines: 1, max_lines: 1, enter_sends: true, bad, masked: !shown }, send)
-            raw_row(mut v, "end", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: XXS, ..ui.Insets.zero() } }) { mut v =>
+            text_area(mut v, "area", label, example, w, AreaSpec { bad, masked: !shown, ..spec }, send)
+            raw_row(mut v, "end", ui.Box { h: .Fixed(m.control), align: .Center, justify: .End, pad: ui.Insets { right: XXS, ..ui.Insets.zero() } }) { mut v =>
                 quiet_mark(mut v, "eye", if shown { "Hide ${label}" } else { "Show ${label}" }, if shown { .Hide } else { .Show }, look, move toggle)
             }
         }
@@ -155,13 +162,13 @@ priv fn group_entry<Msg>(mut v: Page<Msg>, i: u64, f: GroupField, spec: EntrySpe
 }
 
 /// The copy icon, which turns into a tick that draws itself once `done`.
-priv fn copy_mark<Msg>(mut v: Page<Msg>, done: bool, size: f32, look: Look) {
+priv fn copy_mark<Msg>(mut v: Page<Msg>, done: bool, size: f32, look: Look, ink: Option<ui.Color> = .None) {
     raw_stack(mut v, "copy", ui.Box.fixed(size, size)) { mut v =>
         let away = raw_style(mut v, ui.Style { opacity: if done { 0.0 } else { 1.0 }, transition: .Curve(FAST.enter) })
         raw_stack(mut v, "rest", ui.Box { h: .Fill, style: away }) { mut v =>
-            draw_icon(mut v, "icon", .Copy, size, look.muted())
+            draw_icon(mut v, "icon", .Copy, size, ink ?? look.muted())
         }
-        tick(mut v, done, size, look.ink())
+        tick(mut v, done, size, ink ?? look.ink())
     }
 }
 

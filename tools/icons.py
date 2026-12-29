@@ -3,6 +3,8 @@
     python3 tools/icons.py path/to/node_modules/@hugeicons/core-free-icons
 
 To add an icon, add one line to ICONS and run it again. Nothing else in the system can name one.
+An arrow has its whole head, two strokes that meet. The set also draws some with half of one, such as
+its Refresh, RotateCw and RotateClockwise: do not take those.
 Pass the name of an HTML file after the folder to see every icon beside the drawing it came from.
 
     python3 tools/icons.py --add Name=file.svg Name=file.svg
@@ -18,7 +20,7 @@ Add=PlusSign Remove=MinusSign Check=Tick02 Close=Cancel01 Search=Search01 More=M
 ArrowUp=ArrowUp02 ArrowDown=ArrowDown02 ArrowLeft=ArrowLeft02 ArrowRight=ArrowRight02
 ChevronUp=ArrowUp01 ChevronDown=ArrowDown01 ChevronLeft=ArrowLeft01 ChevronRight=ArrowRight01
 ChevronUpDown=UnfoldMore Copy=Copy01 Duplicate=Copy02 Edit=PencilEdit02 Delete=Delete02
-Archive=Archive Undo=Undo02 Redo=Redo02 Refresh=Refresh Share=Share08 Send=Sent
+Archive=Archive Undo=Undo02 Redo=Redo02 Refresh=Refresh01 Share=Share08 Send=Sent
 Upload=Upload04 Download=Download04 Link=Link04 Open=LinkSquare02 Attach=Attachment01
 Filter=FilterHorizontal Sort=Sorting05 Settings=Settings01 Menu=Menu01 Sidebar=SidebarLeft
 Expand=ArrowExpand01 Compress=ArrowShrink02 Home=Home03 Inbox=Inbox Folder=Folder01 File=File01

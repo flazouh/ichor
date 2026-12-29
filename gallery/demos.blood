@@ -3,6 +3,8 @@ namespace gallery
 
 @derive(Eq)
 pub enum Demo {
+    /// A tab at the foot of a phone.
+    Foot { at: u64 }
     Check { i: u64 }
     Secret { ev: ichor.Stroke }
     Unmask
@@ -113,6 +115,7 @@ pub enum Demo {
 }
 
 pub struct Demos {
+    foot: u64 = 0
     ide: IdeDemos = IdeDemos {}
     start: StartDemos = StartDemos {}
     small: SmallDemos = SmallDemos {}
@@ -489,6 +492,7 @@ fn Demos.on(mut d: Demos, msg: Demo, mut cmds: ichor.Cmds<Msg>) {
         .Change { ev } => d.change.apply(ev, mut cmds)
         .Pref { ev } => d.pref.apply(ev, mut cmds)
         .Voice { ev } => d.voice.apply(ev, mut cmds)
+        .Foot { at } => d.foot = at
         .Small { ev } => d.small.apply(ev, mut cmds)
         .Start { ev } => d.start.apply(ev, mut cmds)
         .Ide { ev } => d.ide.apply(ev, mut cmds)

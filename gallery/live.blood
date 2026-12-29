@@ -33,6 +33,7 @@ fn live(s: State, p: Part, mut v: ichor.Page<Msg>) {
         .Some(22) => voice_live(d, p, mut v)
         .Some(23) => small_live(d, p, mut v)
         .Some(24) => start_live(d, p, mut v)
+        .Some(25) => page_live(d, p, mut v)
         _ => {}
     }
 }

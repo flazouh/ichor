@@ -1,0 +1,28 @@
+namespace ichor
+
+fn Pen.edge_line<Msg>(p: Pen, mut v: Page<Msg>, a: (f32,f32), b: (f32,f32), w: f32, ink: ui.Color) {
+    let (dx,dy) = (b.0-a.0,b.1-a.1)
+    let k = w*0.5/std.num.max<f32>(0.001,std.f32.sqrt(dx*dx+dy*dy))
+    let (x,y) = (dy*k,-dx*k)
+    let (l,r) = (a.0-dx*k*0.42,a.1-dy*k*0.42)
+    let (m,n) = (b.0+dx*k*0.42,b.1+dy*k*0.42)
+    Pen.tri(p,mut v,(l+x,r+y),(m+x,n+y),(m-x,n-y),ink,4u32)
+    Pen.tri(p,mut v,(l+x,r+y),(m-x,n-y),(l-x,r-y),ink,1u32)
+}
+
+fn Pen.frame<Msg>(p: Pen, mut v: Page<Msg>, cx:f32,cy:f32,w:f32,h:f32,r:f32,ink:ui.Color,fill:ui.Color) {
+    for pass in 0..2u64 {
+        let last = (cx+w,cy-h+r)
+        for i in 0..4u64 {
+            let x = cx + if i==0 || i==3 {w-r} else {r-w}
+            let y = cy + if i<2 {h-r} else {r-h}
+            for j in 0..9u64 {
+                let a = (i.to_f32()+j.to_f32()/8.0)*ui.motion.TAU*0.25
+                let pt = (x+r*std.f32.cos(a),y+r*std.f32.sin(a))
+                if pass==0 { Pen.tri(p,mut v,(cx,cy),last,pt,fill,5u32) }
+                else { Pen.edge_line(p,mut v,last,pt,1.75,ink) }
+                last = pt
+            }
+        }
+    }
+}

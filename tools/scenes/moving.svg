@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120">
+<ellipse cx="80" cy="110" rx="50" ry="4.5" fill="ground"/>
+<path d="M38 70A9 9 0 0 1 47 61H60L66 73H94L100 61H113A9 9 0 0 1 122 70V93A13 13 0 0 1 109 106H51A13 13 0 0 1 38 93Z" fill="body" data-deep="4"/>
+<g data-move="drop -16 .1"><path d="M80 16V54M67 42l13 13 13-13" stroke="blue" stroke-width="7" data-deep="1.5"/></g>
+</svg>

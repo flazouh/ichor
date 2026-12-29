@@ -68,16 +68,124 @@ pub fn card_row<Msg>(mut v: Page<Msg>, key: str, n: u64, filled: u64, gap: Space
 pub fn scroll<Msg>(mut v: Page<Msg>, key: str, body: |mut Page<Msg>| -> ()) {
     let look = v.look
     // On the window itself it keeps clear of the window's own buttons when no [[side]] is under them.
-    let top: f32 = if v.edge is .Open { BUTTONS / v.scale } else { 0.0 }
-    let room = v.room - XXL * 2.0
-    raw_col(mut v, key, ui.Box { h: .Fill }) { mut v =>
+    let top: f32 = if v.edge is .Open { v.buttons() } else { 0.0 }
+    let edge = look.margin()
+    let room = v.room - edge * 2.0
+    let wide = v.room
+    raw_stack(mut v, key, ui.Box { h: .Fill }) { mut v =>
         raw_scroll(mut v, "view", ui.Box { h: .Fill }) { mut v =>
-            raw_col(mut v, "body", ui.Box { gap: XL, pad: ui.Insets { top: XXL + top, ..ui.Insets.all(XXL) } }) { mut v =>
+            raw_col(mut v, "body", ui.Box { gap: XL, pad: if v.under { ui.Insets { top: v.bar_h + XS, bottom: v.foot_h + XL, ..ui.Insets.all(edge) } } else { ui.Insets { top: edge + top, ..ui.Insets.all(edge) } } }) { mut v =>
                 raw_standing(mut v, look, room) { mut v => body(mut v) }
+            }
+        }
+        // Over the tabs of a phone it fades out, where a cut would look like the end.
+        if look.touch && !v.under { raw_col(mut v, "foot", ui.Box { h: .Fill, justify: .End }) { mut v => raw_decorative(mut v); fade_out(mut v, "fade", wide, XXL, look.surface()) } }
+    }
+}
+
+/// From nothing to `ink` at the foot.
+priv fn fade_out<Msg>(mut v: Page<Msg>, key: str, w: f32, h: f32, ink: ui.Color) {
+    let none = ink.with_alpha(0.0)
+    raw_stack(mut v, key, ui.Box.fixed(w, h)) { mut v =>
+        raw_decorative(mut v)
+        raw_tri(mut v, ui.engine.tri_inst(0.0, 0.0, w, 0.0, w, h, none, none, ink, 1.0, ui.engine.NO_CLIP, SEAMLESS))
+        raw_tri(mut v, ui.engine.tri_inst(0.0, 0.0, w, h, 0.0, h, none, ink, ink, 1.0, ui.engine.NO_CLIP, SEAMLESS))
+    }
+}
+
+/// How wide what is on a [[page_card]] runs.
+@derive(Copy, Eq, Show)
+pub enum Measure {
+    /// From edge to edge: a table, a history.
+    Wide
+    /// A centered column on its own. Beside navigation it follows the shared page inset.
+    Narrow
+    /// Straight on the window, with no card, and all of it: a small window that holds one thing.
+    Bare
+}
+
+/// A sidebar owns the gradient. Its adjacent page has one opaque surface.
+priv fn page_face(look: Look, beside: bool, sheer: bool) -> ui.Style {
+    if beside { return ui.Style { bg: .Some(look.raise(1).surface()) } }
+    if sheer { return ui.Style { radius: R_LG, ..look.sheet() } }
+    look.raise(1).solid(R_LG)
+}
+
+/// The page of a window that is glass, on a card of its own, and longer than the window if need be.
+/// Beside a [[side]] it takes all that is left, and on glass it runs to the edges there. On its own it starts under
+/// the window's own buttons. It is the one box: put rows straight on it, not in a [[card]].
+/// An iPhone is the frame of its own pages, so there it draws none.
+@inline
+pub fn page_card<Msg>(mut v: Page<Msg>, key: str, measure: Measure, body: |mut Page<Msg>| -> ()) {
+    let hand = v.look.touch
+    let bare = measure is .Bare || hand
+    let sheer = v.ground is .Sheer
+    let beside = v.edge is .Beside
+    let up = if sheer && !beside { v.look.on_pane() } else if bare { v.look } else { v.look.raise(1) }
+    let face = if bare { ui.Style {} } else { page_face(v.look, beside, sheer) }
+    // A rim of the window round the page would read as a border.
+    let rim = if hand || beside { 0.0 } else { XS }
+    let top = if beside { rim } else { v.buttons() }
+    let room = v.room - rim - if beside || hand { 0.0 } else { XS }
+    let w = if hand { room - v.look.margin() * 2.0 } else if !beside && measure is .Narrow { std.num.min<f32>(room - XXL * 2.0, Span.Xl.pt() + MD * 2.0) } else { room - XXL * 2.0 }
+    // What stands alone in a small window has all of it to fill.
+    let least = if measure is .Bare { raw_height(mut v) / v.scale - top - rim } else { 0.0 }
+    let st = raw_style(mut v, ui.Style { clip_children: true, ..face })
+    raw_col(mut v, key, ui.Box { h: .Fill, pad: ui.Insets { left: if beside || hand { 0.0 } else { XS }, top, right: rim, bottom: rim } }) { mut v =>
+        raw_col(mut v, "card", ui.Box { h: .Fill, style: st }) { mut v =>
+            raw_scroll(mut v, "view", ui.Box { h: .Fill }) { mut v =>
+                raw_col(mut v, "middle", ui.Box { align: .Center }) { mut v =>
+                    raw_col(mut v, "body", ui.Box { w: .Fixed(w), gap: if beside { LG } else { XL }, pad: ui.Insets.xy(0.0, if hand { v.look.margin() } else { XXL }) }.with_min(0.0, least)) { mut v => raw_standing(mut v, up, w) { mut v => body(mut v) } }
+                }
             }
         }
     }
 }
+
+/// A list and what is chosen in it, side by side on one card: mail, notes, the items of a vault. Each scrolls on its
+/// own. `head` stays over the list, `chosen` names what is on show, and another one starts at its top. It is for a wide
+/// window. A phone shows the list, and then the thing.
+@inline
+pub fn page_split<Msg>(mut v: Page<Msg>, key: str, chosen: str, head: |mut Page<Msg>| -> (), list: |mut Page<Msg>| -> (), page: |mut Page<Msg>| -> ()) {
+    let sheer = v.ground is .Sheer
+    let beside = v.edge is .Beside
+    let up = if sheer && !beside { v.look.on_pane() } else { v.look.raise(1) }
+    let face = page_face(v.look, beside, sheer)
+    let rim = if beside { 0.0 } else { XS }
+    let top = if beside { rim } else { v.buttons() }
+    let room = v.room - rim - if beside { 0.0 } else { XS } - LIST
+    let w = std.num.min<f32>(room - XL * 2.0, Span.Xl.pt() + MD * 2.0)
+    let st = raw_style(mut v, ui.Style { clip_children: true, ..face })
+    let under = raw_style(mut v, ui.Style { bg: .Some(up.hover()) })
+    raw_col(mut v, key, ui.Box { h: .Fill, pad: ui.Insets { left: if beside { 0.0 } else { XS }, top, right: rim, bottom: rim } }) { mut v =>
+        raw_row(mut v, "card", ui.Box { h: .Fill, style: st }) { mut v =>
+            raw_col(mut v, "list", ui.Box { w: .Fixed(LIST), h: .Fill, style: under }) { mut v =>
+                raw_col(mut v, "head", ui.Box { gap: LG, pad: ui.Insets { left: SM, top: XXL, right: SM, bottom: LG } }) { mut v => raw_standing(mut v, up.on_strip(), LIST - SM * 2.0) { mut v => head(mut v) } }
+                raw_scroll(mut v, "view", ui.Box { h: .Fill }) { mut v =>
+                    raw_col(mut v, "body", ui.Box { gap: LG, pad: ui.Insets { left: SM, top: 0.0, right: SM, bottom: XL } }) { mut v => raw_standing(mut v, up.on_strip(), LIST - SM * 2.0) { mut v => list(mut v) } }
+                }
+            }
+            raw_col(mut v, "page", ui.Box { h: .Fill }) { mut v =>
+                raw_scroll(mut v, chosen, ui.Box { h: .Fill }) { mut v =>
+                    raw_col(mut v, "middle", ui.Box { align: .Center }) { mut v =>
+                        raw_col(mut v, "body", ui.Box { w: .Fixed(w), gap: XL, pad: ui.Insets.xy(0.0, XXL) }) { mut v => raw_standing(mut v, up, w) { mut v => page(mut v) } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What a [[page_split]] holds, to point at a part of it. `id` is its own.
+pub fn split_head(id: Id) -> Id { id.child("card").child("list").child("head") }
+pub fn split_list(id: Id) -> Id { id.child("card").child("list").child("view").child("body") }
+pub fn split_page(id: Id, chosen: str) -> Id { id.child("card").child("page").child(chosen).child("middle").child("body") }
+
+/// How wide the list of a [[page_split]] is.
+priv const LIST: f32 = 296.0
+
+/// What a [[page_card]] holds, to point at a part of it. `id` is the card's own.
+pub fn page_card_body(id: Id) -> Id { id.child("card").child("view").child("middle").child("body") }
 
 /// A list longer than the part it is in, with no padding of its own. It takes the height that is left.
 @inline
@@ -90,6 +198,9 @@ pub fn scroll_body(id: Id) -> Id { id.child("view").child("body") }
 
 /// The height of the row the window keeps its three buttons in.
 priv const BUTTONS: f32 = 36.0
+
+/// What the window's own buttons take from the top of a page. A phone has none, and keeps its own bar clear itself.
+priv fn Page.buttons<Msg>(p: Page<Msg>) -> f32 { if p.look.touch { 0.0 } else { BUTTONS / p.scale } }
 
 /// Pushes what comes after it to the far end.
 pub fn space<Msg>(mut v: Page<Msg>) { raw_space(mut v) }
@@ -105,9 +216,10 @@ pub fn indent<Msg>(mut v: Page<Msg>, key: str, body: |mut Page<Msg>| -> ()) {
 @inline
 pub fn card<Msg>(mut v: Page<Msg>, key: str, gap: Space, body: |mut Page<Msg>| -> ()) {
     let up = v.look.raise(2)
-    let room = v.room - XXL * 2.0
+    let pad = if v.look.touch { XL } else { XXL }
+    let room = v.room - pad * 2.0
     let st = raw_style(mut v, up.elevated(R_LG))
-    raw_col(mut v, key, ui.Box { style: st, gap: gap.pt(), pad: ui.Insets.all(XXL) }) { mut v => raw_standing(mut v, up, room) { mut v => body(mut v) } }
+    raw_col(mut v, key, ui.Box { style: st, gap: gap.pt(), pad: ui.Insets.all(pad) }) { mut v => raw_standing(mut v, up, room) { mut v => body(mut v) } }
 }
 
 /// A [[card]] that can be put away: a cross fades in at its corner while the pointer is on it.
@@ -122,14 +234,22 @@ pub fn card_off<Msg>(mut v: Page<Msg>, key: str, gap: Space, name: str, move clo
     feel(mut v)
 }
 
-/// A frame for parts that reach its edges, such as a [[sidebar]] beside a page: one level up, with
-/// its corners cut and no padding of its own. Its parts stand side by side.
+/// A full window owns its title bar inset and its flat surface. Smaller examples
+/// retain their rounded frame. Pass the same height to the session inside.
 @inline
 pub fn frame<Msg>(mut v: Page<Msg>, key: str, h: Span, body: |mut Page<Msg>| -> ()) {
     let up = v.look.raise(1)
     let room = v.room
-    let st = raw_style(mut v, ui.Style { clip_children: true, ..up.elevated(R_XL) })
-    raw_row(mut v, key, ui.Box { h: h.sizing(), style: st }) { mut v => raw_standing(mut v, up, room) { mut v => body(mut v) } }
+    let full = h is .Fill
+    let face = if full { ui.Style { bg: .Some(up.surface()) } } else { up.elevated(R_XL) }
+    let st = raw_style(mut v, ui.Style { clip_children: true, ..face })
+    let top = if full && v.edge is .Open { v.buttons() } else { 0.0 }
+    raw_row(mut v, key, ui.Box { h: h.sizing(), style: st, pad: ui.Insets { top, ..ui.Insets.zero() } }) { mut v =>
+        let old = v.frame_top
+        v.frame_top = top
+        raw_standing(mut v, up, room) { mut v => body(mut v) }
+        v.frame_top = old
+    }
 }
 
 /// A fixed column at the left edge for the pages of an app or of a dialog. Call it in a [[row]]: what
@@ -146,11 +266,14 @@ priv fn side_of<Msg>(mut v: Page<Msg>, key: str, gap: Space, w: f32, body: |mut 
     let look = v.look
     // On the window it starts under the window's own buttons, and the window cuts its corners.
     let window = v.edge is .Open
-    let (round, top): (f32, f32) = if window { (0.0, BUTTONS / v.scale) } else { (R_XL, 0.0) }
-    let st = raw_style(mut v, ui.Style { bg: .Some(look.hover()), radii: .Some(ui.CornerRadii { tl: round, tr: 0.0, br: 0.0, bl: round }) })
+    let (round, top): (f32, f32) = if window { (0.0, v.buttons()) } else { (R_XL, 0.0) }
+    // On a window that is glass, or the ground of a card, it is that ground and has no fill.
+    let bare = window && !(v.ground is .Plain)
+    let on = if !bare { look.on_strip() } else if v.ground is .Sheer { look.on_pane() } else { look }
+    let st = raw_style(mut v, ui.Style { bg: if bare { .None } else { .Some(look.hover()) }, radii: .Some(ui.CornerRadii { tl: round, tr: 0.0, br: 0.0, bl: round }) })
     raw_col(mut v, key, ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
         raw_col(mut v, "in", ui.Box { h: .Fill, gap: gap.pt(), style: st, pad: ui.Insets { top: LG + top, ..ui.Insets.all(LG) } }) { mut v =>
-            raw_standing(mut v, look.on_strip(), w - LG * 2.0) { mut v => body(mut v) }
+            raw_standing(mut v, on, w - LG * 2.0) { mut v => body(mut v) }
         }
     }
     v.room -= w
@@ -180,6 +303,34 @@ pub fn heading<Msg>(mut v: Page<Msg>, key: str, title: str, detail: str) {
         text(mut v, "t", title, .Title, .Semibold)
         if detail != "" { prose(mut v, "d", detail) }
     }
+}
+
+/// The name of a whole page, and a sentence about it. It comes first on a [[page_card]], in line with
+/// the words of the rows under it.
+pub fn page_title<Msg>(mut v: Page<Msg>, key: str, title: str, detail: str) {
+    raw_col(mut v, key, ui.Box { gap: XS, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+        // Further down than a place, the bar of the system has the title.
+        if !v.titled { text(mut v, "t", title, .Display, .Semibold) }
+        if detail != "" { prose(mut v, "d", detail) }
+    }
+}
+
+/// The name of a part of a [[page_card]], in line with the words of the rows under it.
+pub fn page_part<Msg>(mut v: Page<Msg>, key: str, title: str, detail: str) {
+    raw_col(mut v, key, ui.Box { pad: ui.Insets { left: MD, top: MD, right: MD, bottom: 0.0 } }) { mut v => heading(mut v, "h", title, detail) }
+}
+
+/// The name over a few rows of a list, in line with their words: a day, a project. A part of a page with a sentence of its
+/// own takes a [[page_part]].
+pub fn group_head<Msg>(mut v: Page<Msg>, key: str, title: str, note: str = "") {
+    raw_col(mut v, key, ui.Box { pad: ui.Insets.xy(MD, 0.0) }) { mut v => small_head(mut v, "h", title, note, v.look) }
+}
+
+/// Puts what has no padding of its own in line with the words of the rows on a [[page_card]].
+@inline
+pub fn in_line<Msg>(mut v: Page<Msg>, key: str, body: |mut Page<Msg>| -> ()) {
+    let room = v.room - MD * 2.0
+    raw_col(mut v, key, ui.Box { gap: XL, pad: ui.Insets.xy(MD, 0.0) }) { mut v => raw_within(mut v, room) { mut v => body(mut v) } }
 }
 
 /// An icon on its own, beside text of the same colour.

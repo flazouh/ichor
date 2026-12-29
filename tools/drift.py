@@ -23,6 +23,8 @@ RAW = [
     (re.compile(r"\.veil\("), "a raw tint"),
     (re.compile(r"shadow_(?:blur|dy|alpha): *\d"), "a raw shadow"),
     (re.compile(r"\bsystem_symbol\("), "an icon from outside the set"),
+    # It answers for the nearest thing around a part that takes a click, which can be the whole window.
+    (re.compile(r"\binherit_hover:|\bpressed_opacity:"), "a press taken from what is around (ask raw_is_pressed)"),
 ]
 
 

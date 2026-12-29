@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120">
+<ellipse cx="80" cy="109" rx="46" ry="4.5" fill="ground"/>
+<g data-move="drop -9 .1"><path d="M61 60V42a19 19 0 0 1 38 0V60" stroke="firm" stroke-width="9" data-deep="1.5"/></g>
+<rect x="44" y="52" width="72" height="54" rx="15" fill="body" data-deep="4"/>
+<g data-move="pop 80 78 0 0 .3"><path d="M83.5 80.600V88.5A3.5 3.5 0 0 1 76.5 88.5V80.600A7.5 7.5 0 1 1 83.5 80.600Z" fill="blue" data-deep="1" data-cast="1.4 body"/></g>
+</svg>

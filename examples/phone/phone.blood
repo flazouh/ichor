@@ -1,0 +1,108 @@
+namespace phone
+
+struct State { on: bool = true, tab: u64 = 0, count: u64 = 0, name: ichor.Writing = ichor.Writing {}, word: ichor.Writing = ichor.Writing {}, shown: bool = false, place: u64 = 0, inside: bool = false, sure: bool = false }
+@derive(Eq) enum Msg { Flip, Tab(u64), Yes, No, Name(ichor.Stroke), Word(ichor.Stroke), Show, Place(u64), Inside(bool), Sure(bool), Gone }
+
+impl ichor.App<Msg> for State {
+    fn draw(s: State, mut v: ichor.Page<Msg>) {
+        if s.place == 1 && !s.inside { ichor.empty_page(mut v, "none", .Diary, "No logins yet", "They come here when you add one.") { mut _v => }; return }
+        ichor.scroll(mut v, "page") { mut v =>
+            ichor.text(mut v, "title", "An agent asks", .Title, .Semibold)
+            ichor.card(mut v, "ask", .Lg) { mut v =>
+                ichor.text(mut v, "what", "Use STRIPE_KEY once", .Body, .Semibold)
+                ichor.radio_group(mut v, "how", ["Once", "For this task", "Never"], .Some(s.tab), { i => .Tab(i) })
+                ichor.button(mut v, "yes", "Allow ${s.count}", .Some(.Check), ichor.ButtonSpec { kind: .Primary }, .Yes)
+                ichor.button(mut v, "no", "Refuse", .None, ichor.ButtonSpec {}, .No)
+            }
+            ichor.card(mut v, "new", .Lg) { mut v =>
+                ichor.text_area(mut v, "name", "Name", "Name", s.name, ichor.AreaSpec { min_lines: 1, max_lines: 1 }, { move k => .Name(move k) })
+                ichor.input_secret(mut v, "word", "Password", "Password", s.word, s.shown, .None, .Show, { move k => .Word(move k) })
+                for i in 0..8 { ichor.text(mut v, "l-${i}", "Login number ${i}", .Body, .Normal) }
+            }
+        }
+    }
+    fn on(mut s: State, msg: Msg, mut c: ichor.Cmds<Msg>) { match msg { .Flip => s.on = !s.on, .Tab(i) => s.tab = i, .Yes => s.count += 1, .No => s.count = 0, .Name(k) => s.name.apply(k), .Word(k) => s.word.apply(k), .Show => s.shown = !s.shown,
+        .Place(i) => { s.place = i; s.inside = false }
+        .Inside(is) => s.inside = is
+        .Sure(is) => s.sure = is
+        .Gone => { s.sure = false; s.inside = false; c.feel(.Drop) }
+    } }
+    fn around(s: State) -> Option<ichor.Around<Msg>> {
+        .Some(ichor.Around {
+            tabs: [ichor.AroundTab { label: "Asks", glyph: "sparkles", count: s.count, go: .Place(0) }, ichor.AroundTab { label: "Logins", glyph: "key.fill", go: .Place(1) }]
+            chosen: s.place, trail: if s.inside { ["place", "login"] } else { ["place"] }, title: if s.inside { "A login" } else if s.place == 0 { "Asks" } else { "Logins" }, back: .Inside(false)
+            acts: if s.inside { [ichor.AroundAct { label: "Delete", glyph: "trash", go: .Sure(true) }] } else { [ichor.AroundAct { label: "Open", go: .Inside(true) }] }
+            asks: if s.sure { .Some(ichor.AroundAsk { title: "Delete it?", detail: "It is gone at once.", act: "Delete", yes: .Gone, no: .Sure(false) }) } else { .None }
+        })
+    }
+    fn writings(mut s: State, each: |mut ichor.Writing| -> ()) { each(mut s.name); each(mut s.word) }
+}
+
+@export("ichor_phone_open") pub fn open() -> u64 { std.hot.box_new(ichor.Phone.new<State, Msg>(State {})) }
+@export("ichor_phone_close") pub fn close(page: u64) { std.hot.box_drop<ichor.Phone<State, Msg>>(page) }
+@export("ichor_phone_event") pub fn event(page: u64, kind: u32, mods: u32, a: i32, b: i32, at_ns: u64, dark: bool, calm: bool, text: [u8]) -> u32 {
+    provide { ui.WindowHost } {
+        std.hot.with_box_mut<ichor.Phone<State, Msg>, u32>(page) { mut p => p.event(page, ichor.PhoneEvent { kind, mods, a, b, at_ns, dark, calm }, text) }
+    }
+}
+@export("ichor_phone_says") pub fn says(page: u64, mut out: [u8]) -> u64 {
+    let p = std.hot.box_take<ichor.Phone<State, Msg>>(page)
+    let n = p.says(mut out)
+    std.hot.box_put<ichor.Phone<State, Msg>>(page, move p)
+    n
+}
+@export("ichor_phone_reach") pub fn reach(page: u64) -> u64 { std.hot.with_box<ichor.Phone<State, Msg>, u64>(page) { p => p.reach() } }
+
+test "the bars of the system say what the app does, and what they do is heard and felt" {
+    let r = ichor.Rig.phone<State, Msg>(State {}, 402.0, 778.0)
+    r.does(.Act { at: 0 })
+    assert r.around() is .Some(a) && a.trail.len() == 2 && a.title == "A login" && a.asks is .None
+    r.does(.Act { at: 0 })
+    assert r.around() is .Some(b) && b.asks is .Some(_)
+    r.does(.No)
+    assert r.app.state.inside && r.felt().is_empty()
+    r.does(.Act { at: 0 })
+    r.does(.Yes)
+    assert !r.app.state.inside && r.felt() == [ichor.Feel.Drop] && r.felt().is_empty()
+    r.does(.Tab { at: 1 })
+    assert r.app.state.place == 1
+}
+
+test "every feel is short, and in the reach of the hand" {
+    // A yes keeps the time of its picture and not that of a touch.
+    for f in [ichor.Feel.Knock, .Unlock, .Lock, .Allow, .Refuse, .Copy, .Show, .Hide, .Shuffle, .Drop, .Lift] {
+        let last = 0u32
+        let most: u32 = if f is .Allow { ichor.APPROVAL_MS.to_u32() } else { 600 }
+        for b in f.beats() {
+            assert b.at_ms >= last && b.hard > 0.0 && b.hard <= 1.0 && b.sharp >= 0.0 && b.sharp <= 1.0 && b.at_ms + b.lasts_ms <= most
+            last = b.at_ms
+        }
+        assert !f.beats().is_empty()
+    }
+}
+
+test "a finger can hit every control, and what it hits answers" {
+    let r = ichor.Rig.phone<State, Msg>(State {}, 402.0, 778.0)
+    r.settle()
+    let card = ichor.scroll_body(ichor.root().child("page")).child("ask")
+    let yes = r.spot(card.child("yes").child("hit"))
+    assert yes.h * ichor.TOUCH_SCALE >= 44.0
+    r.click(card.child("yes").child("hit"))
+    assert r.app.state.count == 1
+}
+
+/// What the phone answers to an event, as the system hears it.
+fn answer(mut p: ichor.Phone<State, Msg>, kind: u32, a: i32, at_ms: u64) -> u32 needs { ui.WindowHost } {
+    p.event(0, ichor.PhoneEvent { kind, mods: 0, a, b: 778 * 16, at_ns: at_ms * 1_000_000, dark: false, calm: false }, [])
+}
+
+test "a page is drawn only once the system has turned to it, and what plays on it goes on" {
+    provide { ui.WindowHost } {
+        let p = ichor.Phone.new<State, Msg>(State {})
+        let _ = answer(mut p, ui.engine.EV_RESIZE, 402 * 16, 10)
+        let _ = answer(mut p, 202, 0, 20)
+        assert answer(mut p, 200, 1, 30) & 32 == 32
+        assert answer(mut p, 202, 0, 40) & 33 == 1
+        assert answer(mut p, ui.engine.EV_TICK, 0, 56) & 33 == 1
+    }
+}
