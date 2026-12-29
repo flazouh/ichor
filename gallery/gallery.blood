@@ -173,9 +173,10 @@ fn foundation(s: State, p: Part, mut v: ichor.Page<Msg>) {
             ichor.motion_specimen(mut v, "all", s.moved)
             ichor.button(mut v, "again", "Play", .Some(.Play), ichor.ButtonSpec {}, .Replay)
         }
+        .Pictures => ichor.card(mut v, "pictures", .None) { mut v => ichor.picture_specimen(mut v, "all") }
         .Sky => {
             ichor.card(mut v, "sky", .None) { mut v => ichor.sky_specimen(mut v, "both") }
-            ichor.heading(mut v, "where-h", "Where it stands", "These parts draw it themselves. An app cannot ask for it anywhere else.")
+            ichor.heading(mut v, "where-h", "Where Copper appears", "These components follow the selected appearance.")
             let tiles: Vec<ichor.Tile> = []
             for q in SKIES { let it = q.info(); tiles.push(ichor.Tile { title: it.name, detail: first_words(it.about), icon: .Some(q.icon()), hue: .Some(q.hue()) }) }
             ichor.tile_grid(mut v, "where", tiles, 3, .None, { i => .Page(SKIES[i].ix()) })

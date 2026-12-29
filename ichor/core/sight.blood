@@ -1,0 +1,62 @@
+/// A phone's keyboard takes the lower part of the page. What is written in has to stay in sight above it.
+namespace ichor
+
+/// What a phone knows of its keyboard. `tall` is the height of the page without it.
+priv struct Sight { tall: f32 = 0.0, wide: f32 = 0.0, short: bool = false, field: ui.Id = ui.NO_KEY, owed: bool = false }
+
+/// A page this much lower than it was has a keyboard under it.
+priv const KEYBOARD_LEAST: f32 = 120.0
+/// What stays free between a field and the edge of what is seen.
+priv const SIGHT_ROOM: f32 = 12.0
+/// The mark of a page whose field in use takes more than one line.
+priv const MANY: str = "ichor-many"
+
+/// The page gets this size. Told before it is drawn: a field that is out of sight for one frame loses the focus.
+priv fn sized<S, Msg>(mut h: Held<S>, mut w: ui.Scene<Msg>, wide: f32, high: f32) {
+    if wide != h.sight.wide || high > h.sight.tall { h.sight.wide = wide; h.sight.tall = high }
+    h.sight.short = h.sight.tall - high >= KEYBOARD_LEAST
+    let _ = bring(mut w, std.num.max<f32>(w.vp().h - high, 0.0))
+    h.sight.owed = true
+}
+
+/// Looks at a drawn page. True when the field in use had to be moved. `rests` is false while a finger is down, as
+/// nothing may move from under it.
+priv fn in_sight<S, Msg>(mut h: Held<S>, mut w: ui.Scene<Msg>, rests: bool) -> bool {
+    let now = w.focused()
+    if now != h.sight.field { h.sight.field = now; h.sight.owed = true }
+    if !h.sight.owed || !rests { return false }
+    h.sight.owed = false
+    h.sight.short && bring(mut w, 0.0)
+}
+
+/// Scrolls the field in use to where it is seen, when the page is about to lose `less` at its foot.
+priv fn bring<Msg>(mut w: ui.Scene<Msg>, less: f32) -> bool {
+    let id = w.focused()
+    if id.is_none() { return false }
+    let of = Option<(ui.Id, f32, f32, f32)>.None
+    {
+        let d: view ui.engine.Decl = w.slab.v.decl
+        let .Some(ix) = d.find(id) else { return false }
+        let i = ix.to_u64()
+        let up = d.parent[i].to_u64()
+        // The root has a parent that is no node.
+        while up < d.len() && of is .None {
+            for hit in w.slab.out.hits {
+                if hit.kind is .Scroll && hit.node.to_u64() == up {
+                    let view_h = ui.engine.scroll_viewport_h(d, up, w.slab.laid.target[up]) - less
+                    of = .Some((hit.id, w.slab.shown.presented[up].y, view_h, ui.engine.content_h_laid(d, up, w.slab.laid.target)))
+                }
+            }
+            up = d.parent[up].to_u64()
+        }
+    }
+    let (.Some((view_id, top, high, all)), .Some(at)) = (of, w.rect_of(id)) else { return false }
+    if high <= 0.0 { return false }
+    let under = at.y + at.h + SIGHT_ROOM - (top + high)
+    let over = top + SIGHT_ROOM - at.y
+    // Of what is taller than the view its top is what counts.
+    let by = if under > 0.0 { std.num.min<f32>(under, std.num.max<f32>(-over, 0.0)) } else if over > 0.0 { -over } else { return false }
+    if !w.eph.scroll_by(view_id, by, std.num.max<f32>(all - high, 0.0), w.now_ns) { return false }
+    w.invalidate()
+    true
+}

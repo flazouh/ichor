@@ -1,0 +1,38 @@
+/// Pictures from outside, such as the icon of a site. An app reads them itself and hands them over in [[App.photos]].
+namespace ichor
+
+/// `side` by `side` points of four bytes each: red, green, blue and how solid it is. It is drawn as it is, so round
+/// its corners first. A part names it by `name`.
+@derive(Eq)
+pub struct Photo { name: str, side: u64, rgba: Vec<u8> }
+
+/// A photo that a window holds. With no picture the window had no room for it.
+@derive(Eq)
+priv struct Hung { name: str, image: ui.ImageId }
+
+/// Gives a window the photos that are new, and takes back those that the app has no more. True when any changed.
+priv fn take_photos<S: App<Msg>, Msg>(s: S, mut hung: Vec<Hung>, host: u64) -> bool needs { ui.WindowHost } {
+    if host == 0 { return false }
+    let kept: Vec<Hung> = []
+    let new: Vec<Photo> = []
+    App.photos(s) { p =>
+        let had = false
+        for each in hung { if each.name == p.name { kept.push(each.clone()); had = true } }
+        if !had { new.push(p.clone()) }
+    }
+    if new.is_empty() && kept.len() == hung.len() { return false }
+    for each in hung { if !each.image.is_none() && !kept.contains(each) { let _ = ui.WindowHost.release_image(host, each.image.raw.to_u64()) } }
+    for p in new {
+        let whole = p.side > 0 && p.rgba.len() == p.side * p.side * 4
+        kept.push(Hung { name: p.name.clone(), image: if whole { ui.ImageId { raw: ui.WindowHost.image(host, 0, p.rgba, p.side, p.side).to_u32() } } else { ui.ImageId.none() } })
+    }
+    hung = move kept
+    true
+}
+
+/// The photo `name`, if this window has it.
+priv fn photo_of<Msg>(v: Page<Msg>, name: str) -> Option<ui.ImageId> {
+    if name == "" { return .None }
+    for each in v.hung { if each.name == name && !each.image.is_none() { return .Some(each.image) } }
+    .None
+}

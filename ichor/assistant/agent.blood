@@ -640,7 +640,8 @@ priv fn noted(m: Memo) -> u64 { try { std.num.parse_u64(m.text)? } catch { std.M
 
 priv fn queue_act(k: u64, id: u64) -> QueueEvent { if k == 0 { .Edit { id } } else { .Remove { id } } }
 
-/// Content that arrives with its page: it fades in and rises into place.
+/// Content that arrives with its page: it fades in and rises into place. Put it outermost: inside something that is new
+/// as well it stands there at once.
 @inline
 pub fn reveal<Msg>(mut v: Page<Msg>, key: str, body: |mut Page<Msg>| -> ()) {
     let st = raw_style(mut v, ui.Style { fade_enter: true, enter_dy: LG, transition: .Curve(SLOW.enter) })

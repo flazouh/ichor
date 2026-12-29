@@ -14,7 +14,7 @@ ichor/          the library, one namespace in nine folders
   native/       what the engine does not ask of macOS: the theme, pinches, the title bar's double click, spoken words
 gallery/        the site of the system, an app like any other
 examples/       the smallest app
-tools/          the checks, and the scripts that write icons, logos and sky
+tools/          the checks, and the scripts that write icons, logos, pictures and sky
 docs/           foundations, this page, and what each part does
 ```
 
@@ -69,6 +69,7 @@ The closed sets, and the only files where a raw colour, font or spring may stand
 | `sky.blood`, `artwork.blood` | the dusk sky, as artwork for what is new |
 | `icons.blood`, `brands.blood`, `icon.blood` | the generated icon set, the colours of the marks in it, and the pen that draws them |
 | `logos.blood` | the generated logos of services, with their names |
+| `pictures.blood`, `picture.blood` | the generated pictures, and how one moves |
 | `glass.blood` | the glass every floating thing is drawn on, and the way it opens and closes |
 | `specimens.blood` | the foundations, drawn from their own lists |
 | `theme.blood` | dark, light, or as the system is |
@@ -85,7 +86,8 @@ The page an app draws on, and what every part is made with.
 | `follow.blood` | `message_scroller`, a scroll that keeps to its end |
 | `live.blood` | `live_region`, words a screen reader speaks when they change |
 | `inspect.blood` | `inspector`, and finding what is under the pointer on a drawn page for `App.inspects` |
-| `layout.blood` | `row`, `column`, `columns`, `card_row`, `scroll`, `card`, `frame`, `side`, `indent`, `text`, `prose`, `heading`, `icon` |
+| `layout.blood` | `row`, `column`, `columns`, `card_row`, `scroll`, `card`, `frame`, `side`, `page_card`, `page_split`, `indent`, `text`, `prose`, `heading`, `icon` |
+| `play.blood` | when a picture that moves asks for frames, rests, and starts again |
 | `rig.blood` | `Rig` to test an app without a window, `Studio` to take pictures of it |
 | `pieces.blood` | what many cards and rows are put together from |
 | `parts.blood` | what the parts share: highlights, folds, buttons on hover, measured text |
@@ -100,7 +102,7 @@ The parts of any app.
 | `list.blood` | `radio_group`, `checkbox_group`, `nav` |
 | `button.blood` | `button`, `icon_button` |
 | `controls.blood` | `switch`, `tabs`, `slider`, `range`, `input`, `field`, `select`, `setting_row`, `dismiss_layer` |
-| `forms.blood` | `checkbox`, `input_group`, `input_copy`, `number_field`, `input_message` |
+| `forms.blood` | `checkbox`, `input_group`, `input_copy`, `number_field`, `composer`, `input_message` |
 | `writing.blood` | `text_area`, `selectable_text`, and `Writing`, the text they hold, with its undo |
 | `touch.blood` | `touch_area`: the ends of a selection for a finger, and `touch_bar` |
 | `menus.blood` | `dropdown`, `context_area`, `combobox`, `autocomplete`, `command_menu`, `command_dialog` |
@@ -176,7 +178,7 @@ An app that runs assistants, from its first minute to its whole window.
 |---|---|
 | `start.blood` | `setup_window`, `first_run`, `recent_projects`, `open_project` |
 | `session.blood` | `session_head`, `session_list`, `session_card` |
-| `view.blood` | `session_view`: the head, what was said and where to write; `working_row` |
+| `view.blood` | `working_row` |
 | `shell.blood` | `app_rail`, `session_bar`, `agent_rows`, `app_update` |
 | `details.blood` | `details_panel`, `facts` |
 | `tasks.blood` | `task_board`, `task_card`, `task_row`, `task_page`, `stage_mark` |

@@ -15,14 +15,33 @@ priv const RISE: f32 = XS
 priv const CLOSED: f32 = 0.9
 
 /// The look for what floats over `l`: a menu, a tooltip. On the page that is glass. Over glass it
-/// is solid, because the blur shows the page and would cut a hole in the panel between them.
-fn Look.float(l: Look) -> Look { Look { depth: l.depth + 1, ..l.raise(2) } }
+/// is solid, because the blur shows the page and would cut a hole in the panel between them. A window
+/// that is glass is the page itself, so what floats there is glass too.
+fn Look.float(l: Look) -> Look { Look { depth: if l.window { 1 } else { l.depth + 1 }, window: false, ..l.raise(2) } }
 
 /// Frosted: it blurs the page under it.
 fn Look.is_frost(l: Look) -> bool { l.depth == 1 }
 
 /// See-through, so that whatever stands on it is thin ink too. Only glass is: the page is solid.
 fn Look.is_sheer(l: Look) -> bool { l.is_frost() }
+
+/// The ground of a window that is glass itself, thin enough for what is behind the window to tint it.
+/// A little black calms the system's frost in the dark; more of it would leave a black window on a
+/// dark desktop. Nothing solid lies on it: a [[page_card]] there is a [[Look.sheet]].
+fn Look.pane(l: Look) -> ui.Color { if l.mode is .Dark { HOUSING.with_alpha(0.20) } else { weighed(l.surface(), 0.72) } }
+
+/// `c` at `share`, for the layer of a window that is glass. The engine adds the bare glass to what is
+/// drawn there, so the colour has to give way itself.
+priv fn weighed(c: ui.Color, share: f32) -> ui.Color { ui.Color { r: c.r * share, g: c.g * share, b: c.b * share, a: share } }
+
+/// A page on such a ground: dense enough to be read, thin enough for the sky to colour it. It has no
+/// edge of its own, as the change of tone is one.
+fn Look.sheet(l: Look) -> ui.Style {
+    ui.Style { bg: .Some(if l.mode is .Dark { l.raise(1).surface().with_alpha(0.80) } else { rgb(0xffffff).with_alpha(0.66) }) }
+}
+
+/// What stands on such a ground, which takes thin ink.
+fn Look.on_pane(l: Look) -> Look { Look { depth: 1, window: true, ..l } }
 
 /// What a raised surface adds to the pane it stands on.
 fn Look.lift(l: Look) -> ui.Color {

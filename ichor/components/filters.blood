@@ -41,7 +41,7 @@ pub fn Filters.busy(f: Filters) -> bool {
 pub fn filter_bar<Msg>(mut v: Page<Msg>, key: str, f: Filters, what: str, count: u64, send: |move FilterEvent| -> Msg) {
     let look = v.look
     raw_row(mut v, key, ui.Box { gap: SM, align: .Center }) { mut v =>
-        raw_col(mut v, "find", ui.Box {}) { mut v => input_search(mut v, "field", what, .Search, "Search ${what}", f.find, { move t => send(.Find { text: move t }) }) }
+        raw_col(mut v, "find", ui.Box {}) { mut v => input_search(mut v, "field", "Search ${what}", .Search, "Search ${what}", f.find, { move t => send(.Find { text: move t }) }) }
         if f.busy() {
             draw_text(mut v, "n", if count == 0 { "Nothing found" } else { "${count} found" }, .Caption, .Normal, look.muted(), look)
             button(mut v, "clear", "Clear", .None, ButtonSpec { kind: .Ghost }, send(.Clear))

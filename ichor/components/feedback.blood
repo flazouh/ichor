@@ -131,7 +131,12 @@ pub struct Toast { id: u64, status: Status, title: str, detail: str = "" }
 
 /// The toasts on show, the newest last.
 @derive(Eq)
-pub struct Toasts { priv list: Vec<Toast> = [], priv next: u64 = 1 }
+pub struct Toasts {
+    priv list: Vec<Toast> = []
+    priv next: u64 = 1
+    /// The one that went last, and how many were in front of it: it is drawn until it has faded.
+    priv went: Option<(Toast, u64)> = .None
+}
 
 pub fn Toasts.new() -> Toasts { Toasts {} }
 
@@ -145,7 +150,8 @@ pub fn Toasts.push(mut t: Toasts, status: Status, title: str, detail: str) -> u6
 
 pub fn Toasts.drop(mut t: Toasts, id: u64) {
     let keep: Vec<Toast> = []
-    for x in t.list { if x.id != id { keep.push(x.clone()) } }
+    let n = t.list.len()
+    for i in 0..n { if t.list[i].id != id { keep.push(t.list[i].clone()) } else { t.went = .Some((t.list[i].clone(), n - 1 - i)) } }
     t.list = move keep
 }
 
@@ -157,35 +163,58 @@ priv const TOAST_W: f32 = 320.0
 
 /// The toasts in the bottom right corner of the window, piled with the newest in front. The pile
 /// spreads under the pointer. Declare it last in a full-window stack.
+/// On an iPhone only the newest shows, as wide as the page, and it takes room of its own: put it in the page's column,
+/// over the tabs, so that it covers nothing.
 pub fn toasts<Msg>(mut v: Page<Msg>, key: str, t: Toasts, close: |u64| -> Msg) {
     let n = t.list.len()
     // The number of toasts ever pushed, on its way: what it still has to go is how far the newest
     // is from being in, and the others move back by the same amount.
     let pushed = t.next.to_f32()
     let late = ui.clamp01(pushed - raw_spring(mut v, "${key}-pushed", pushed, REVEAL))
-    if n == 0 { return }
-    let shown = std.num.min<u64>(n, TOAST_MOST)
-    let tall: f32 = 44.0
-    for x in t.list { if x.detail != "" { tall = 60.0 } }
-    raw_col(mut v, key, ui.Box { h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(XXL) }) { mut v =>
+    let shown = std.num.min<u64>(n, if v.look.touch { 1 } else { TOAST_MOST })
+    // The engine fades what is gone without its icons, so a toast that goes is drawn whole until it is out of sight.
+    for i in n - shown..n { let _ = raw_spring(mut v, "here-${t.list[i].id}", 1.0, SLOW) }
+    let fades = if t.went is .Some(w) { ui.clamp01(raw_spring(mut v, "here-${w.0.id}", 0.0, SLOW)) } else { 0.0 }
+    if n == 0 && fades < 0.01 { return }
+    let hand = v.look.touch
+    let edge = if hand { v.look.margin() } else { XXL }
+    let wide = if hand { v.room - edge * 2.0 } else { TOAST_W }
+    // On a page this narrow a sentence takes two lines.
+    let tall: f32 = if hand { 60.0 } else { 44.0 }
+    for x in t.list { if x.detail != "" { tall = if hand { 76.0 } else { 60.0 } } }
+    if n == 0 && t.went is .Some(w) && w.0.detail != "" { tall = if hand { 76.0 } else { 60.0 } }
+    let low = XL + if v.under { v.foot_h } else { 0.0 }
+    // The page takes the room back while the last one goes down and out.
+    let room: ui.Sizing = if n == 0 { .Fixed((edge + tall + low) * fades) } else { .Hug }
+    // Only the outermost of what is new comes in, so the first one comes with the whole pile.
+    let first = raw_style(mut v, ui.Style { fade_enter: true, enter_dy: XL, transition: .Curve(REVEAL.enter) })
+    raw_col(mut v, key, if hand { ui.Box { style: first, h: room, pad: ui.Insets { bottom: low, ..ui.Insets.all(edge) } } } else { ui.Box { style: first, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(edge) } }) { mut v =>
         let up = v.look.float()
         let id = raw_scope_id(v).child("pile")
         let over = raw_hover_within(mut v, id)
         let spread = ui.clamp01(raw_spring(mut v, "spread", if over { 1.0 } else { 0.0 }, MODERATE))
         let step = MD + tall * spread
-        let height = tall + (shown - 1).to_f32() * step
-        raw_stack(mut v, "pile", ui.Box.fixed(TOAST_W, height)) { mut v =>
+        let height = tall + (std.num.max<u64>(shown, 1) - 1).to_f32() * step
+        raw_stack(mut v, "pile", ui.Box.fixed(wide, height)) { mut v =>
+            if fades >= 0.01 && t.went is .Some(w) {
+                let back = std.num.min<u64>(w.1, TOAST_MOST).to_f32()
+                let shy = back * MD * (1.0 - spread)
+                let going = raw_style(mut v, ui.Style { opacity: fades })
+                raw_col_at(mut v, "toast", w.0.id, ui.Box { style: going, h: .Fill, pad: ui.Insets { left: shy, top: std.num.max<f32>(height - tall - back * step, 0.0), right: shy, bottom: 0.0 } }) { mut v =>
+                    toast_face(mut v, w.0, wide - shy * 2.0, tall, 1.0, if w.1 == 0 { 1.0 } else { spread }, up, close(w.0.id))
+                }
+            }
             for j in 0..shown {
                 // The oldest first, so the newest is drawn over it.
                 let k = shown - 1 - j
                 let back = std.num.max<f32>(k.to_f32() - late, 0.0)
                 let shy = back * MD * (1.0 - spread)
                 let x: view Toast = t.list[n - 1 - k]
-                let come = raw_style(mut v, ui.Style { fade_enter: true, fade_exit: true, enter_dy: XL, transition: .Curve(REVEAL.enter) })
+                let come = raw_style(mut v, ui.Style { fade_enter: true, enter_dy: XL, transition: .Curve(REVEAL.enter) })
                 raw_col_at(mut v, "toast", x.id, ui.Box { style: come, h: .Fill, pad: ui.Insets { left: shy, top: std.num.max<f32>(height - tall - back * step, 0.0), right: shy, bottom: 0.0 } }) { mut v =>
                     // One pane does not blur another, so the words of a toast behind would show through.
                     let words = std.num.max<f32>(1.0 - back, spread)
-                    toast_face(mut v, x, TOAST_W - shy * 2.0, tall, if k == 0 { 1.0 - late } else { 1.0 }, ui.clamp01(words), up, close(x.id))
+                    toast_face(mut v, x, wide - shy * 2.0, tall, if k == 0 { 1.0 - late } else { 1.0 }, ui.clamp01(words), up, close(x.id))
                 }
             }
         }

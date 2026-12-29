@@ -1,0 +1,34 @@
+/// What a whole page is made of, in the gallery: the head of a page, rows in groups and the tabs of a phone.
+namespace gallery
+
+fn key_mark() -> ichor.Project { ichor.Project { name: "Key", icon: .Some(.Key), hue: .Some(.Amber) } }
+fn some_keys() -> Vec<str> { ["7QK2M", "XW4RD", "B9TNE", "HC3VA", "P6JYF", "M2ZKT"] }
+
+fn page_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
+    match p {
+        .SetupPage => {
+            let alone = k == "On its own" || k == "With a picture"
+            let at: u64 = if k == "A step" { 1 } else { 0 }
+            let page = if alone { ichor.SetupPage { title: "Harbour is locked", detail: "Two requests wait.", mark: .Some(key_mark()), picture: if k == "With a picture" { .Some(.Locked) } else { .None } } } else { ichor.SetupPage { title: if at == 0 { "This device" } else { "Sign in" }, detail: "It says whose keys these are, and it opens nothing.", steps: [ichor.SetupStep { name: "This device", done: at > 0 }, ichor.SetupStep { name: "Sign in" }], at, slim: true } }
+            ichor.setup_page(mut v, "p", page, { _ => .Nothing }, { mut v =>
+                if at > 0 { ichor.button(mut v, "back", "Back", .None, ichor.ButtonSpec { kind: .Ghost }, .Nothing) }
+                ichor.button(mut v, "go", if alone { "Unlock" } else { "Continue" }, .None, ichor.ButtonSpec { kind: .Primary }, .Nothing)
+            }) { mut v => if !alone { for who in ["Google", "GitHub"] { ichor.item_row(mut v, who, ichor.Item { label: "Continue with $who", mark: .Some(ichor.service(who)) }, [], ichor.ItemSpec { opens: true }, { _ => .Nothing }) } } }
+        }
+        .ThingHead => ichor.thing_head(mut v, "h", if k == "A service" { ichor.service("GitHub") } else { key_mark() }, if k == "A long name" { "STRIPE_WEBHOOK_SIGNING_SECRET_OF_THE_SECOND_ACCOUNT" } else if k == "A service" { "github.com" } else { "STRIPE_KEY" }, if k == "A service" { "dana" } else { "shop" }) { mut v => if k == "With a badge" { ichor.badge(mut v, "b", "prod", .Dot, .Orange) } }
+        .GroupHead => ichor.column(mut v, "all", ichor.Flow {}) { mut v =>
+            ichor.group_head(mut v, "g", "shop", if k == "With a note" { "2" } else { "" })
+            for one in ["STRIPE_KEY", "DATABASE_URL"] { ichor.item_row(mut v, one, ichor.Item { label: one.clone(), mark: .Some(key_mark()) }, [ichor.ItemAct { label: "Copy", icon: .Some(.Copy), tool: true }], ichor.ItemSpec { opens: true }, { _ => .Nothing }) }
+        }
+        .ValueRow => ichor.value_row(mut v, "r", if k == "Open" { "User" } else { "Value" }, if k == "Open" { "dana" } else if k == "Long" { "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKexampleexampleexampleexampleexampleexampleexampleexampleexample dana@harbour" } else { "harbour-4417" }, if k == "Hidden" { .Some(false) } else if k == "Shown" { .Some(true) } else { .None }, .Nothing, .Nothing)
+        .Exact => ichor.exact(mut v, "e", if k == "Long" { "cd '/Applications/Harbour.app/Contents/Resources' && ./install.sh --folder /usr/local/harbour --name studio --account dana --with-agents --log /usr/local/harbour/install.log" } else { "npm run deploy" })
+        .PassingCode => ichor.passing_code(mut v, "c", "One-time code", if k == "Not known yet" { "" } else { "482913" }, match k { "Nearly over" => 4, "Not known yet" => 0, _ => 21 }, 30)
+        .KeyParts => ichor.key_parts(mut v, "k", some_keys(), if k == "Two to a row" { 2 } else { 3 })
+        _ => ichor.foot_tabs(mut v, "t", [ichor.FootTab { label: "Requests", icon: .Notification, count: match k { "Two wait" => 2, "Many wait" => 14, _ => 0 } }, ichor.FootTab { label: "Items", icon: .Key }, ichor.FootTab { label: "Activity", icon: .Clock }, ichor.FootTab { label: "Devices", icon: .Laptop }], if k == "Another one" { 1 } else { 0 }, { _ => .Nothing })
+    }
+}
+
+fn page_live(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
+    if p is .FootTabs { ichor.foot_tabs(mut v, "t", [ichor.FootTab { label: "Requests", icon: .Notification, count: 2 }, ichor.FootTab { label: "Items", icon: .Key }, ichor.FootTab { label: "Activity", icon: .Clock }], d.foot, { at => .Demo(.Foot { at }) }); return }
+    page_state(p, match p { .ThingHead => "With a badge", .SetupPage => "A step", .ValueRow => "Hidden", _ => "" }, mut v)
+}

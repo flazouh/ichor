@@ -14,7 +14,8 @@ Each is a closed set, and an app picks from it by name. The Foundations pages of
 | `Motion` | Fast 80 ms, Moderate 160 ms, Reveal 220 ms, Slow 240 ms |
 | `Hue` | Gray, Blue, Green, Amber, Orange, Red, Pink, Purple, Teal, Cyan |
 | `Icon` | 94 rounded, filled icons in 12, 16, 18 and 20 pt, and a mark for each of 29 languages and 38 frameworks and tools in the colours of its project |
-| `Logo` | The real logos of 40 services, for accounts and connectors |
+| `Logo` | The real logos of 43 services, for accounts and connectors |
+| `Picture` | 21 pictures for the steps of a setup and for empty pages |
 
 There is one density, the compact one. Every window zooms from 75% to 200% in steps of 5% with ⌘+, ⌘− and ⌘0 or a pinch,
 and two clicks on an empty place do what they do on a title bar. An app that keeps the size says so in
@@ -34,13 +35,28 @@ The logos of services are the real ones. `service("Slack")` gives a row the logo
 letters when there is none. To add a logo, put its SVG file in `tools/logos`, name it in `tools/logos.py` and run it.
 A logo belongs to its owner: use it to name the service, and keep its shape and its colours.
 
+The rounded illustrations in `ichor/foundations/scenes.blood` combine filled Ichor glyphs with the cream and copper palette.
+The vault, Ace welcome and Dictation setup illustrations use layered SVG drawings in `tools/scenes`. Run `python3 tools/scenes.py` after changing their shapes,
+lighting or motion. The lock, approval and import share that dial. Only pass an opening state after success.
+Drive `Gathering.step` with the count actually saved. Paused imports must never appear complete.
+Reduced motion shows the settled state. Use `SetupPage.wordmark` only for a matching product and supply its accessible title.
+
+A site or a person has a picture of its own that no set can hold. An app reads it, rounds its corners and hands it over as
+a `Photo` in `App.photos`, and a `Project` shows it by name in `photo`, with letters until it is there. A window
+lets go of a photo that the app no longer hands over.
+
 ## Rules
 
 - One highlight per list. It glides to the row under the pointer; it is never redrawn per row.
 - What is lit is what a click hits. Hit areas meet, with no dead gap between rows.
 - Selecting never moves a neighbour. Labels reserve the width of their bold form.
-- The window is plain. The sky shows only in `news`, `changelog` and `tip`, which draw it themselves;
-  an app that asks for it does not compile. Words never stand on it.
+- For Ace windows with glass, choose `Sky.Whole` behind navigation or `Sky.Dawn` for focused setup.
+  Windows, sidebars, tips, news and the changelog use Copper Dark or Copper Light to match the current appearance.
+  Regenerate both backgrounds with `python3 tools/sky.py`.
+- Use `SideItem` without a hue for cream and copper navigation. Supply a hue only when it carries meaning.
+  Use `page_card` or `page_split` beside it. Both draw an opaque edge-to-edge surface without a rim.
+- Use `in_line` to align titles and controls with row text. Use `setting_choice` for a few short choices.
+  It stacks on touch screens and below 520 points of available width. Keep one primary action per task.
 - What floats is frosted glass: menus, pickers, dialogs and tooltips.
   Everything on it turns to thin ink that lets the glass through.
 - Glass is white at 4% in the dark and 60% in the light, in a hairline of ink at 12%.

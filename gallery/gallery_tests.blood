@@ -315,7 +315,7 @@ test "queued messages open under the pointer, trade places and go away" {
 
 test "a text area takes typing, moves by word and replaces a selection" {
     let h = stage(.Composer)
-    let area = h.spot(demo(.Composer).child("say").child("text").child("area"))
+    let area = h.spot(say_id().child("entry").child("text").child("area"))
     assert area.w > 0.0
     h.move_to(area.x + 20.0, area.y + 10.0)
     h.press_at(area.x + 20.0, area.y + 10.0)
@@ -423,6 +423,31 @@ test "nothing is off the scales, light pages 4 of 6" { assert off_scale(.Light, 
 test "nothing is off the scales, light pages 5 of 6" { assert off_scale(.Light, 4) == "" }
 test "nothing is off the scales, light pages 6 of 6" { assert off_scale(.Light, 5) == "" }
 
+/// Where a press shows on more than the one control that is held, on every sixth page from page `at`.
+/// Nothing pressed at all is wrong too: the look would then have gone by without a word.
+fn loose_presses(at: u64) -> str {
+    let found = ""
+    let sum: u64 = 0
+    let h = stage(.Overview)
+    for i in 0..PARTS.len() {
+        if i % 6 != at { continue }
+        h.app.state.go(PARTS[i])
+        h.turn()
+        let (tried, wrong) = h.presses()
+        sum += tried
+        if wrong > 0 { found.push("${PARTS[i]} ${wrong} of ${tried}, ") }
+    }
+    if sum == 0 { found.push("nothing was pressed") }
+    move found
+}
+
+test "a press shows on the control that is held and no other, 1 of 6" { assert loose_presses(0) == "" }
+test "a press shows on the control that is held and no other, 2 of 6" { assert loose_presses(1) == "" }
+test "a press shows on the control that is held and no other, 3 of 6" { assert loose_presses(2) == "" }
+test "a press shows on the control that is held and no other, 4 of 6" { assert loose_presses(3) == "" }
+test "a press shows on the control that is held and no other, 5 of 6" { assert loose_presses(4) == "" }
+test "a press shows on the control that is held and no other, 6 of 6" { assert loose_presses(5) == "" }
+
 /// The parts of one third whose page lacks something, or shows a state that is empty.
 fn thin_pages(third: u64) -> str {
     let thin = ""
@@ -496,6 +521,19 @@ test "toasts pile up, spread under the pointer and go away" {
     assert h.app.state.d.toasts.len() == 1
 }
 
+test "a toast that goes is drawn whole until it has faded" {
+    let h = stage(.Toast)
+    let off = ichor.toast_id(ichor.root().child("toasts"), 1)
+    h.click(push_id("info"))
+    h.settle()
+    h.click(off)
+    assert h.app.state.d.toasts.len() == 0
+    h.frame()
+    assert h.has(off)
+    h.settle()
+    assert !h.has(off)
+}
+
 test "a toast leaves on its own only by its own id" {
     let t = ichor.Toasts.new()
     let a = t.push(.Info, "One", "")
@@ -566,10 +604,35 @@ test "a filter shows as a chip that takes it off" {
 
 fn say_id() -> ichor.Id { demo(.Composer).child("say") }
 
+test "the gallery offers only the two Copper appearances" {
+    let themes = theme_list()
+    assert themes.len() == 2
+    assert themes[0].name == "Copper Dark" && themes[0].dark
+    assert themes[1].name == "Copper Light" && !themes[1].dark
+}
+
+test "the composer starts compact and previews dictation" {
+    let h = stage(.Composer)
+    let id = say_id()
+    let bar = id.child("entry").child("bar")
+    assert h.spot(id).h == 40.0
+    h.click(id.child("entry").child("text").child("area"))
+    h.type_text("Test")
+    h.click(bar.child("mic").child("hit"))
+    h.settle()
+    assert h.app.state.d.dictation is .Listening
+    assert !h.has(demo(.Composer).child("mic"))
+    let stop = ichor.dictation_id(bar.child("mic"))
+    assert h.spot(stop).y >= h.spot(id).y && h.spot(stop).y + h.spot(stop).h <= h.spot(id).y + h.spot(id).h
+    h.click(stop)
+    assert h.app.state.d.dictation is .Transcribing
+    assert h.app.state.d.say.text == "Test"
+}
+
 test "an at sign lists people, and the pick is one piece" {
     let h = stage(.Composer)
     h.app.state.d.say.focused = true
-    h.click(say_id().child("text").child("area"))
+    h.click(say_id().child("entry").child("text").child("area"))
     h.type_text("Ask @b")
     h.settle()
     assert h.has(say_id().child("mentions").child("rows").index(0))
@@ -582,7 +645,7 @@ test "an at sign lists people, and the pick is one piece" {
 
 test "Up brings back what was sent and Down clears it" {
     let h = stage(.Composer)
-    h.click(say_id().child("text").child("area"))
+    h.click(say_id().child("entry").child("text").child("area"))
     h.type_text("First")
     h.press("enter")
     h.type_text("Second")
@@ -1084,7 +1147,7 @@ test "a pressed button gives up one point on every side" {
     let list = stage(.Dropdown)
     for (h, id) in [(button, demo(.Button).child("acts").child("draft")), (list, demo(.Dropdown).child("shown").child("button"))] {
         let full = h.spot(id.child("full"))
-        let held = h.spot(id.child("held").child("r"))
+        let held = h.spot(id.child("pressed").child("r"))
         assert full.w > 2.0 && held.x == full.x + 1.0 && held.y == full.y + 1.0
         assert held.w == full.w - 2.0 && held.h == full.h - 2.0
     }

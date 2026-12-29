@@ -1,0 +1,255 @@
+/// What the pages of an app are made of beside rows: a page for one moment, the head of a thing and its values, and the
+/// tabs at the foot of a phone.
+namespace ichor
+
+/// Lines that are each in the middle.
+priv fn middle_lines<Msg>(mut v: Page<Msg>, key: str, s: str, role: Role, weight: Weight, ink: ui.Color, width: f32, look: Look) {
+    let font = look.font(role, weight)
+    let laid = lay_out(mut v, s, font, width)
+    // Lines of about one length: as narrow as it goes without one more line, so that no word stands alone on the last.
+    if laid.lines.len() > 1 {
+        let (few, wide) = (width * 0.5, width)
+        for _ in 0..6u64 {
+            let w = (few + wide) * 0.5
+            if lay_out(mut v, s, font, w).lines.len() > laid.lines.len() { few = w } else { wide = w }
+        }
+        laid = lay_out(mut v, s, font, wide)
+    }
+    let st = raw_style(mut v, ui.Style { font, color: .Some(ink) })
+    raw_col(mut v, key, ui.Box { w: .Fixed(width), align: .Center }) { mut v =>
+        for i in 0..laid.lines.len() {
+            let l = laid.lines[i]
+            raw_row_ix(mut v, i, ui.Box { h: .Fixed(line_pt(role)), align: .Center, justify: .Center }) { mut v => raw_text_box(mut v, "t", s[l.from..l.to], .Hug, .Hug, st) }
+        }
+    }
+}
+
+/// One step of a [[setup_page]].
+@derive(Eq)
+pub struct SetupStep { name: str, done: bool = false }
+
+@derive(Copy, Eq, Show)
+pub enum Wordmark { Vault }
+
+/// What a [[setup_page]] says. With `steps` it is one of a few in a row, and `at` is the one on show.
+@derive(Eq)
+pub struct SetupPage { title: str, detail: str = "", mark: Option<Project> = .None
+    /// Stands where the mark does. It makes room for the keyboard of a phone.
+    picture: Option<Picture> = .None
+    /// Replace the setup title with the corresponding vector logo when space permits.
+    wordmark: Option<Wordmark> = .None
+    /// The vault in the picture opens now.
+    opens: Option<Unlocking> = .None
+    steps: Vec<SetupStep> = [], at: u64 = 0
+    /// Keeps the parts as narrow as the words over them: a field, or a few rows to choose from.
+    slim: bool = false
+    /// Puts the parts at the foot of a phone, under the thumb: a few rows to choose from. A field stays by its words.
+    low: bool = false
+}
+
+/// A page for one moment on the sky of a window: a step of a setup, or a door that is shut. A bar for each step, then what
+/// it is about with its parts close under it, all in the middle of what is left. With steps `acts` keep their place at the
+/// foot, and a bar opens its step. Without, they stand under the parts, and on a phone at the foot too when it is `low`.
+/// Put it on a [[page_card]] that is `.Bare`.
+@inline
+pub fn setup_page<Msg>(mut v: Page<Msg>, key: str, s: SetupPage, go: |u64| -> Msg, acts: |mut Page<Msg>| -> (), body: |mut Page<Msg>| -> ()) {
+    let look = v.look
+    let alone = s.steps.len() == 0
+    let low = s.low && look.touch
+    let least = if alone { stand_height(mut v) } else { 0.0 }
+    raw_col(mut v, key, ui.Box { h: .Fill, gap: if alone { SM } else { XXL }, justify: .Center }.with_min(0.0, least)) { mut v =>
+        if !alone { raw_col(mut v, "top", ui.Box { align: .Center }) { mut v => raw_row(mut v, "steps", ui.Box { w: .Hug, gap: XS }) { mut v => for i in 0..s.steps.len() { setup_bar(mut v, i, s.steps[i], i == s.at, look, go(i)) } } } }
+        raw_col(mut v, "mid", ui.Box { h: if alone && !low { .Hug } else { .Fill }, gap: XXL, justify: .Center }) { mut v =>
+            raw_col_at(mut v, "say", s.at, ui.Box { h: if low { .Fill } else { .Hug }, gap: XL, align: .Center, justify: .Center }) { mut v =>
+                if s.picture is .Some(p) { if !v.short { picture(mut v, "picture", p, if alone && s.wordmark is .None { .Lg } else { .Md }, s.opens) } }
+                else if s.mark is .Some(p) { draw_project(mut v, "mark", p, .Xxl, look) }
+                raw_col(mut v, "head", ui.Box { gap: SM, align: .Center }) { mut v =>
+                    let width = std.num.min<f32>(v.room - MD * 2.0, 400.0)
+                    if s.wordmark is .Some(.Vault) && !v.short { copper_mark(mut v, "t", s.title) }
+                    else { middle_lines(mut v, "t", s.title, .Display, .Semibold, look.ink(), width, look) }
+                    if s.detail != "" { middle_lines(mut v, "d", s.detail, .Body, .Normal, look.muted(), width, look) }
+                }
+            }
+            raw_col_at(mut v, "at", s.at, ui.Box { gap: XL }) { mut v =>
+                let room = v.room
+                let w = if s.slim { std.num.min<f32>(room - if look.touch { MD * 2.0 } else { 0.0 }, SLIM) } else { room }
+                raw_col(mut v, "in", ui.Box { gap: XL, pad: ui.Insets.xy((room - w) * 0.5, 0.0) }) { mut v => raw_within(mut v, w) { mut v => body(mut v) } }
+            }
+        }
+        raw_row(mut v, "acts", ui.Box { gap: SM, justify: if alone { .Center } else { .End }, pad: ui.Insets.xy(if look.touch { MD } else { 0.0 }, 0.0) }) { mut v => acts(mut v) }
+    }
+}
+
+/// How high what stands alone on a page is at least, so that it is in the middle of what is left under a title, and a
+/// little over it. With a keyboard there it is as high as it is.
+priv fn stand_height<Msg>(mut v: Page<Msg>) -> f32 { if v.short { 0.0 } else { raw_height(mut v) / v.scale * 0.6 } }
+
+/// The head of a page that asks for something to be done: its picture and its words in the middle, over `acts`.
+@inline
+pub fn page_lead<Msg>(mut v: Page<Msg>, key: str, shows: Picture, title: str, detail: str, acts: |mut Page<Msg>| -> ()) {
+    let look = v.look
+    raw_col(mut v, key, ui.Box { gap: XL, align: .Center }) { mut v =>
+        if !v.short { picture(mut v, "picture", shows) }
+        lead_words(mut v, title, detail, look)
+        raw_row(mut v, "acts", ui.Box { w: .Hug, gap: SM }) { mut v => acts(mut v) }
+    }
+}
+
+priv fn lead_words<Msg>(mut v: Page<Msg>, title: str, detail: str, look: Look) {
+    raw_col(mut v, "head", ui.Box { gap: SM, align: .Center }) { mut v =>
+        let width = std.num.min<f32>(v.room - MD * 2.0, 400.0)
+        middle_lines(mut v, "t", title, .Display, .Semibold, look.ink(), width, look)
+        if detail != "" { middle_lines(mut v, "d", detail, .Body, .Normal, look.muted(), width, look) }
+    }
+}
+
+priv const SLIM: f32 = 380.0
+
+/// The bar of a step: bright for the one on show, half for one that is done, faint for one to come.
+priv fn setup_bar<Msg>(mut v: Page<Msg>, i: u64, s: SetupStep, on: bool, look: Look, move msg: Msg) {
+    let w: f32 = 24.0
+    raw_stack_ix(mut v, i, ui.Box.fixed(w + MD, 20.0)) { mut v =>
+        let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+        let ink = if on { look.ink() } else if warm || s.done { look.muted() } else { look.faint() }
+        let st = raw_style(mut v, ui.Style { bg: .Some(ink), radius: 1.0, transition: .Curve(MODERATE.enter) })
+        hit(mut v, s.name, R_XS, move msg)
+        raw_describe(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if s.done { "Done" } else { "" })
+        raw_col(mut v, "bar", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => raw_decorative(mut v); raw_rect(mut v, "r", ui.Box { style: st, ..ui.Box.fixed(w, 2.0) }) }
+    }
+}
+
+/// Where things stand in a [[setup_page]]: the bar of step `i`, what step `i` holds, and its buttons.
+pub fn setup_bar_id(id: Id, i: u64) -> Id { id.child("top").child("steps").index(i).child("hit") }
+pub fn setup_body(id: Id, i: u64) -> Id { id.child("mid").child("at").index(i).child("in") }
+pub fn setup_acts(id: Id) -> Id { id.child("acts") }
+
+/// The head of a page about one thing: its mark, its name and a line under it, with badges after the name. The name
+/// wraps where it is long, so none of it is lost.
+@inline
+pub fn thing_head<Msg>(mut v: Page<Msg>, key: str, mark: Project, title: str, detail: str, badges: |mut Page<Msg>| -> ()) {
+    let look = v.look
+    raw_row(mut v, key, ui.Box { gap: LG, align: .Center }) { mut v =>
+        draw_project(mut v, "mark", mark, .Xl, look)
+        raw_col(mut v, "words", ui.Box {}) { mut v =>
+            let st = raw_style(mut v, ui.Style { font: look.font(.Title, .Semibold), color: .Some(look.ink()) })
+            raw_text_box(mut v, "t", title, .Fill, .Hug, st)
+            if detail != "" { draw_prose(mut v, "d", detail, .Caption, look.muted(), look) }
+        }
+        raw_row(mut v, "badges", ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v => badges(mut v) }
+    }
+}
+
+/// Words of a program, line for line, in a well. It wraps, so nothing of it is hidden.
+pub fn exact<Msg>(mut v: Page<Msg>, key: str, text: str) {
+    let look = v.look
+    let mono = look.mono()
+    let laid = lay_out(mut v, text, mono, v.room - LG * 2.0)
+    let well = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Field)), radius: R_MD })
+    let ink = raw_style(mut v, ui.Style { font: mono, color: .Some(look.ink()) })
+    raw_col(mut v, key, ui.Box { style: well, pad: ui.Insets.xy(LG, MD) }) { mut v =>
+        for i in 0..laid.lines.len() {
+            let l = laid.lines[i]
+            raw_row_ix(mut v, i, ui.Box { h: .Fixed(line_pt(.Caption)), align: .Center }) { mut v => raw_text_box(mut v, "t", text[l.from..l.to], .Hug, .Hug, ink) }
+        }
+    }
+}
+
+/// A value under its name, all of it, with a way to copy it. `shown` is for one that is hidden until it is asked for: its
+/// dots say nothing about its length.
+pub fn value_row<Msg>(mut v: Page<Msg>, key: str, name: str, value: str, shown: Option<bool>, move show: Msg, move copy: Msg, copied: bool = false) {
+    let look = v.look
+    raw_row(mut v, key, ui.Box { gap: XS, align: .Center, pad: ui.Insets.xy(MD, XS) }) { mut v =>
+        raw_col(mut v, "is", ui.Box { gap: XXS }) { mut v =>
+            draw_text(mut v, "n", name, .Caption, .Normal, look.muted(), look)
+            draw_prose(mut v, "t", if shown is .Some(on) && !on { "••••••••••" } else { value }, .Body, look.ink(), look)
+        }
+        if shown is .Some(on) { icon_button(mut v, "show", if on { "Hide" } else { "Show" }, if on { .Hide } else { .Show }, ButtonSpec { kind: .Ghost }, move show) }
+        icon_button(mut v, "copy", "Copy", .Copy, ButtonSpec { kind: .Ghost, copied }, move copy)
+    }
+}
+
+pub fn value_show(id: Id) -> Id { id.child("show").child("hit") }
+pub fn value_copy(id: Id) -> Id { id.child("copy").child("hit") }
+
+/// A code that is good for a short time, large, with a ring that empties. `lasts` is out of `of` seconds. The ring turns
+/// red for the last five.
+pub fn passing_code<Msg>(mut v: Page<Msg>, key: str, name: str, code: str, lasts: u64, of: u64) {
+    let look = v.look
+    raw_col(mut v, key, ui.Box { gap: XXS }) { mut v =>
+        draw_text(mut v, "n", name, .Caption, .Normal, look.muted(), look)
+        raw_row(mut v, "line", ui.Box { w: .Hug, h: .Fixed(line_pt(.Display)), gap: LG, align: .Center }) { mut v =>
+            let half = code.len() / 2
+            let shown = if code.is_empty() { "••• •••" } else { "${code[0..half]} ${code[half..code.len()]}" }
+            let st = raw_style(mut v, ui.Style { font: look.big_figures(), color: .Some(look.ink()) })
+            raw_text_box(mut v, "code", shown, .Hug, .Hug, st)
+            if lasts > 0 {
+                draw_ring(mut v, "ring", .Some(lasts.to_f32() / std.num.max<u64>(of, 1).to_f32()), ICON_LG, if lasts <= 5 { Hue.Red.mark(look) } else { look.accent_ink() }, look)
+                raw_describe(mut v, 0, counted(lasts, "second"))
+                draw_text(mut v, "left", "$lasts s", .Caption, .Normal, look.muted(), look)
+            }
+        }
+    }
+}
+
+/// A long key in its parts, each with its number, to be read off or written down. `cols` stand side by side.
+pub fn key_parts<Msg>(mut v: Page<Msg>, key: str, parts: [str], cols: u64) {
+    let look = v.look
+    let across = std.num.max<u64>(cols, 1)
+    let w = std.f32.floor((v.room - SM * (across - 1).to_f32()) / across.to_f32())
+    let well = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Field)), radius: R_SM })
+    let ink = raw_style(mut v, ui.Style { font: look.mono_body(), color: .Some(look.ink()) })
+    raw_col(mut v, key, ui.Box { gap: SM }) { mut v =>
+        let at: u64 = 0
+        while at < parts.len() {
+            let from = at
+            raw_row_at(mut v, "row", from / across, ui.Box { gap: SM }) { mut v =>
+                for i in from..std.num.min<u64>(from + across, parts.len()) {
+                    raw_row_ix(mut v, i, ui.Box { gap: SM, align: .Center, style: well, pad: ui.Insets.xy(MD, 0.0), ..ui.Box.fixed(w, 32.0) }) { mut v =>
+                        raw_row(mut v, "n", ui.Box { w: .Fixed(14.0) }) { mut v => draw_text(mut v, "t", "${i + 1}", .Micro, .Normal, look.muted(), look) }
+                        raw_text_box(mut v, "t", parts[i], .Hug, .Hug, ink)
+                    }
+                }
+            }
+            at += across
+        }
+    }
+}
+
+/// A place at the foot of a phone. `count` is how much waits there.
+@derive(Eq)
+pub struct FootTab { label: str, icon: Icon, count: u64 = 0 }
+
+priv const FOOT_H: f32 = 40.0
+
+/// The places of an app at the foot of a phone, each as wide as the others. Declare it last in the column of the page.
+/// While the keyboard is there it leaves its room to the page.
+pub fn foot_tabs<Msg>(mut v: Page<Msg>, key: str, list: [FootTab], chosen: u64, pick: |u64| -> Msg) {
+    if v.short { return }
+    let look = v.look
+    let n = std.num.max<u64>(list.len(), 1)
+    let w = std.f32.floor((v.room - MD * 2.0) / n.to_f32())
+    raw_row(mut v, key, ui.Box { justify: .Center, pad: ui.Insets.xy(MD, 0.0) }) { mut v =>
+        for i in 0..list.len() {
+            let t: view FootTab = list[i]
+            let on = i == chosen
+            raw_stack_ix(mut v, i, ui.Box.fixed(w, FOOT_H)) { mut v =>
+                hit(mut v, t.label, R_MD, pick(i))
+                raw_describe(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if t.count > 0 { "${t.count}" } else { "" })
+                raw_col(mut v, "face", ui.Box { h: .Fill, gap: XXS, align: .Center, justify: .Center }) { mut v =>
+                    raw_decorative(mut v)
+                    draw_icon(mut v, "i", t.icon, ICON_XL, if on { look.accent_ink() } else { look.muted() })
+                    draw_text(mut v, "t", t.label, .Micro, if on { .Semibold } else { .Normal }, if on { look.ink() } else { look.muted() }, look)
+                }
+                if t.count > 0 {
+                    raw_row(mut v, "count", ui.Box { justify: .Center, pad: ui.Insets { left: XXL + XXS, ..ui.Insets.zero() } }) { mut v =>
+                        raw_decorative(mut v)
+                        let st = raw_style(mut v, ui.Style { bg: .Some(Hue.Red.fill()), radius: MD })
+                        raw_row(mut v, "disc", ui.Box { w: .Hug, h: .Fixed(XL), min_w: XL, align: .Center, justify: .Center, style: st, pad: ui.Insets.xy(XS, 0.0) }) { mut v => draw_text(mut v, "t", if t.count > 9 { "9+" } else { "${t.count}" }, .Micro, .Semibold, ON_HUE, look) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn foot_tab_id(id: Id, i: u64) -> Id { id.index(i).child("hit") }

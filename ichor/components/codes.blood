@@ -1,0 +1,34 @@
+/// Codes that a camera reads.
+namespace ichor
+
+/// What a camera needs around a code to find it, in squares.
+priv const QUIET_EDGE: u64 = 4
+
+/// A code of dark and light squares, for another device to scan. `dark` goes row by row and holds `side` rows.
+/// It is dark on white in both themes, because many cameras read nothing else. `name` says what it is for.
+pub fn square_code<Msg>(mut v: Page<Msg>, key: str, name: str, side: u64, dark: [bool], w: Span) {
+    if side == 0 || dark.len != side * side { return }
+    // Whole halves of a point, so that no square is wider than its neighbour.
+    let room = std.num.min<f32>(if w is .Fill | .Hug { v.room } else { w.pt() }, v.room)
+    let cell = std.num.max<f32>(std.f32.floor(room / (side + QUIET_EDGE * 2).to_f32() * 2.0) * 0.5, 0.5)
+    let edge = cell * QUIET_EDGE.to_f32()
+    let ground = raw_style(mut v, ui.Style { bg: .Some(rgb(0xffffff)), radius: R_MD })
+    let ink = raw_style(mut v, ui.Style { bg: .Some(rgb(0x000000)) })
+    let whole = cell * (side + QUIET_EDGE * 2).to_f32()
+    raw_col(mut v, key, ui.Box { style: ground, pad: ui.Insets.all(edge), ..ui.Box.fixed(whole, whole) }) { mut v =>
+        raw_describe(mut v, 0, name)
+        for y in 0..side {
+            raw_row_ix(mut v, y, ui.Box { h: .Fixed(cell) }) { mut v =>
+                raw_decorative(mut v)
+                let x: u64 = 0
+                while x < side {
+                    let from = x
+                    let on = dark[y * side + x]
+                    while x < side && dark[y * side + x] == on { x += 1 }
+                    let long = cell * (x - from).to_f32()
+                    if on { raw_rect(mut v, "s${from}", ui.Box { style: ink, ..ui.Box.fixed(long, cell) }) } else { raw_rect(mut v, "s${from}", ui.Box.fixed(long, cell)) }
+                }
+            }
+        }
+    }
+}

@@ -62,7 +62,7 @@ pub fn Writing.sent(mut w: Writing) -> str {
 
 /// What the text wants from the clipboard. [[settle_clip]] carries it out.
 @derive(Eq)
-pub enum Clip { Idle, Put { text: str }, Take }
+pub enum Clip { Idle, Put { text: str }, Take, TakeLine }
 
 @derive(Eq)
 pub enum Stroke {
@@ -81,6 +81,8 @@ pub enum Stroke {
     Copy
     Cut
     Paste
+    /// The same into a field of one line.
+    PasteLine
     Release
     Wheel { top: u64 }
     Focus { on: bool }
@@ -204,6 +206,7 @@ pub fn Writing.apply(mut w: Writing, stroke: Stroke) {
         .Compose { text: t } => { w.pending = t.clone(); w.adrift = false; return }
         .Copy => { if b > a { w.clip = .Put { text: w.text[a..b].clone() } }; return }
         .Paste => { w.clip = .Take; return }
+        .PasteLine => { w.clip = .TakeLine; return }
         .Type { text: t } => { w.pending = ""; w.swap(a, b, t) }
         .Cut => if b > a { w.clip = .Put { text: w.text[a..b].clone() }; w.swap(a, b, "") }
         .Back => { let from = if a != b { a } else if w.piece(a, true) is .Some(p) { p.from } else { before(w.text, a) }; w.swap(from, b, "") }
@@ -264,7 +267,16 @@ priv fn settle_clip(mut w: Writing, host: u64) -> bool needs { ui.WindowHost } {
         .Take => {
             if ui.engine.host_clipboard_read(host) is .Some(t) { w.apply(.Type { text: t.clone() }); true } else { false }
         }
+        .TakeLine => if ui.engine.host_clipboard_read(host) is .Some(t) { w.apply(.Type { text: in_one_line(t) }); true } else { false }
     }
+}
+
+/// Copied text often ends in a line break, which a field of one line has no room for. One inside becomes a space.
+priv fn in_one_line(text: str) -> str {
+    let end = text.len()
+    while end > 0 && (text.byte(end - 1) == 10u8 || text.byte(end - 1) == 13u8) { end -= 1 }
+    let line = text[0..end].clone()
+    line.replace("\r\n", " ").replace("\n", " ").replace("\r", " ").clone()
 }
 
 /// One drawn line: the bytes `from..to`. A line break or the space it wrapped at is not in it.
@@ -484,6 +496,9 @@ priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w
     let h = room.to_f32() * lh + pad_y * 2.0
     let cw = if dock.code is .Some(_) { code_w(mut v, look) } else { 0.0 }
     let inks: Vec<ui.StyleId> = if dock.code is .Some(_) { code_styles(mut v, look) } else { [] }
+    if spec.masked && w.focused { v.hides = true }
+    let one = spec.max_lines == 1
+    if !one && w.focused { v.many = true }
     raw_stack(mut v, key, ui.Box { w: .Fixed(width), h: .Fixed(h) }) { mut v =>
         let red = look.danger_text()
         let fill = raw_style(mut v, ui.Style {
@@ -557,7 +572,6 @@ priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w
                 scroll_thumb(mut v, "bar", top, room, n, h - pad_y * 2.0)
             }
         }
-        raw_describe(mut v, 0, if shown == "" { w.hint } else { shown })
         raw_on_input(mut v) { move e =>
             let r = std.f32.floor((e.y - pad_y) / lh)
             let row = std.num.min<u64>(top + if r > 0.0 { r.to_u64() } else { 0 }, n - 1)
@@ -588,7 +602,7 @@ priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w
                 .Focus => .Send(send(.Focus { on: true }))
                 .Blur => .Send(send(.Focus { on: false }))
                 .Text { .. } | .Composing { .. } if dock.fixed => .Pass
-                .Text { text: t } => .Send(send(.Type { text: t.clone() }))
+                .Text { text: t } => .Send(send(.Type { text: if one { in_one_line(t) } else { t.clone() } }))
                 .Composing { text: t, .. } => .Send(send(.Compose { text: t.clone() }))
                 .Wheel { dy, .. } => {
                     if n <= room { return .Pass }
@@ -621,7 +635,7 @@ priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w
                     }
                     match k {
                         // Cmd and Return is for what the field is in, such as a form or a comment.
-                        .Enter => if spec.enter_sends && !md.shift { .Send(send(.Submit)) } else if md.cmd { .Pass } else { .Send(send(.Type { text: "\n" })) }
+                        .Enter => if spec.enter_sends && !md.shift { .Send(send(.Submit)) } else if md.cmd || one { .Pass } else { .Send(send(.Type { text: "\n" })) }
                         .Backspace => if md.opt || md.cmd { .Send(send(.BackWord)) } else { .Send(send(.Back)) }
                         .Delete => .Send(send(.Delete))
                         .Left => if md.cmd { .Send(send(.Place { at: real(w.text, spec.masked, laid.lines[caret_line].from), extend: md.shift, hold: false })) }
@@ -650,7 +664,7 @@ priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w
                             else if spec.masked && (ch == 99u32 || ch == 120u32) { .Take }
                             else if ch == 99u32 { .Send(send(.Copy)) }
                             else if ch == 120u32 { .Send(send(.Cut)) }
-                            else if ch == 118u32 { .Send(send(.Paste)) }
+                            else if ch == 118u32 { .Send(send(if one { .PasteLine } else { .Paste })) }
                             else { .Pass }
                         }
                         _ => .Pass
@@ -659,6 +673,7 @@ priv fn docked_area<Msg>(mut v: Page<Msg>, key: str, label: str, example: str, w
                 _ => .Pass
             }
         }
+        raw_name_field(mut v, label, spec.max_lines > 1, if shown == "" { w.hint } else { shown })
     }
     AreaShape { laid: move laid, shown: move shown, a: sel_a, b: sel_b, top, room, pad_x, pad_y }
 }

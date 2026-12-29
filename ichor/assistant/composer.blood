@@ -6,6 +6,9 @@ namespace ichor
 @derive(Eq)
 pub struct Model {
     name: str
+    /// The maker identifies the model. The provider identifies the account that runs it.
+    maker: Option<Logo> = .None
+    provider: Option<Logo> = .None
     /// What it stands out in, in a word: "Smart", "Fast". Or why to wait: "Busy".
     word: str = ""
     icon: Icon = .Magic
@@ -23,6 +26,20 @@ pub struct Model {
     runs: str = ""
 }
 
+fn Model.mark(it: Model) -> Option<Logo> {
+    if it.maker is .Some(_) { return it.maker }
+    logo_of(it.name)
+}
+
+fn Model.account_mark(it: Model) -> Option<Logo> {
+    if it.provider is .Some(_) { return it.provider }
+    logo_of(it.runs)
+}
+
+fn Model.tile(it: Model) -> Option<Project> {
+    if it.mark() is .Some(l) { .Some(Project { name: it.name.clone(), logo: .Some(l) }) } else { .None }
+}
+
 priv const ABOUT_W: f32 = 240.0
 
 /// A button with the model in use that opens the models: a search, the recent ones, then all of
@@ -37,14 +54,14 @@ pub fn model_picker<Msg>(mut v: Page<Msg>, key: str, models: [Model], chosen: u6
     // Every model twice: once under all of them, and once more for the recent ones.
     for k in 0..n * 2 {
         let it: view Model = models[k % n]
-        items.push(MenuItem { label: it.name.clone(), icon: .Some(it.icon), hue: it.hue, word: it.word.clone(), disabled: it.disabled, group: if k < n { "All models" } else { "Recent" } })
+        items.push(MenuItem { label: it.name.clone(), mark: it.tile(), icon: .Some(it.icon), hue: it.hue, word: it.word.clone(), disabled: it.disabled, group: if k < n { "All models" } else { "Recent" } })
     }
     let rows: Vec<u64> = []
     if p.query.trim() == "" { for i in 0..n { if models[i].recent { rows.push(i + n) } } }
     for i in 0..n { if matches(models[i].name, p.query) || matches(models[i].word, p.query) { rows.push(i) } }
     let wide: f32 = 264.0
     raw_stack(mut v, key, ui.Box { w: .Hug, h: .Fixed(m.control) }) { mut v =>
-        menu_button(mut v, "button", models[chosen].name, .Some(models[chosen].icon), p.open, look, change(.Toggle))
+        menu_button(mut v, "button", models[chosen].name, .Some(models[chosen].icon), p.open, look, change(.Toggle), models[chosen].mark())
         let grow = opening(mut v, "grow", p.open)
         if p.open {
             let up = look.float()
@@ -82,7 +99,10 @@ pub fn model_about(picker: Id) -> Id { picker.child("drop").child("float").child
 
 priv fn model_face<Msg>(mut v: Page<Msg>, it: Model, up: Look) {
     raw_col(mut v, "head", ui.Box { gap: XXS }) { mut v =>
-        draw_text(mut v, "name", it.name, .Body, .Semibold, up.ink(), up)
+        raw_row(mut v, "model", ui.Box { gap: SM, align: .Center }) { mut v =>
+            if it.mark() is .Some(l) { draw_logo(mut v, "maker", l, ICON_MD) }
+            draw_text(mut v, "name", it.name, .Body, .Semibold, up.ink(), up)
+        }
         if it.about != "" { draw_prose(mut v, "about", it.about, .Caption, up.muted(), up) }
     }
     let names = ["Smart", "Fast", "Costly"]
@@ -106,9 +126,10 @@ priv fn model_face<Msg>(mut v: Page<Msg>, it: Model, up: Look) {
         }
     }
     if it.runs != "" {
-        raw_row(mut v, "runs", ui.Box { align: .Center }) { mut v =>
+        raw_row(mut v, "runs", ui.Box { gap: SM, align: .Center }) { mut v =>
             draw_text(mut v, "t", "Runs on", .Caption, .Normal, up.muted(), up)
             raw_space(mut v)
+            if it.account_mark() is .Some(l) { draw_logo(mut v, "provider", l, ICON_MD) }
             draw_text(mut v, "at", it.runs, .Caption, .Normal, up.ink(), up)
         }
     }
@@ -130,8 +151,8 @@ pub enum Dictation {
 @derive(Copy, Eq, Show)
 pub enum DictationEvent { Start, Cancel, Stop, Retry, Settings }
 
-/// How many bars of sound it shows, the newest on the right.
-priv const BARS: u64 = 16
+/// How long the line of the voice is.
+priv const WAVE_W: f32 = 64.0
 
 fn Dictation.said(d: Dictation) -> str {
     match d {
@@ -150,18 +171,33 @@ fn Dictation.acts(d: Dictation) -> Option<(str, Icon, DictationEvent)> {
 
 fn Dictation.place(d: Dictation) -> u64 { match d { .Ready => 0, .Preparing { .. } => 1, .Listening => 2, .Transcribing => 3, .Failed => 4, .Blocked => 5, .Inserted => 6 } }
 
+priv fn dictation_message<Msg>(at: Dictation, act: |DictationEvent| -> Msg) -> Option<Msg> {
+    if at.acts() is .Some(action) { .Some(act(action.2)) } else { .None }
+}
+
+priv fn dictation_width<Msg>(mut v: Page<Msg>, at: Dictation) -> f32 {
+    let look = v.look
+    let h: f32 = 28.0
+    let said = at.said()
+    let words = if said == "" { 0.0 } else { text_w(mut v, said, look.font(.Caption, .Normal)) }
+    match at { .Ready => h, .Listening => MD + WAVE_W + XS + h, _ => MD + ICON_MD + SM + words + if at.acts() is .Some(_) { XS + h } else { LG } }
+}
+
 /// Speaking in place of typing. One control that widens to say where it is: a microphone, a ring
-/// while the model loads, bars that follow the voice, and what came of it. `levels` are the last
+/// while the model loads, a line that sways with the voice, and what came of it. `levels` are the last
 /// loudnesses from 0 to 1, oldest first; send yourself one about every 50 ms. After `.Inserted`
 /// go back to `.Ready` in a second or so.
-pub fn dictation<Msg>(mut v: Page<Msg>, key: str, at: Dictation, levels: [f32], act: |DictationEvent| -> Msg) {
+pub fn dictation<Msg: std.Clone>(mut v: Page<Msg>, key: str, at: Dictation, levels: [f32], act: |DictationEvent| -> Msg) {
+    let msg = dictation_message(at, act)
+    draw_dictation(mut v, key, at, levels, msg)
+}
+
+priv fn draw_dictation<Msg: std.Clone>(mut v: Page<Msg>, key: str, at: Dictation, levels: [f32], msg: Option<Msg>) {
     let look = v.look
     let said = at.said()
     let end = at.acts()
     let h: f32 = 28.0
-    let bars = BARS.to_f32() * XS
-    let words = if said == "" { 0.0 } else { text_w(mut v, said, look.font(.Caption, .Normal)) }
-    let w = match at { .Ready => h, .Listening => MD + bars + XS + h, _ => MD + ICON_MD + SM + words + if end is .Some(_) { XS + h } else { LG } }
+    let w = dictation_width(mut v, at)
     let now = raw_spring(mut v, "${key}-w", w, MODERATE)
     let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Fill)), radius: R_SM, clip_children: true })
     raw_stack(mut v, key, ui.Box { style: st, ..ui.Box.fixed(std.num.max<f32>(now, h), h) }) { mut v =>
@@ -171,16 +207,16 @@ pub fn dictation<Msg>(mut v: Page<Msg>, key: str, at: Dictation, levels: [f32], 
             match at {
                 .Ready => {}
                 .Preparing { share } => draw_ring(mut v, "ring", .Some(ui.clamp01(share)), ICON_MD, Hue.Blue.mark(look), look)
-                .Listening => draw_trail(mut v, "bars", levels, BARS, XL, look)
+                .Listening => draw_voice(mut v, "wave", levels, WAVE_W, false, look)
                 .Transcribing => tone_mark(mut v, "mark", .Working, ICON_MD, look)
                 .Failed | .Blocked => tone_mark(mut v, "mark", .Warning, ICON_MD, look)
                 .Inserted => tone_mark(mut v, "mark", .Done, ICON_MD, look)
             }
             if said != "" { draw_text(mut v, "said", said, .Caption, .Normal, look.muted(), look) }
         }
-        if end is .Some(e) {
+        if end is .Some(e) && msg is .Some(action) {
             raw_row(mut v, "end", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets.xy(XXS, 0.0) }) { mut v =>
-                tap(mut v, "act", e.0, e.1, if e.2 is .Stop { look.danger_text() } else { look.ink() }, act(e.2))
+                tap(mut v, "act", e.0, e.1, if e.2 is .Stop { look.danger_text() } else { look.ink() }, action.clone())
             }
         }
     }

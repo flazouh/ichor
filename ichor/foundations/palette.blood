@@ -81,6 +81,9 @@ fn Look.edit_wash(l: Look, e: Edit, strong: bool) -> ui.Color {
 /// Behind a line that is picked: the brand over what it had, so an added line still reads as one.
 fn Look.picked_wash(l: Look, e: Edit) -> ui.Color { ui.Color.mix_srgb(l.edit_wash(e, false), l.accent_ink(), if l.mode is .Dark { 0.22 } else { 0.14 }) }
 
+/// What lies faintly behind a mark of the same ink. It is solid, so that parts of it can overlap.
+fn Look.echo(l: Look) -> ui.Color { ui.Color.mix_srgb(l.surface(), l.ink(), 0.4) }
+
 /// An icon's ink: its hue where it has one, and else what the part would use.
 fn Look.hued(l: Look, h: Option<Hue>, plain: ui.Color) -> ui.Color { match h { .Some(x) => x.mark(l), .None => plain } }
 
@@ -104,4 +107,33 @@ priv const THOUGHTFUL: ui.Color = rgb(0xd97757)
 /// A colour on its way to `to`, straight from whichever it was.
 priv fn turning_ink<Msg>(mut v: Page<Msg>, to: ui.Color, how: ui.motion.Token) -> ui.Color {
     ui.Color { r: raw_spring(mut v, "r", to.r, how), g: raw_spring(mut v, "g", to.g, how), b: raw_spring(mut v, "b", to.b, how), a: to.a }
+}
+
+/// Between two colours, `s` of the way to the second.
+priv fn mixed_ink(a: ui.Color, b: ui.Color, s: f32) -> ui.Color { ui.Color { r: a.r + (b.r - a.r) * s, g: a.g + (b.g - a.g) * s, b: a.b + (b.b - a.b) * s, a: 1.0 } }
+
+/// A semantic hue on an item overrides the default navigation palette.
+priv fn navigation_ink(mode: Mode, selected: bool, hover: bool) -> ui.Color {
+    let dark = mode is .Dark
+    if selected { return in_mode(dark, 0xffb67cu32, 0x983f12u32) }
+    if hover { return in_mode(dark, 0xf3e6dau32, 0x422e25u32) }
+    in_mode(dark, 0xcbbdb0u32, 0x69554au32)
+}
+
+priv fn illustration_inks(mode: Mode) -> (ui.Color, ui.Color, ui.Color) {
+    let dark = mode is .Dark
+    (navigation_ink(mode, false, true), in_mode(dark, 0xffbf89u32, 0x994318u32), in_mode(dark, 0x2d221eu32, 0xfff8efu32))
+}
+
+/// Sage finish for the vault dial. The check stays dark in both appearances.
+priv const SUCCESS_CHECK: ui.Color = rgb(0x362a23u32)
+priv fn success_disk(dark: bool) -> ui.Color { in_mode(dark, 0xacc9aeu32, 0x99b99cu32) }
+priv fn success_shadow(dark: bool) -> ui.Color { in_mode(dark, 0x617a67u32, 0x577264u32) }
+priv fn success_highlight(dark: bool) -> ui.Color { in_mode(dark, 0xd0e6cdu32, 0xc7ddc6u32) }
+
+priv fn sheen(x: f32, t: f32, dark: bool) -> ui.Color {
+    if !dark { return rgb(0x39271f) }
+    let d = (x - (t * 1022.0 - 120.0)) / 104.0
+    let a = std.f32.exp(-d*d)
+    ui.Color.mix_srgb(ui.Color.mix_srgb(rgb(0xf3e6da), rgb(0xffaf73), a), rgb(0xfff9ea), a*a*a)
 }

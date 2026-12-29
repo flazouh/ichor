@@ -60,10 +60,22 @@ pub struct Look {
     priv shade: f32 = 0.0
     /// How many floating things this stands on: 0 on the page, 1 on frosted glass. Set by [[Look.float]].
     priv depth: u64 = 0
+    /// The glass is that of the window itself, which holds the page. Set by [[Look.on_pane]].
+    priv window: bool = false
+    /// What is pressed is pressed with a finger. Set by [[Look.for_touch]].
+    priv touch: bool = false
 }
 
 pub fn Look.new(mode: Mode) -> Look { Look { mode } }
 pub fn Look.mode(l: Look) -> Mode { l.mode }
+
+/// The same look for a finger. Whoever holds the page also draws it [[TOUCH_SCALE]] times as large, which makes
+/// a control 45 points tall and body text 17.
+fn Look.for_touch(l: Look) -> Look { Look { touch: true, ..l } }
+pub const TOUCH_SCALE: f32 = 1.4
+
+/// From the edge of a window to what a page holds.
+fn Look.margin(l: Look) -> f32 { if l.touch { LG } else { XXL } }
 
 /// In the dark nothing but its fill parts a card from what holds it, so two levels are 8% of white apart.
 priv const DARK_SURFACES: [u32; 8] = [0x171717, 0x202020, 0x2a2a2a, 0x323232, 0x3a3a3a, 0x404040, 0x464646, 0x4c4c4c]
@@ -127,6 +139,9 @@ fn Look.well(l: Look) -> ui.Color { l.tint(.Well) }
 /// The label of what cannot be used.
 fn Look.faded(l: Look) -> ui.Color { ui.Color.mix_srgb(l.surface(), l.muted(), 0.7) }
 
+/// A mark for what is still to come. It is see-through, because a gray of its own is lost on a gray part of the sky.
+fn Look.faint(l: Look) -> ui.Color { ui.Color { a: 0.3, ..l.ink() } }
+
 /// White: the label on a brand fill, and the thumb of a switch.
 priv const ON_COLOR: ui.Color = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
 
@@ -151,7 +166,7 @@ fn Look.banner_fill(l: Look) -> ui.Color { l.veil(0.08, 0.055) }
 /// Red as text: an error under a field, or the name of what cannot be undone.
 fn Look.danger_text(l: Look) -> ui.Color { rgb(match l.mode { .Dark => 0xff8a7a, .Light => 0xb01919 }) }
 
-fn Look.metrics(_l: Look) -> Metrics { Metrics { control: 28.0, pad_x: LG, row_pad: SM, gap: XS, icon: ICON_MD, radius: R_SM } }
+fn Look.metrics(l: Look) -> Metrics { Metrics { control: if l.touch { 32.0 } else { 28.0 }, pad_x: LG, row_pad: SM, gap: XS, icon: ICON_MD, radius: R_SM } }
 
 fn Look.type_pt(_l: Look, role: Role) -> f32 {
     match role { .Display => 24.0, .Title => 15.0, .Subtitle => 13.0, .Body => 12.0, .Caption => 11.0, .Micro => 10.0 }
@@ -170,6 +185,10 @@ fn Look.font(l: Look, role: Role, weight: Weight) -> ui.Font {
 fn Look.figures(l: Look) -> ui.Font { ui.Font.sized(l.type_pt(.Body), 6) }
 /// The face code is set in.
 fn Look.mono(l: Look) -> ui.Font { ui.Font.sized(l.type_pt(.Caption), 4) }
+/// Large figures of one width each, for a code that is read off.
+fn Look.big_figures(l: Look) -> ui.Font { ui.Font.sized(l.type_pt(.Display), 6) }
+/// Letters of one width each, at the size of what is around them.
+fn Look.mono_body(l: Look) -> ui.Font { ui.Font.sized(l.type_pt(.Body), 4) }
 /// The face of a run in a formatted text. The engine has no slanted one, so stress is weight too.
 priv fn manner_font(m: Manner, role: Role, heavy: bool, look: Look) -> ui.Font {
     if m.code { look.mono() } else { look.font(role, if heavy || m.strong || m.leaning { .Semibold } else { .Normal }) }

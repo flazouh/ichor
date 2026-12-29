@@ -176,3 +176,12 @@ priv const TAKEN: ui.motion.Token = ui.motion.Token {
     enter: ui.motion.Spring { duration: 0.0005, bounce: 0.0 }
     exit: ui.motion.Spring { duration: 0.0005, bounce: 0.0 }
 }
+
+/// How part `late` of a [[picture]] comes to rest: with a small bounce, and after the one before it.
+priv fn lands(late: f32) -> ui.motion.Spring { ui.motion.Spring { duration: 0.22 + late * 0.12, bounce: 0.22 } }
+
+/// What goes into the vault takes half a second, slow at first.
+priv const GOING: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.5, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 0.01, bounce: 0.0 }
+}

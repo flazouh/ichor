@@ -1,0 +1,66 @@
+/// What plays once when it comes on a page and then rests. A page cannot know when something came on it, so it leaves a mark
+/// for whoever holds it, who keeps the time and draws on every frame of the display until the play is over.
+namespace ichor
+
+priv const PLAYS: str = "ichor-plays"
+priv const PLAY: str = "ichor-play"
+/// How many things have a play of their own.
+priv const PLAYS_MOST: u64 = 35
+/// How long a play lasts, in seconds.
+priv const PLAYS_FOR: f32 = 4.0
+/// Long after the end, where everything has come to its place.
+priv const PLAYED: f32 = 1000.0
+
+priv fn play_id(n: u64) -> ui.Id { root().raw.child(PLAY).index(n) }
+
+/// How many seconds ago play `n` began.
+priv fn raw_played<Msg>(mut p: Page<Msg>, n: u64) -> f32 {
+    if raw_is_still(p) { return PLAYED }
+    p.plays = p.plays | (1u64 << n.to_u32())
+    let id = play_id(n)
+    let .Some(m) = raw_memo(p, id) else { return 0.0 }
+    let past = (p.v.now_ns.saturating_sub(m.since) / 1000).to_f32() / 1_000_000.0
+    if past >= PLAYS_FOR { PLAYED } else { past }
+}
+
+/// Starts play `n` again when the part just drawn is tapped.
+priv fn raw_replays<Msg>(mut p: Page<Msg>, n: u64) {
+    let id = play_id(n)
+    raw_on_input_note(mut p) { move e => if e.kind is .Down { button, .. } && button is .Left { .Some(Memo { id, on: false }) } else { .None } }
+}
+
+/// Marks what plays on the page just drawn.
+priv fn leave_plays<Msg>(mut p: Page<Msg>) {
+    if p.plays == 0 { return }
+    p.v.rect(PLAYS, ui.Box.fixed(0.0, 0.0))
+    for n in 0..PLAYS_MOST { if (p.plays >> n.to_u32()) & 1 == 1 { raw_stack_at(mut p, PLAY, n, ui.Box.fixed(0.0, 0.0)) { mut _p => } } }
+}
+
+priv fn holds_play(notes: [Memo], n: u64) -> bool {
+    let id = play_id(n)
+    for m in notes { if m.id == id { return true } }
+    false
+}
+
+/// Keeps the time of what plays on `w`, and says whether to draw it again at once. With `once` it goes on where it was
+/// when its page comes back: there the page was in sight all along, under the one that slid away.
+priv fn play_on<Msg>(mut notes: Vec<Memo>, mut plays: Vec<u64>, w: ui.Scene<Msg>, once: bool) -> bool {
+    if once && w.rect_of(root().raw.child(PLAYS)) is .None { return false }
+    if plays.is_empty() && w.rect_of(root().raw.child(PLAYS)) is .None { return false }
+    let now: Vec<u64> = []
+    let again = false
+    for n in 0..PLAYS_MOST {
+        let id = play_id(n)
+        if w.rect_of(id) is .None { continue }
+        now.push(n)
+        let since: Option<u64> = .None
+        // One that was not here in the last frame begins now, whatever is remembered of it.
+        if once || has_line(plays, n) { for m in notes { if m.id == id { since = .Some(m.since) } } }
+        if since is .Some(t) { if w.now_ns.saturating_sub(t) <= (PLAYS_FOR * 1000.0).to_u64() * 1_000_000 + 100_000_000 { again = true } }
+        else { keep(mut notes, Memo { id, since: w.now_ns }); again = true }
+    }
+    // Notes are shared by all windows. Retire only plays this window owned.
+    if !once { for n in plays { if !has_line(now, n) && holds_play(notes, n) { keep(mut notes, Memo { id: play_id(n), on: false }) } } }
+    plays = move now
+    again
+}

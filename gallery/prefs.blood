@@ -188,8 +188,8 @@ fn a_theme(name: str, group: str, dark: bool, inks: [str]) -> ichor.ThemeCard {
 
 fn theme_list() -> Vec<ichor.ThemeCard> {
     [
-        a_theme("Ichor Dark", "Ichor", true, ["#181818", "#ffffff", "#5aa9ff", "#7fd1a0"]), a_theme("Ichor Light", "Ichor", false, ["#ffffff", "#141414", "#006df0", "#16803c"])
-        a_theme("Harbour", "Coast", true, ["#0f1c2e", "#e8f1ff", "#6cb8ff", "#7fe0c3"]), a_theme("Daybreak", "Coast", false, ["#fff7ea", "#2b2118", "#a4551b", "#2f6b46"])
+        a_theme("Copper Dark", "Copper", true, ["#161413", "#ffffff", "#dba981", "#7fd1a0"])
+        a_theme("Copper Light", "Copper", false, ["#fcf8f4", "#141414", "#da8f59", "#16803c"])
     ]
 }
 
@@ -218,6 +218,8 @@ fn pref_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
                 "Note" => ichor.Item { label: "Ichor", note: "Not reached since 14:02", tone: .Some(.Warning), icon: .Some(.Server) }
                 "Off" => ichor.Item { label: "Ichor", note: "Not on this plan", icon: .Some(.Server), off: true }
                 "Long" => ichor.Item { label: "A name that goes on for longer than the row it stands in has room for", note: "And a line under it that does the same thing", icon: .Some(.Server) }
+                "Ticked" => ichor.Item { label: "Ichor", icon: .Some(.Server), end: "3 tools", tick: .Some(.On) }
+                "Mixed" => ichor.Item { label: "Ichor", icon: .Some(.Server), end: "3 tools", tick: .Some(.Mixed) }
                 _ => ichor.Item { label: "Ichor", icon: .Some(.Server), end: "3 tools" }
             }
             let acts: Vec<ichor.ItemAct> = if k == "Note" { [ichor.ItemAct { label: "Try again" }] } else { [] }
@@ -243,7 +245,7 @@ fn pref_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
         .MachinePicker => ichor.machine_picker(mut v, "pick", hosts(), if k == "None" { 9 } else { 1 }, ichor.Popup {}, { move _ => .Nothing })
         .JoinMachine => { let (at, text) = a_join(k); ichor.join_machine(mut v, "join", at, text, { move _ => .Nothing }) }
         .ThemePicker => ichor.theme_picker(mut v, "pick", theme_list(), if k == "Dark" { 0 } else { 1 }, ichor.Popup {}, { move _ => .Nothing })
-        .ThemePreview => ichor.theme_preview(mut v, "see", theme_list()[2 + which(k, ["", "Moved"])], match k { "Moved" => "Daybreak.json", "Not a theme" => "settings.json", _ => "Harbour.json" }, match k { "Moved" => .Moved { what: "quiet text, warnings" }, "Not a theme" => .NoTheme, _ => .Fine })
+        .ThemePreview => ichor.theme_preview(mut v, "see", theme_list()[which(k, ["", "Moved"])], match k { "Moved" => "Copper Light.json", "Not a theme" => "settings.json", _ => "Copper Dark.json" }, match k { "Moved" => .Moved { what: "quiet text, warnings" }, "Not a theme" => .NoTheme, _ => .Fine })
         .KeyRecorder => ichor.key_recorder(mut v, "key", "Dictate", match k {
             "Set" => ichor.KeyHearing { on: "mod+shift+d" }, "Hearing" => ichor.KeyHearing { hearing: true }, "Keys held" => ichor.KeyHearing { hearing: true, held: "shift+mod+" }
             "Taken" => ichor.KeyHearing { on: "mod+p", takes: "Go to a file" }, "Too plain" => ichor.KeyHearing { hearing: true, plain: true }, _ => ichor.KeyHearing {}

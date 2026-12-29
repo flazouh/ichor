@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120">
+<ellipse cx="80" cy="103" rx="52" ry="4.5" fill="ground"/>
+<g data-move="drop 14 .12"><rect x="56" y="24" width="48" height="30" rx="9" fill="mid" data-deep="2"/></g>
+<g data-move="drop 9 .06"><rect x="47" y="33" width="66" height="38" rx="11" fill="soft" data-deep="2"/></g>
+<rect x="38" y="44" width="84" height="54" rx="14" fill="body" data-deep="4"/>
+<g data-move="pop 80 71 0 0 0.3"><circle cx="80" cy="71" r="15" fill="blue" data-deep="2" data-cast="1.5 body"/></g><g data-move="pop 80 71 .3 0 0.42"><path d="M73.5 71.5l4.6 4.6 8.8 -9.4" stroke="white" stroke-width="3.6" data-cast="1.4 blue"/></g>
+</svg>

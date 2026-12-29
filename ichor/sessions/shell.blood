@@ -22,6 +22,11 @@ pub fn rail_app(rail: Id, i: u64) -> Id { rail.child("apps").child("body").index
 /// under the pointer. As many as there are fit, since they scroll over what `foot` holds.
 pub fn app_rail<Msg>(mut v: Page<Msg>, key: str, apps: [RailApp], chosen: u64, pick: |u64| -> Msg, foot: |mut Page<Msg>| -> ()) {
     raw_col(mut v, key, ui.Box { w: .Fixed(RAIL_W), h: .Fill, gap: MD, pad: ui.Insets.xy(0.0, MD) }) { mut v =>
+        if v.frame_top > 0.0 {
+            let light = v.look.mode is .Light
+            let height = raw_height(mut v) / v.scale
+            paint_sky(mut v, RAIL_W, height, light, if light { 0.40 } else { 0.32 }, v.frame_top)
+        }
         let list = raw_scope_id(v)
         raw_scroll(mut v, "apps", ui.Box { h: .Fill }) { mut v =>
             raw_col(mut v, "body", ui.Box { gap: XS }) { mut v =>
@@ -59,7 +64,7 @@ priv fn rail_key<Msg>(mut v: Page<Msg>, a: RailApp, on: bool, list: Id, i: u64, 
             raw_describe(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
             for down in [true, false] { raw_on_key_to(mut v, if down { .Down } else { .Up }, ui.Mods {}, rail_app(list, rail_step(apps, i, down)).raw) }
         }
-        let ink = if a.off { look.faded() } else if on || warm { look.ink() } else { look.muted() }
+        let ink = if a.off { look.faded() } else { navigation_ink(look.mode, on, warm) }
         raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             raw_decorative(mut v)
             if a.icon is .Some(icon) { draw_icon(mut v, "i", icon, ICON_LG, ink) } else { draw_text(mut v, "t", initials(a.name, 1), .Body, .Semibold, ink, look) }

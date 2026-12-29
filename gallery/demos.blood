@@ -3,6 +3,8 @@ namespace gallery
 
 @derive(Eq)
 pub enum Demo {
+    /// A tab at the foot of a phone.
+    Foot { at: u64 }
     Check { i: u64 }
     Secret { ev: ichor.Stroke }
     Unmask
@@ -11,7 +13,6 @@ pub enum Demo {
     Zone { i: u64 }
     Branch { i: u64 }
     Card
-    Alert
     Found { turn: u64 }
     Extra { i: u64 }
     Group { ev: ichor.GroupEdit }
@@ -47,7 +48,7 @@ pub enum Demo {
     Banner
     Decide { yes: bool }
     Say { ev: ichor.Stroke }
-    Unfile { i: u64 }
+    Compose { ev: ichor.ComposerEvent }
     Fold
     Ask { ev: ichor.AskEvent }
     AskAgain
@@ -113,6 +114,7 @@ pub enum Demo {
 }
 
 pub struct Demos {
+    foot: u64 = 0
     ide: IdeDemos = IdeDemos {}
     start: StartDemos = StartDemos {}
     small: SmallDemos = SmallDemos {}
@@ -129,7 +131,6 @@ pub struct Demos {
     zone: u64 = 0
     branch: [bool; 5] = [false, false, true, false, false]
     carded: bool = true
-    alert: bool = false
     extra: [bool; 2] = [true, false]
     name: str = ""
     team: str = ""
@@ -189,7 +190,7 @@ pub struct Demos {
     banner: bool = true
     answer: Option<bool> = .None
     say: ichor.Writing = ichor.Writing {}
-    files: Vec<str> = ["brief.pdf"]
+    controls: ichor.ComposerControls = ichor.ComposerControls {}
     sent: Vec<str> = []
     steps: bool = true
     ask: ichor.Asking = ichor.Asking {}
@@ -363,7 +364,7 @@ fn swatches() -> Vec<ichor.Hsv> {
 }
 
 pub fn Demos.any_open(d: Demos) -> bool {
-    d.drop.open || d.context.open || d.combo.open || d.tags.open || d.auto.open || d.one.open || d.stay.open || d.ink.open
+    d.controls.menu.open || d.drop.open || d.context.open || d.combo.open || d.tags.open || d.auto.open || d.one.open || d.stay.open || d.ink.open
         || d.grid.filter.open || d.grid.columns.open || d.grid.views.open || d.grid.menu.open || d.crumbs.open || d.meter || d.models.open
         || d.change.ways.open || d.pref.menu.open || d.pref.machines.open || d.pref.themes.open || d.voice.bar_open.open || d.voice.filters.menu.open || d.voice.export.open || d.small.pop || d.ide.strip.at is .Some(_) || d.start.run.open
 }
@@ -379,6 +380,7 @@ fn Demos.shut(mut d: Demos) {
     d.voice.export.open = false
     d.small.pop = false
     d.start.run.open = false
+    d.controls.menu.apply(.Close)
     d.drop.open = false
     d.context.open = false
     d.combo.open = false
@@ -413,7 +415,6 @@ fn Demos.on(mut d: Demos, msg: Demo, mut cmds: ichor.Cmds<Msg>) {
         .Zone { i } => d.zone = i
         .Branch { i } => if i == 2 { d.branch[2] = !d.branch[2] } else { d.side = i; cmds.focus(ichor.side_id(ichor.rail_body(rail_at()).child("list"), i)) }
         .Card => d.carded = !d.carded
-        .Alert => d.alert = !d.alert
         .Found { turn } => if turn == d.looked { d.looking = false }
         .Extra { i } => d.extra[i] = !d.extra[i]
         .Group { ev } => if ev.at == 0 { d.name = ev.text.clone() } else { d.team = ev.text.clone() }
@@ -478,6 +479,7 @@ fn Demos.on(mut d: Demos, msg: Demo, mut cmds: ichor.Cmds<Msg>) {
         .Tile { i } => d.tile = i
         .Banner => d.banner = !d.banner
         .Decide { yes } => d.answer = .Some(yes)
+        .Compose { ev } => d.controls.apply(ev)
         .Say { ev } => {
             if ev is .Submit {
                 let t = d.say.sent()
@@ -489,10 +491,10 @@ fn Demos.on(mut d: Demos, msg: Demo, mut cmds: ichor.Cmds<Msg>) {
         .Change { ev } => d.change.apply(ev, mut cmds)
         .Pref { ev } => d.pref.apply(ev, mut cmds)
         .Voice { ev } => d.voice.apply(ev, mut cmds)
+        .Foot { at } => d.foot = at
         .Small { ev } => d.small.apply(ev, mut cmds)
         .Start { ev } => d.start.apply(ev, mut cmds)
         .Ide { ev } => d.ide.apply(ev, mut cmds)
-        .Unfile { .. } => d.files = []
         .Fold => d.steps = !d.steps
         .Ask { ev } => d.ask.apply(ev, questions())
         .AskAgain => d.ask = ichor.Asking.of(2)

@@ -269,11 +269,156 @@ test "a scroller opens at its end, follows what is added, and leaves a reader wh
     assert std.f32.abs(left_below(h, s)) < 1.0
 }
 
-test "a session shows the newest message without being scrolled" {
-    let h = stage(.SessionView)
-    let s = demo(.SessionView).child("window").child("view").child("said")
-    for i in 0..12u64 { h.app.state.d.start.said.push(ichor.Said { body: "Line ${i}", time: "10:07" }) }
-    h.redraw()
+struct Alone {}
+
+impl ichor.App<u8> for Alone {
+    fn draw(_s: Alone, mut v: ichor.Page<u8>) { ichor.picture(mut v, "p", .Rest) }
+    fn on(mut _s: Alone, _msg: u8, mut _c: ichor.Cmds<u8>) {}
+    fn writings(mut _s: Alone, _each: |mut ichor.Writing| -> ()) {}
+}
+
+test "a picture plays, rests, and plays again when it is tapped" {
+    let h = ichor.Rig.new<Alone, u8>(Alone {}, 300.0, 300.0)
+    let was = h.drawn
+    for _ in 0..60 { h.frame() }
+    // On every frame of the display, not on the beat of what only runs.
+    assert h.drawn - was == 60
+    for _ in 0..600 { h.frame() }
+    let still = h.drawn
+    for _ in 0..240 { h.frame() }
+    assert h.drawn == still
+    h.press_at(60.0, 60.0)
+    h.release_at(60.0, 60.0)
+    let again = h.drawn
+    for _ in 0..60 { h.frame() }
+    assert h.drawn - again == 60
+}
+
+struct Post { at: u64 }
+
+impl ichor.App<u64> for Post {
+    fn draw(s: Post, mut v: ichor.Page<u64>) {
+        ichor.page_split(mut v, "split", "letter-${s.at}", { mut v => ichor.text(mut v, "head", "Post") }, { mut v =>
+            for i in 0..40u64 { ichor.item_row(mut v, "r-$i", ichor.Item { label: "Letter $i" }, [], ichor.ItemSpec { opens: true, on: i == s.at }, { _ => i }) }
+        }, { mut v => ichor.text(mut v, "said", "What letter ${s.at} says") })
+    }
+    fn on(mut s: Post, msg: u64, mut _c: ichor.Cmds<u64>) { s.at = msg }
+    fn writings(mut _s: Post, _each: |mut ichor.Writing| -> ()) {}
+}
+
+test "a split page keeps its list while another thing is opened beside it" {
+    let h = ichor.Rig.new<Post, u64>(Post { at: 0 }, 900.0, 600.0)
+    let id = ichor.root().child("split")
+    let row = ichor.split_list(id).child("r-3")
+    let was = h.spot(row)
+    h.click(ichor.item_id(row))
     h.settle()
-    assert h.spot(ichor.scroller_body(s)).h > h.spot(s).h && std.f32.abs(left_below(h, s)) < 1.0
+    assert h.app.state.at == 3
+    assert h.spot(row).y == was.y && h.spot(row).w == was.w
+    let said = h.spot(ichor.split_page(id, "letter-3").child("said"))
+    // Beside the list, and not under it.
+    assert said.x > was.x + was.w && said.y < was.y
+}
+
+struct Packs { on: bool }
+
+impl ichor.App<u8> for Packs {
+    fn draw(s: Packs, mut v: ichor.Page<u8>) { ichor.item_row(mut v, "row", ichor.Item { label: "Logins", tick: .Some(if s.on { .On } else { .Off }) }, [ichor.ItemAct { label: "Show" }], ichor.ItemSpec { opens: true }, { ev => if ev is .Open { 1 } else { 0 } }) }
+    fn on(mut s: Packs, msg: u8, mut _c: ichor.Cmds<u8>) { if msg == 1 { s.on = !s.on } }
+    fn writings(mut _s: Packs, _each: |mut ichor.Writing| -> ()) {}
+}
+
+test "a row with a box is picked anywhere but on what it can do" {
+    let h = ichor.Rig.new<Packs, u8>(Packs { on: true }, 500.0, 300.0)
+    let row = ichor.root().child("row")
+    h.click(ichor.item_id(row))
+    assert !h.app.state.on
+    h.click(ichor.item_act(row, 0))
+    assert !h.app.state.on
+    h.click(ichor.item_id(row))
+    assert h.app.state.on
+}
+
+test "a vault that opens plays on every frame, and then rests" {
+    for (msg, how) in [(0u8, ichor.Unlocking.First), (1u8, ichor.Unlocking.Every)] {
+        let h = ichor.Rig.new<Door, u8>(Door {}, 300.0, 300.0)
+        for _ in 0..600 { h.frame() }
+        let rests = h.drawn
+        for _ in 0..60 { h.frame() }
+        assert h.drawn == rests
+        h.news(msg)
+        assert h.felt() == [how.feel()]
+        for _ in 0..60 { h.frame() }
+        assert h.drawn - rests >= 60
+        for _ in 0..600 { h.frame() }
+        let still = h.drawn
+        for _ in 0..120 { h.frame() }
+        assert h.drawn == still
+    }
+}
+
+test "the hand and the ear keep the same time when a vault opens" {
+    for how in [ichor.Unlocking.First, ichor.Unlocking.Every] {
+        let (beats, sounds) = (how.feel().beats(), how.feel().sounds())
+        // Each sound is felt, and the last of them has a second note, which is felt too.
+        assert beats.len() == sounds.len() + 1
+        for i in 0..sounds.len() { assert beats[i].at_ms == sounds[i].1 }
+        assert beats[beats.len() - 1].at_ms == sounds[sounds.len() - 1].1 + 130
+        assert beats[beats.len() - 1].at_ms.to_u64() < how.lasts_ms()
+    }
+}
+
+test "what goes into the vault is never ahead of the work, and ends with one yes" {
+    for all in [0u64, 1, 11, 32, 45, 532] {
+        let g = ichor.Gathering.of(all)
+        // Nothing is in, so nothing moves.
+        if all > 0 { for _ in 0..5 { assert g.step(0) is .None }; assert g.shown() == 0 && !g.is_over() }
+        let (felt, ms): (Vec<ichor.Feel>, u64) = ([], 0)
+        for turn in 0..2000u64 {
+            let there = std.num.min<u64>(turn * 3, all)
+            ms += g.wait_ms()
+            if g.step(there) is .Some(f) { felt.push(f) }
+            assert g.shown() <= there
+            assert !g.is_over() || there == all
+        }
+        assert g.is_over() && g.shown() == all && g == ichor.Gathering.done(all)
+        assert felt.len() == std.num.min<u64>(all, 32) + 1 && felt[felt.len() - 1] == .Settled
+        assert felt.filter({ f => f == .Settled }).len() == 1
+    }
+}
+
+test "things that go in move while they do, wait for the work, and then rest" {
+    let h = ichor.Rig.new<Hoard, u8>(Hoard { into: ichor.Gathering.of(20), there: 20 }, 340.0, 440.0)
+    for _ in 0..100 { h.frame() }
+    let rests = h.drawn
+    h.news(0u8)
+    for _ in 0..30 { h.frame() }
+    assert h.drawn > rests + 20
+    for _ in 0..1200 { h.frame() }
+    assert h.app.state.into.is_over()
+    let still = h.drawn
+    for _ in 0..120 { h.frame() }
+    assert h.drawn == still
+}
+
+test "a yes plays, is spoken, closes its card and rests, and the next one plays too" {
+    let h = ichor.Rig.new<Nod, u8>(Nod {}, 360.0, 330.0)
+    for _ in 0..100 { h.frame() }
+    for turn in 0..3 {
+        let before = h.drawn
+        h.news(0u8)
+        assert h.felt() == [ichor.Feel.Allow]
+        for _ in 0..100 { h.frame() }
+        // A second yes comes while the first one still plays.
+        assert h.drawn - before >= 90
+        if turn == 1 { for _ in 0..700 { h.frame() } }
+    }
+    for _ in 0..700 { h.frame() }
+    let still = h.drawn
+    for _ in 0..120 { h.frame() }
+    assert h.drawn == still
+    let (beats, sounds) = (ichor.Feel.Allow.beats(), ichor.Feel.Allow.sounds())
+    assert beats.len() == sounds.len() + 1
+    for i in 0..sounds.len() { assert beats[i].at_ms == sounds[i].1 }
+    assert beats[beats.len() - 1].at_ms.to_u64() < ichor.APPROVAL_MS
 }

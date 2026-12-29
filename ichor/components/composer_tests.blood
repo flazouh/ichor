@@ -1,0 +1,218 @@
+namespace ichor
+
+struct ComposerCase {
+    draft: Writing = Writing {}
+    files: Vec<str> = []
+    at: SendState = .Ready
+    last: str = ""
+    speech: Dictation = .Ready
+    controls: ComposerControls = ComposerControls {}
+}
+
+@derive(Eq)
+enum ComposeEvent { Write { ev: Stroke }, Stop, Remove { i: u64 }, Choose { ev: ComposerEvent }, Dictate { ev: DictationEvent } }
+
+impl App<ComposeEvent> for ComposerCase {
+    fn draw(s: ComposerCase, mut v: Page<ComposeEvent>) {
+        composer(mut v, "say", "Message", s.draft, s.files, [], [], ComposerSpec { state: s.at, dictation: s.speech },
+            .Stop, { i => .Remove { i } }, { move ev => .Write { ev: move ev } },
+            [Model { name: "Sonnet", maker: .Some(.Anthropic), provider: .Some(.OpenRouter) }, Model { name: "GPT", maker: .Some(.OpenAi) }], s.controls, { move ev => .Choose { ev: move ev } }, { ev => .Dictate { ev } })
+    }
+    fn on(mut s: ComposerCase, e: ComposeEvent, mut _c: Cmds<ComposeEvent>) {
+        match e {
+            .Write { ev } => if ev is .Submit { s.last = s.draft.sent() } else { s.draft.apply(ev) }
+            .Stop => s.at = .Ready
+            .Remove { i } => s.last = s.files[i].clone()
+            .Choose { ev } => s.controls.apply(ev)
+            .Dictate { ev } => s.last = match ev { .Start => "dictate", .Stop => "stop", .Cancel => "cancel", .Retry => "retry", .Settings => "settings" }
+        }
+    }
+    fn writings(mut s: ComposerCase, each: |mut Writing| -> ()) { each(mut s.draft) }
+}
+
+test "composer keeps focus through a line break and folds back without losing the draft" {
+    let h = Rig.new<ComposerCase, ComposeEvent>(ComposerCase {}, 480.0, 320.0)
+    let id = root().child("say")
+    let entry = id.child("entry")
+    let field = entry.child("text").child("area")
+    let bar = entry.child("bar")
+    let short = h.spot(id).h
+    assert h.has(bar.child("actions").child("send").child("face").child("label"))
+    assert short == 40.0 && h.spot(field).x + h.spot(field).w <= h.spot(bar).x
+    h.click(field)
+    h.type_text("First")
+    h.press("shift+enter")
+    h.type_text("Second")
+    h.settle()
+    assert h.app.state.draft.text == "First\nSecond"
+    assert h.spot(bar).y >= h.spot(field).y + h.spot(field).h
+    for _ in 0..7 { h.press("backspace") }
+    h.settle()
+    assert h.spot(id).h == short && h.app.state.draft.text == "First"
+    h.type_text(" draft")
+    h.press("enter")
+    assert h.app.state.last == "First draft"
+}
+
+test "composer wraps automatically, stays open and caps the visible lines" {
+    let h = Rig.new<ComposerCase, ComposeEvent>(ComposerCase {}, 440.0, 350.0)
+    let entry = root().child("say").child("entry")
+    let area = entry.child("text").child("area")
+    let compact = h.spot(area)
+    h.click(area)
+    h.type_text("This draft needs the space beside the tools to fit.")
+    h.settle()
+    let open = h.spot(area)
+    assert open.w > compact.w && h.spot(entry.child("bar")).y >= open.y + open.h
+    h.redraw()
+    assert h.spot(area) == open
+    h.app.state.draft = Writing.of("1\n2\n3\n4\n5\n6\n7\n8\n9\n10")
+    h.redraw()
+    assert h.spot(area).h == compact.h * 8.0
+}
+
+test "composer keeps files removable and tools usable in a narrow touch layout" {
+    let h = Rig.phone<ComposerCase, ComposeEvent>(ComposerCase { at: .Streaming, files: ["a-long-filename-that-needs-shortening.pdf", "b.txt"] }, 200.0, 350.0)
+    let id = root().child("say")
+    let bar = id.child("entry").child("bar")
+    let close = id.child("files-0").index(0).child("off").child("hit")
+    assert h.spot(close).x + h.spot(close).w <= 200.0
+    assert h.spot(id.child("files-1")).y > h.spot(close).y
+    h.click(close)
+    assert h.app.state.last == "a-long-filename-that-needs-shortening.pdf"
+    h.click(bar.child("actions").child("mic").child("hit"))
+    assert h.app.state.last == "dictate"
+    let send = bar.child("actions").child("send").child("hit")
+    assert h.spot(send).x + h.spot(send).w <= 200.0
+    assert h.has(bar.child("actions").child("send").child("face").child("label"))
+    h.click(send)
+    assert h.app.state.at == .Ready
+}
+
+test "composer changes model and reasoning without replacing the draft" {
+    let h = Rig.new<ComposerCase, ComposeEvent>(ComposerCase {}, 560.0, 400.0)
+    let entry = root().child("say").child("entry")
+    let tools = entry.child("bar").child("tools").child("group")
+    let model = tools.child("model")
+    let reasoning = tools.child("reasoning")
+    h.click(entry.child("text").child("area"))
+    h.type_text("Keep this draft")
+    h.click(model.child("button").child("hit"))
+    h.settle()
+    assert h.app.state.controls.menu.open
+    assert h.has(model.child("drop").child("float").child("panel").child("menu").child("rows").index(1).child("face").child("mark"))
+    h.click(row_id(model.child("drop").child("float").child("panel").child("menu"), 1))
+    h.settle()
+    assert h.app.state.controls.model == 1 && !h.app.state.controls.menu.open
+    h.click(reasoning.child("button").child("hit"))
+    h.settle()
+    assert h.has(reasoning.child("drop").child("float").child("panel").child("menu").child("rows").index(2).child("face").child("bars"))
+    h.click(row_id(reasoning.child("drop").child("float").child("panel").child("menu"), 2))
+    h.settle()
+    assert h.app.state.controls.effort == .High && !h.app.state.controls.menu.open
+    assert h.app.state.draft.text == "Keep this draft"
+    h.click(entry.child("bar").child("actions").child("send").child("hit"))
+    assert h.app.state.last == "Keep this draft"
+}
+
+test "composer joins the maker and model to a separate reasoning meter after the microphone" {
+    let h = Rig.new<ComposerCase, ComposeEvent>(ComposerCase {}, 560.0, 400.0)
+    let bar = root().child("say").child("entry").child("bar")
+    let group = bar.child("tools").child("group")
+    let model = group.child("model")
+    let reasoning = group.child("reasoning")
+    let mic = h.spot(bar.child("mic"))
+    let left = h.spot(model)
+    let right = h.spot(reasoning)
+    assert mic.x + mic.w <= left.x && left.x + left.w + HAIR == right.x
+    assert left.y == right.y && left.h == right.h && right.x + right.w <= h.spot(bar.child("actions")).x
+    assert h.has(model.child("button").child("face").child("maker"))
+    let meter = reasoning.child("button").child("face").child("bars")
+    assert h.spot(meter.child("bar-0")).h < h.spot(meter.child("bar-1")).h
+    assert h.spot(meter.child("bar-1")).h < h.spot(meter.child("bar-2")).h
+    h.point(reasoning.child("button").child("hit"))
+    h.settle()
+    assert h.has(reasoning.child("button").child("drop").child("bubble"))
+    h.click(bar.child("mic").child("hit"))
+    assert h.app.state.last == "dictate"
+}
+
+test "composer keeps the maker independent of the subscription" {
+    let hosted = Model { name: "Sonnet", maker: .Some(.Anthropic), runs: "OpenRouter" }
+    assert hosted.mark() == .Some(.Anthropic) && hosted.account_mark() == .Some(.OpenRouter)
+    let personal = Model { name: "Sonnet", maker: .Some(.Anthropic), runs: "Personal", provider: .Some(.Cursor) }
+    assert personal.mark() == hosted.mark() && personal.account_mark() == .Some(.Cursor)
+    let unknown = Model { name: "Custom", runs: "OpenRouter" }
+    assert unknown.mark() is .None && unknown.account_mark() == .Some(.OpenRouter)
+}
+
+priv fn check_segment(h: Rig<ComposerCase, ComposeEvent>, id: Id, right: bool, fill: ui.Color) {
+    let d: view ui.engine.Decl = h.w.slab.v.decl
+    for i in 0..d.len() {
+        if d.id[i] == id.raw {
+            let style: view ui.Style = d.styles[d.style[i].to_u64()]
+            assert style.bg == .Some(fill)
+            assert style.radii is .Some(_)
+            if style.radii is .Some(c) {
+                assert c.tl == c.bl && c.tr == c.br
+                if right { assert c.tl == 0.0 && c.tr > 0.0 }
+                else { assert c.tl > 0.0 && c.tr == 0.0 }
+            }
+            return
+        }
+    }
+    assert false
+}
+
+test "composer highlights only the open trigger and keeps the inner corners square" {
+    let h = Rig.new<ComposerCase, ComposeEvent>(ComposerCase {}, 560.0, 400.0)
+    let group = root().child("say").child("entry").child("bar").child("tools").child("group")
+    let left = group.child("model").child("button")
+    let right = group.child("reasoning").child("button")
+    for mode in [Mode.Light, Mode.Dark] {
+        h.set_system(mode)
+        let look = h.app.look<ComposerCase, ComposeEvent>()
+        for side in [false, true] {
+            h.app.state.controls = ComposerControls { reasoning: side, menu: Popup { open: true } }
+            h.redraw()
+            h.settle()
+            check_segment(h, left.child("full"), false, if side { look.tint(.Fill) } else { look.tint(.Press) })
+            check_segment(h, right.child("full"), true, if side { look.tint(.Press) } else { look.tint(.Fill) })
+        }
+    }
+}
+
+test "composer menus near the top edge open below their triggers" {
+    let h = Rig.new<ComposerCase, ComposeEvent>(ComposerCase {}, 560.0, 400.0)
+    let group = root().child("say").child("entry").child("bar").child("tools").child("group")
+    for name in ["model", "reasoning"] {
+        let control = group.child(name)
+        let button = control.child("button")
+        h.click(button.child("hit"))
+        h.settle()
+        let panel = control.child("drop").child("float")
+        assert h.has(panel)
+        let box = h.spot(panel)
+        assert box.y >= h.spot(button).y + h.spot(button).h
+        assert box.x >= 0.0 && box.x + box.w <= 560.0 && box.y + box.h <= 400.0
+        h.press("esc")
+        h.settle()
+        assert !h.has(panel)
+    }
+}
+
+test "composer keeps narrow dictation inside and routes its stop separately" {
+    let h = Rig.phone<ComposerCase, ComposeEvent>(ComposerCase { at: .Streaming, speech: .Listening }, 200.0, 350.0)
+    let id = root().child("say")
+    let bar = id.child("entry").child("bar")
+    let actions = bar.child("actions")
+    let mic = if h.has(bar.child("mic")) { bar.child("mic") } else { actions.child("mic") }
+    let voice = h.spot(mic)
+    let send = h.spot(actions.child("send"))
+    assert voice.x >= h.spot(id).x && voice.x + voice.w <= h.spot(id).x + h.spot(id).w
+    assert voice.x + voice.w <= send.x || voice.y + voice.h <= send.y
+    h.click(dictation_id(mic))
+    assert h.app.state.last == "stop" && h.app.state.at == .Streaming
+    h.click(actions.child("send").child("hit"))
+    assert h.app.state.at == .Ready
+}

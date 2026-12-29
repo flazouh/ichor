@@ -24,6 +24,40 @@ pub fn Rig.new<S: App<Msg>, Msg: std.Clone + std.Storable>(move state: S, width:
     move r
 }
 
+/// The same on a phone, for a finger. `width` and `height` are those of its screen.
+pub fn Rig.phone<S: App<Msg>, Msg: std.Clone + std.Storable>(move state: S, width: f32, height: f32) -> Rig<S, Msg> {
+    let r = Rig.new<S, Msg>(move state, width, height)
+    r.app.touch = true
+    r.redraw()
+    move r
+}
+
+/// Gives a phone the bar at its top, `h` high.
+pub fn Rig.top_bar<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, h: f32) { r.app.bar_h = h; r.redraw() }
+
+/// What the system draws around the page now. See [[App.around]].
+pub fn Rig.around<S: App<Msg>, Msg>(r: Rig<S, Msg>) -> Option<Around<Msg>> { App.around(r.app.state) }
+
+/// Uses a bar of the system, or answers its question.
+pub fn Rig.does<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, did: AroundDid) {
+    let msg: Option<Msg> = if App.around(r.app.state) is .Some(a) { a.says(did) } else { .None }
+    assert msg is .Some(_)
+    if msg is .Some(m) { r.news(m) }
+}
+
+/// What the hand was to feel since this was asked last.
+pub fn Rig.felt<S, Msg>(mut r: Rig<S, Msg>) -> Vec<Feel> { std.mem.replace(mut r.app.feels, []) }
+
+/// The keyboard of a phone comes up under the page and takes `h` of it, or goes when `h` is 0.
+pub fn Rig.keyboard<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, h: f32) {
+    let was = r.w.vp()
+    let tall = std.num.max<f32>(r.app.sight.tall, was.h)
+    if r.app.sight.tall == 0.0 { sized(mut r.app, mut r.w, was.w, tall) }
+    sized(mut r.app, mut r.w, was.w, tall - h)
+    r.w.input(mut r.app, .Resize { width: was.w, height: tall - h })
+    for _ in 0..60 { r.frame(); if in_sight(mut r.app, mut r.w, true) { r.frame() } }
+}
+
 /// Sets the system to dark or light, as someone does in its settings.
 pub fn Rig.set_system<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, mode: Mode) { r.app.system = mode; r.redraw() }
 
@@ -71,8 +105,7 @@ pub fn Rig.bar<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, a
 }
 /// Gives the app a message from outside, as [[run_beside]] does.
 pub fn Rig.news<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, msg: Msg) {
-    let c = Cmds<Msg> { c: ui.Cmds.new<Sent<Msg>>() }
-    App.on(mut r.app.state, msg, mut c)
+    ui.dispatch(mut r.w, mut r.app, Sent<Msg> { msg: .Some(msg.clone()) })
     r.redraw()
 }
 /// Looks at window `key` of an app with several.
@@ -110,7 +143,10 @@ pub fn Rig.point<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>,
 /// Presses a key, in the words of [[on_shortcut]]: "down", "mod+k".
 pub fn Rig.press<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, combo: str) {
     let (key, mods) = chord(combo)
-    if key is .Some(k) { r.put(.Key { key: k, mods }) }
+    if key is .Some(k) {
+        r.put(.Key { key: k, mods })
+        if r.app.touch && k is .Enter { ends_line<S, Msg>(mut r.app, mut r.w); r.frame() }
+    }
 }
 
 pub fn Rig.type_text<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>, t: str) { r.put(.Commit { text: t.clone() }) }
@@ -120,6 +156,41 @@ pub fn Rig.shade<S, Msg>(r: Rig<S, Msg>, id: Id) -> f32 {
     let d: view ui.engine.Decl = r.w.slab.v.decl
     for i in 0..d.id.len() { if d.id[i] == id.raw { return r.w.slab.shown.alpha[i] } }
     0.0
+}
+
+/// Presses each control that shows it is held, one after the other, and counts those that show it while
+/// another one is held, or do not while they are. Gives how many were pressed as well.
+pub fn Rig.presses<S: App<Msg>, Msg: std.Clone + std.Storable>(mut r: Rig<S, Msg>) -> (u64, u64) {
+    let spots: Vec<(ui.Id, ui.Rect)> = []
+    for o in r.holders() { if r.w.rect_of(o.child("hit")) is .Some(at) { spots.push((o, at)) } }
+    let (tried, wrong): (u64, u64) = (0, 0)
+    for one in spots {
+        let (x, y) = (one.1.x + one.1.w * 0.5, one.1.y + one.1.h * 0.5)
+        r.move_to(x, y)
+        r.press_at(x, y)
+        // Something may lie over it, or it has gone since.
+        if r.w.eph.press == one.0.child("hit") {
+            tried += 1
+            for _ in 0..30 { r.frame() }
+            for o in r.holders() { if (r.shade(Id { raw: o.child("pressed") }) > 0.5) != (o == one.0) { wrong += 1 } }
+        }
+        // Let go of elsewhere, it does nothing.
+        r.put(.Cancel)
+        r.move_to(1.0, 1.0)
+    }
+    (tried, wrong)
+}
+
+/// What holds a surface that shows a press.
+priv fn Rig.holders<S, Msg>(r: Rig<S, Msg>) -> Vec<ui.Id> {
+    let d: view ui.engine.Decl = r.w.slab.v.decl
+    let out: Vec<ui.Id> = []
+    for i in 0..d.id.len() {
+        if d.parent[i] == ui.NO_NODE { continue }
+        let o = d.id[d.parent[i].to_u64()]
+        if d.id[i] == o.child("pressed") { out.push(o) }
+    }
+    out
 }
 
 /// The farthest an edge of anything on the page goes in `n` frames. A page at rest gives 0.
@@ -155,6 +226,16 @@ pub fn Rig.has<S, Msg>(r: Rig<S, Msg>, id: Id) -> bool { r.w.rect_of(id.raw) is 
 
 /// Where a part is, or all zeros when it is not on the page.
 pub fn Rig.spot<S, Msg>(r: Rig<S, Msg>, id: Id) -> Spot { Spot.of(r.w.rect_of(id.raw) ?? ui.Rect.zero()) }
+
+/// The fields to write in, as a screen reader says each: its name and what stands in it.
+pub fn Rig.fields<S, Msg>(r: Rig<S, Msg>) -> Vec<str> {
+    let all: Vec<str> = []
+    for id in r.w.slab.v.decl.id {
+        let .Some(node) = r.w.a11y.node(id) else { continue }
+        if node.role is .TextField { all.push(r.w.a11y.speak(id)) }
+    }
+    move all
+}
 
 /// How much of a part shows, 0 to 1, on its way in or out.
 pub fn Rig.shown<S, Msg>(r: Rig<S, Msg>, id: Id) -> f32 {
@@ -221,6 +302,8 @@ priv fn palette(mode: Mode) -> Vec<ui.Color> {
     let (brand, red) = (bare.accent_ink(), Hue.Red.fill())
     for c in mark_colors(mode) { out.push(c) }
     for c in logo_colors(mode) { out.push(c) }
+    for c in picture_colors(mode) { out.push(c) }
+    for c in [navigation_ink(mode, false, false), navigation_ink(mode, false, true), navigation_ink(mode, true, false)] { out.push(c) }
     for n in 0..=2u64 { out.push(darker(brand, n)); out.push(darker(red, n)) }
     for level in 1..=8u64 {
         for depth in 0..=2u64 {
@@ -228,7 +311,7 @@ priv fn palette(mode: Mode) -> Vec<ui.Color> {
             for on in [l, l.on_banner(), l.on_strip()] {
                 out.push(on.surface())
                 for t in TINTS { out.push(on.tint(t)) }
-                for c in [on.ink(), on.muted(), on.faded(), on.danger_text(), on.scrim()] { out.push(c) }
+                for c in [on.ink(), on.muted(), on.faded(), on.faint(), on.danger_text(), on.scrim()] { out.push(c) }
                 for h in HUES { out.push(h.fill()); out.push(h.mark(on)) }
                 for c in [on.wash(), on.lift(), on.rim(), on.banner_fill()] { out.push(c) }
                 for t in TOKENS { out.push(on.code_ink(t)) }
@@ -253,6 +336,16 @@ pub fn Studio.new<S: App<Msg>, Msg: std.Clone + std.Storable>(move state: S, wid
     Studio<S, Msg> { w: ui.Scene.open<Sent<Msg>>(4096, width, height), sh: move sh, app: held<S, Msg>(move state, .Light), dir: dir.clone(), failed: if ok { 0 } else { 1 } }
 }
 
+/// The same on a phone. See [[Rig.phone]].
+pub fn Studio.phone<S: App<Msg>, Msg: std.Clone + std.Storable>(move state: S, width: f32, height: f32, dir: str) -> Studio<S, Msg> needs { ui.WindowHost } {
+    let g = Studio.new<S, Msg>(move state, width, height, dir)
+    g.app.touch = true
+    move g
+}
+
+/// See [[Rig.top_bar]].
+pub fn Studio.top_bar<S, Msg>(mut g: Studio<S, Msg>, h: f32) { g.app.bar_h = h }
+
 pub fn Studio.close<S, Msg>(mut g: Studio<S, Msg>) needs { ui.WindowHost } { g.sh.close() }
 
 pub fn Studio.frame<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>) needs { ui.WindowHost } {
@@ -262,10 +355,14 @@ pub fn Studio.frame<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S,
     let kind = g.w.step_host(g.app, mut g.sh)
     let _ = g.sh.present_offscreen(mut g.w, kind, false)
     let (again, _) = look_over<S, Msg>(mut g.app, g.app.shows, mut g.w)
-    if again { g.w.invalidate() }
+    // One window is drawn in turn as each of the app's.
+    let ix = standing_ix(mut g.app.wins, g.app.shows)
+    if take_photos<S, Msg>(g.app.state, mut g.app.wins[ix].hung, g.sh.host_handle()) || again { g.w.invalidate() }
 }
 
 pub fn Studio.settle<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>) needs { ui.WindowHost } { for _ in 0..60 { g.frame() } }
+/// The first frame after the state was changed by hand.
+pub fn Studio.draw_once<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>) needs { ui.WindowHost } { g.w.invalidate(); g.frame() }
 pub fn Studio.redraw<S: App<Msg>, Msg: std.Clone + std.Storable>(mut g: Studio<S, Msg>) needs { ui.WindowHost } { g.w.invalidate(); g.settle() }
 
 /// Turns to window `key`, for an app with more than one.

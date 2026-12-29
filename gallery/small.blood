@@ -183,7 +183,7 @@ fn small_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
         .Tag => ichor.tag(mut v, "t", "Design", if k == "Another colour" { .Pink } else { .Blue }, .Nothing)
         .Separator => ichor.separator(mut v, "s", if k == "With a word" { "Yesterday" } else { "" })
         .GroupBox => ichor.group_box(mut v, "g", "Session", if k == "With a note" { "3 facts" } else { "" }) { mut v => ichor.facts(mut v, "facts", known()) }
-        .Facts => ichor.facts(mut v, "facts", if k == "Without icons" { plain_facts() } else { known() })
+        .Facts => ichor.facts(mut v, "facts", if k == "All of a long one" { long_facts() } else if k == "Without icons" { plain_facts() } else { known() })
         .Shimmer => ichor.shimmer(mut v, "s", "Reading the review")
         .Rolling => ichor.rolling(mut v, "n", if k == "One digit" { 7 } else { 1284 })
         .Rating => ichor.rating(mut v, "r", "Your rating", if k == "None yet" || k == "Hover" { 0 } else { 3 }, { _ => .Nothing })
@@ -316,3 +316,5 @@ fn SmallDemos.apply(mut r: SmallDemos, ev: SmallDemo, mut _cmds: ichor.Cmds<Msg>
         .Inspect => r.inspect = !r.inspect
     }
 }
+
+fn long_facts() -> Vec<ichor.Fact> { [ichor.Fact { label: "Folder", value: "/Users/dana/code/shop/packages/checkout/scripts/deploy/production/regions/europe/west/checkout-service/releases/current/configuration", whole: true }, ichor.Fact { label: "By", value: "claude", whole: true }] }

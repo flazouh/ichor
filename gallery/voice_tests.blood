@@ -22,11 +22,11 @@ test "stop on the overlay puts the words in" {
     assert h.app.state.d.voice.over.at is .Inserted
 }
 
-test "stop beside the camera puts the words in too" {
+test "without a camera the notch hangs under the menu bar, and its stop works too" {
     let h = stage(.Overlay)
     h.app.state.d.voice.over.style = .Notch
     h.redraw()
-    h.click(ichor.notch_stop(demo(.Overlay).child("over")))
+    h.click(ichor.overlay_stop(demo(.Overlay).child("over")))
     assert h.app.state.d.voice.over.at is .Inserted
 }
 

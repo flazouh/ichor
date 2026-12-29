@@ -3,17 +3,53 @@ namespace ichor
 
 priv fn loud_ink(loud: f32, look: Look) -> ui.Color { if loud > 0.6 { Hue.Red.mark(look) } else if loud > 0.3 { Hue.Amber.mark(look) } else { Hue.Green.mark(look) } }
 
-/// The last loudnesses as `n` bars, the newest on the right.
-priv fn draw_trail<Msg>(mut v: Page<Msg>, key: str, levels: [f32], n: u64, tall: f32, look: Look) {
-    raw_row(mut v, key, ui.Box { w: .Fixed(n.to_f32() * XS), h: .Fixed(tall + XXS), gap: XXS, align: .Center }) { mut v =>
-        raw_decorative(mut v)
-        let had = levels.len()
-        for i in 0..n {
-            let loud = if had + i >= n { ui.clamp01(levels[had + i - n]) } else { 0.0 }
-            let h = raw_spring(mut v, "bar${i}", XXS + loud * tall, FAST)
-            let fill = raw_style(mut v, ui.Style { bg: .Some(loud_ink(loud, look)) })
-            raw_col_ix(mut v, i, ui.Box { style: fill, ..ui.Box.fixed(XXS, std.num.max<f32>(h, XXS)) }) { _v => }
-        }
+/// How long the line of a voice takes to run through once.
+priv const SWAY_NS: u64 = 1_200_000_000
+
+/// One of the lines a voice is drawn as: how many turns it makes over its length, how high they go
+/// and where they start.
+@derive(Copy)
+priv struct Strand { turns: f32, high: f32, start: f32 }
+
+priv const ECHOES: [Strand; 2] = [Strand { turns: 3.6, high: -0.6, start: 0.16 }, Strand { turns: 2.4, high: 0.75, start: 0.35 }]
+priv const STRAND: Strand = Strand { turns: 2.5, high: 1.0, start: 0.0 }
+
+/// How far the line is from its middle at `u`, 0 to 1 along it. Its ends stay where they are.
+priv fn strand_y(t: Strand, u: f32, turn: f32) -> f32 {
+    let held = std.num.max<f32>(std.f32.sin(u * ui.motion.TAU * 0.5), 0.0)
+    t.high * held * std.f32.sqrt(held) * std.f32.sin((u * t.turns - turn + t.start) * ui.motion.TAU)
+}
+
+priv fn strand_pt(x: f32, y: f32, upright: bool) -> ui.canvas.Pt { if upright { ui.canvas.Pt.new(y, x) } else { ui.canvas.Pt.new(x, y) } }
+
+priv fn paint_strand(mut c: ui.canvas.Ctx, t: Strand, long: f32, tall: f32, loud: f32, turn: f32, upright: bool, pen: ui.canvas.StrokeStyle) {
+    let steps = std.num.max<u64>((long / XS).to_u64(), 8)
+    let run = long - pen.width
+    let part = 1.0 / steps.to_f32()
+    let high = (tall - pen.width) * 0.5 * loud
+    for i in 0..steps {
+        let (a, b) = (i.to_f32() * part, (i.to_f32() + 1.0) * part)
+        let (from, to) = (high * strand_y(t, a, turn), high * strand_y(t, b, turn))
+        // A third of the way along the slope at either end, so that the parts meet without a corner.
+        let rise = high * (strand_y(t, a + part * 0.1, turn) - strand_y(t, a - part * 0.1, turn)) * 5.0 / 3.0
+        let fall = high * (strand_y(t, b + part * 0.1, turn) - strand_y(t, b - part * 0.1, turn)) * 5.0 / 3.0
+        let (x, y) = (pen.width * 0.5, tall * 0.5)
+        c.cubic_bezier(strand_pt(x + a * run, y + from, upright), strand_pt(x + (a + part / 3.0) * run, y + from + rise, upright), strand_pt(x + (b - part / 3.0) * run, y + to - fall, upright), strand_pt(x + b * run, y + to, upright), pen)
+    }
+}
+
+/// A voice as one soft line that sways with it, and two faint echoes. In silence they lie on one
+/// another as a straight line, and nothing moves.
+priv fn draw_voice<Msg>(mut v: Page<Msg>, key: str, levels: [f32], long: f32, upright: bool, look: Look) {
+    let n = levels.len()
+    let quiet = if n > 0 { 1.0 - ui.clamp01(levels[n - 1]) } else { 1.0 }
+    // Speech is seldom loud, so what is soft counts for more.
+    let loud = ui.clamp01(raw_spring(mut v, "${key}-loud", 1.0 - quiet * quiet, MODERATE))
+    let turn = if loud > 0.01 && !raw_is_still(v) { raw_running(mut v, SWAY_NS) } else { 0.0 }
+    let tall = XL + XXS
+    raw_canvas(mut v, key, if upright { ui.Size { w: tall, h: long } } else { ui.Size { w: long, h: tall } }) { mut c, _ =>
+        if loud > 0.01 { for t in ECHOES { paint_strand(mut c, t, long, tall, loud, turn, upright, ui.canvas.StrokeStyle { width: 1.5, ink: look.echo(), caps: ui.CAP_ROUND }) } }
+        paint_strand(mut c, STRAND, long, tall, loud, turn, upright, ui.canvas.StrokeStyle { width: 2.0, ink: look.ink(), caps: ui.CAP_ROUND })
     }
 }
 
@@ -31,12 +67,12 @@ priv fn draw_meter<Msg>(mut v: Page<Msg>, key: str, level: Option<f32>, look: Lo
     }
 }
 
-/// The level of a voice over the last second or two. Send yourself a loudness from 0 to 1 about
+/// A voice as a line that sways with it. Send yourself a loudness from 0 to 1 about
 /// every 80 ms, the newest last.
 pub fn voice_trail<Msg>(mut v: Page<Msg>, key: str, label: str, levels: [f32]) {
     let look = v.look
     let n = levels.len()
-    raw_row(mut v, key, ui.Box { w: .Hug }) { mut v => draw_trail(mut v, "bars", levels, 24, XL, look) }
+    raw_row(mut v, key, ui.Box { w: .Hug }) { mut v => draw_voice(mut v, "wave", levels, 96.0, false, look) }
     raw_describe(mut v, 0, "${label}, ${percent(if n > 0 { levels[n - 1] } else { 0.0 })}")
 }
 
@@ -138,7 +174,7 @@ fn Permission.name(p: Permission) -> str { match p { .Microphone => "Microphone"
 fn Permission.icon(p: Permission) -> Icon { match p { .Microphone => .Mic, .Typing => .Edit, .Keys => .Keyboard, .Sound => .Speaker } }
 fn Permission.why(p: Permission) -> str {
     match p {
-        .Microphone => "Hears you while you hold the key", .Typing => "Puts the words where you write", .Keys => "Hears the key in any app"
+        .Microphone => "Hears you while you hold the key", .Typing => "Hears your key, and puts the words where you write", .Keys => "Hears the key in any app"
         .Sound => "Writes down the other side of a call"
     }
 }

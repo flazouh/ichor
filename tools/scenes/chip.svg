@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120">
+<rect x="52" y="12" width="56" height="96" rx="14" fill="body" data-deep="4"/>
+<rect x="70" y="19" width="20" height="5" rx="2.5" fill="soft"/>
+<g data-move="rise 7 .08"><rect x="62" y="50" width="36" height="16" rx="6" fill="blue" data-deep="2" data-cast="1.5 body"/></g>
+<g data-move="rise 7 .16"><rect x="62" y="74" width="24" height="6" rx="3" fill="mid"/></g>
+</svg>

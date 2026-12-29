@@ -34,7 +34,7 @@ pub struct VoiceDemos {
     mic: u64 = 0
     models: Vec<ichor.SpeechModel> = speech_models()
     words: ichor.WordList = ichor.WordList { list: words() }
-    over: ichor.Overlay = an_overlay("Words coming")
+    over: ichor.Overlay = an_overlay("Speech")
     shape: ichor.OverlayStyle = .Line
     raw: bool = false
     bar: ichor.BarMenu = a_bar("Ready")
@@ -101,19 +101,16 @@ fn a_words(k: str) -> ichor.WordList {
     }
 }
 
-const SAID: str = "Move the review to Thursday, and ask Dana whether the numbers for the second quarter are final before we send them to everyone on the list."
-
 fn an_overlay(k: str) -> ichor.Overlay {
-    let base = ichor.Overlay { levels: levels(""), language: "English", held: true }
+    let base = ichor.Overlay { levels: levels(""), held: true }
     match k {
-        "Words coming" => ichor.Overlay { words: "Move the review to Thursday", ..base }
-        "Many words" => ichor.Overlay { words: SAID, muted: true, ..base }
-        "Without the key" => ichor.Overlay { words: "Move the review", held: false, ..base }
-        "Card" => ichor.Overlay { style: .Card, words: SAID, muted: true, ..base }
-        "At the caret" => ichor.Overlay { style: .Caret, words: SAID, ..base }
-        "Notch" => ichor.Overlay { style: .Notch, words: "Move the review to Thursday", seconds: 4, ..base }
-        "Notch, no speech yet" => ichor.Overlay { style: .Notch, levels: levels("Silence") }
-        "Notch, many words" => ichor.Overlay { style: .Notch, words: SAID, seconds: 72, ..base }
+        "Muting others" => ichor.Overlay { muted: true, language: "English", ..base }
+        "Without the key" => ichor.Overlay { held: false, ..base }
+        "Right" => ichor.Overlay { style: .Right, ..base }
+        "Right, finishing" => ichor.Overlay { style: .Right, at: .Finishing }
+        "Right, no model" => ichor.Overlay { style: .Right, at: .NoModel }
+        "At the caret" => ichor.Overlay { style: .Caret, ..base }
+        "Notch" => ichor.Overlay { style: .Notch, seconds: 4, ..base }
         "Notch, finishing" => ichor.Overlay { style: .Notch, at: .Finishing }
         "Notch, no model" => ichor.Overlay { style: .Notch, at: .NoModel }
         "Finishing" => ichor.Overlay { at: .Finishing }
@@ -123,7 +120,8 @@ fn an_overlay(k: str) -> ichor.Overlay {
         "Mic blocked" => ichor.Overlay { at: .Blocked }
         "No model" => ichor.Overlay { at: .NoModel }
         "Key taken" => ichor.Overlay { at: .KeyTaken { by: "Siri" } }
-        _ => ichor.Overlay { levels: levels("Silence"), language: "English", held: true }
+        "Silence" => ichor.Overlay { levels: levels("Silence"), held: true }
+        _ => base
     }
 }
 
@@ -139,7 +137,7 @@ fn a_setup(k: str) -> ichor.VoiceSetup {
     match k {
         "Model" => ichor.VoiceSetup { at: 1, granted: all, model: a_file(getting("Downloading")) }
         "Key" => ichor.VoiceSetup { at: 2, granted: all, model: a_file(.Ready), key, hold: false }
-        "Three keys" => ichor.VoiceSetup { at: 2, granted: all, model: a_file(.Ready), keys: ["Fn", "Right Option", "Left Option"], picked: .Some(0) }
+        "Three keys" => ichor.VoiceSetup { at: 2, granted: all, model: a_file(.Ready), keys: ["Fn", "Right Option", "Left Option"], picked: [0, 1] }
         "It worked" => ichor.VoiceSetup { at: 3, granted: all, model: a_file(.Ready), key, tried: "Hello from my own voice" }
         _ => ichor.VoiceSetup { granted: part, model: a_file(.Available) }
     }
@@ -163,8 +161,8 @@ fn said_live_talk() -> Vec<ichor.Speech> { [ichor.Speech { who: TEAM[0], at: 4, 
 
 fn spoken() -> Vec<ichor.Spoken> {
     [
-        ichor.Spoken { app: "Mail", day: "Today", time: "14:20", words: "Move the review to Thursday, and ask Dana whether the numbers are final.", raw: "uh move the review to wednesday no thursday and ask dana whether the numbers are final", seconds: 9 }
-        ichor.Spoken { app: "Notes", day: "Today", time: "11:02", words: "Buy a longer cable for the desk.", raw: "buy a longer cable for the desk", seconds: 3 }
+        ichor.Spoken { app: "Mail", icon: "/System/Applications/Mail.app", day: "Today", time: "14:20", words: "Move the review to Thursday, and ask Dana whether the numbers are final.", raw: "uh move the review to wednesday no thursday and ask dana whether the numbers are final", seconds: 9 }
+        ichor.Spoken { app: "Notes", icon: "/System/Applications/Notes.app", day: "Today", time: "11:02", words: "Buy a longer cable for the desk.", raw: "buy a longer cable for the desk", seconds: 3 }
         ichor.Spoken { app: "Mail", day: "Yesterday", time: "17:45", words: "Thank you, that works for me.", raw: "thank you that works for me", seconds: 2 }
     ]
 }
@@ -232,8 +230,8 @@ fn voice_state(p: Part, k: str, mut v: ichor.Page<Msg>) {
         .SpeechModels => ichor.model_list(mut v, "list", speech_models(), { _ => .Nothing })
         .WordList => ichor.word_list(mut v, "list", a_words(k), { move _ => .Nothing })
         .NetworkCalls => ichor.network_calls(mut v, "list", if k == "None" { Vec<ichor.NetCall>.new() } else { net_calls() })
-        .Overlay => ichor.overlay(mut v, "over", an_overlay(k), { _ => .Nothing })
-        .OverlayShapes => ichor.overlay_styles(mut v, "shape", if k == "Card" { .Card } else { .Caret }, true, { _ => .Nothing })
+        .Overlay => if k.starts_with("Notch") { ichor.as_under_camera(mut v, 186.0, 32.0) { mut v => ichor.overlay(mut v, "over", an_overlay(k), { _ => .Nothing }) } } else { ichor.overlay(mut v, "over", an_overlay(k), { _ => .Nothing }) }
+        .OverlayShapes => ichor.overlay_styles(mut v, "shape", if k == "Right" { .Right } else { .Caret }, true, { _ => .Nothing })
         .InsertUndo => ichor.insert_undo(mut v, "undo", k == "As heard", { _ => .Nothing })
         .BarMenu => ichor.bar_menu(mut v, "bar", a_bar(k), ichor.Popup {}, { move _ => .Nothing })
         .VoiceSetup => ichor.voice_setup(mut v, "setup", a_setup(k), { move _ => .Nothing })
@@ -321,7 +319,7 @@ fn VoiceDemos.apply(mut r: VoiceDemos, ev: VoiceDemo, mut cmds: ichor.Cmds<Msg>)
             .Remove { i } => r.models[i].file.at = .Available
         }
         .Word { ev: e } => { r.words.apply(e); if e is .Add | .Edit { .. } { cmds.focus(ichor.word_field(demo(.WordList).child("list"))) } }
-        .Over { ev: e } => match e { .Lock => r.over.held = false, .Stop => r.over = an_overlay("Inserted"), _ => r.over = an_overlay("Words coming") }
+        .Over { ev: e } => match e { .Lock => r.over.held = false, .Stop => r.over = an_overlay("Inserted"), _ => r.over = an_overlay("Speech") }
         .Shape { i } => r.shape = ichor.OVERLAYS[i]
         .Swap { ev: e } => r.raw = e is .Swap && !r.raw
         .Bar { ev: e } => match e {

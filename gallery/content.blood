@@ -65,10 +65,10 @@ fn steps() -> Vec<ichor.Step> {
 
 fn models() -> Vec<ichor.Model> {
     [
-        ichor.Model { name: "Large", word: "Smart", hue: .Some(.Purple), recent: true, about: "For work with many steps.", smart: 5, quick: 2, cost: 5, runs: "Your plan" }
-        ichor.Model { name: "Middle", word: "Balanced", hue: .Some(.Blue), recent: true, about: "For most of the day.", smart: 4, quick: 3, cost: 3, runs: "Your plan" }
-        ichor.Model { name: "Small", word: "Fast", hue: .Some(.Green), about: "For short questions.", smart: 2, quick: 5, cost: 1, runs: "This Mac" }
-        ichor.Model { name: "Harbour", word: "Busy", hue: .Some(.Amber), disabled: true, about: "Too many people use it now." }
+        ichor.Model { name: "Sonnet", maker: .Some(.Anthropic), provider: .Some(.OpenRouter), word: "Smart", hue: .Some(.Purple), recent: true, about: "For work with many steps.", smart: 5, quick: 2, cost: 5, runs: "OpenRouter" }
+        ichor.Model { name: "GPT", maker: .Some(.OpenAi), provider: .Some(.OpenAi), word: "Balanced", hue: .Some(.Blue), recent: true, about: "For most of the day.", smart: 4, quick: 3, cost: 3, runs: "ChatGPT" }
+        ichor.Model { name: "Gemini", maker: .Some(.Gemini), provider: .Some(.Google), word: "Fast", hue: .Some(.Green), about: "For short questions.", smart: 2, quick: 5, cost: 1, runs: "Google" }
+        ichor.Model { name: "Grok", maker: .Some(.Grok), provider: .Some(.Grok), word: "Busy", hue: .Some(.Amber), disabled: true, about: "Too many people use it now." }
     ]
 }
 
@@ -194,30 +194,10 @@ fn headings() -> Vec<ichor.Heading> {
     ]
 }
 
-fn side_body(d: Demos, mut v: ichor.Page<Msg>) {
-    ichor.row(mut v, "who", ichor.Flow { pad: .Md }) { mut v => ichor.text(mut v, "t", "Ichor", .Subtitle, .Semibold) }
-    ichor.side_tree(mut v, "list", side_items(), d.side, d.branch, { i => .Demo(.Branch { i }) })
-    ichor.space(mut v)
-    ichor.person_row(mut v, "me", ichor.Person { name: "Dana Brooks", hue: .Some(.Purple) }, "Settings and account", .Demo(.Settings))
-}
-
 fn context_face(did: str, mut v: ichor.Page<Msg>) {
     ichor.column(mut v, "face", ichor.Flow { h: .Fill, gap: .Xs, main: .Center, cross: .Center }) { mut v =>
         ichor.text(mut v, "a", "Control-click here")
         ichor.text(mut v, "b", "Last action: ${did}", .Caption, .Normal, .Muted)
-    }
-}
-
-fn app_main(d: Demos, mut v: ichor.Page<Msg>) {
-    ichor.column(mut v, "main", ichor.Flow { h: .Fill, gap: .Lg, pad: .Xl }) { mut v =>
-        ichor.row(mut v, "top", ichor.Flow { gap: .Md, cross: .Center }) { mut v =>
-            ichor.icon_button(mut v, "toggle", if d.rail.shut { "Open the sidebar" } else { "Close the sidebar" }, .Sidebar, ichor.ButtonSpec { kind: .Ghost }, .Demo(.Rail { ev: .Toggle }))
-            let here = side_items()
-            ichor.emblem(mut v, "mark", here[d.side].icon ?? .Folder, here[d.side].hue ?? .Gray)
-            ichor.text(mut v, "t", here[d.side].label, .Title, .Semibold)
-        }
-        ichor.prose(mut v, "p", "Drag the edge of the sidebar to size it, or press [ to shut it. Shut, it comes out while the pointer rests on the edge.")
-        ichor.button(mut v, "offline", if d.alert { "Go back online" } else { "Go offline" }, .None, ichor.ButtonSpec {}, .Demo(.Alert))
     }
 }
 

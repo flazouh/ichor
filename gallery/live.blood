@@ -2,7 +2,7 @@
 namespace gallery
 
 /// Whether the example draws its own surface instead of standing in a card.
-fn Part.bare(p: Part) -> bool { p is .Sidebar | .Tip | .Changed | .Files | .Diff | .Review | .Helpers | .Server | .Browser | .Terminal | .Goal | .Suggestions | .Todos | .Jobs | .Permission | .Failure | .Limit | .ChangeView | .MergeBox | .FullApp }
+fn Part.bare(p: Part) -> bool { p is .Sidebar | .Tip | .Changed | .Files | .Diff | .Review | .Helpers | .Server | .Browser | .Terminal | .Goal | .Suggestions | .Todos | .Jobs | .Permission | .Failure | .Limit | .ChangeView | .MergeBox }
 
 fn live(s: State, p: Part, mut v: ichor.Page<Msg>) {
     let d: view Demos = s.d
@@ -33,6 +33,7 @@ fn live(s: State, p: Part, mut v: ichor.Page<Msg>) {
         .Some(22) => voice_live(d, p, mut v)
         .Some(23) => small_live(d, p, mut v)
         .Some(24) => start_live(d, p, mut v)
+        .Some(25) => page_live(d, p, mut v)
         _ => {}
     }
 }
@@ -141,8 +142,13 @@ fn live_ways(s: State, p: Part, mut v: ichor.Page<Msg>) {
         .Breadcrumb => ichor.row(mut v, "mid", ichor.Flow { w: .Md }) { mut v => ichor.breadcrumb(mut v, "way", crumbs(), d.crumbs, { move ev => .Demo(.Crumbs { ev: move ev }) }, { _i => .Demo(.Away) }) }
         .NavList => ichor.nav(mut v, "list", SETTINGS, d.settings_at, { i => .Demo(.Section { i }) })
         .Sidebar => ichor.frame(mut v, "app", .Xl) { mut v =>
-            ichor.sidebar(mut v, "bar", d.rail, { ev => .Demo(.Rail { ev }) }) { mut v => side_body(d, mut v) }
-            ichor.column(mut v, "right", ichor.Flow { h: .Fill }) { mut v => app_main(d, mut v) }
+            ichor.sidebar(mut v, "bar", d.rail, { ev => .Demo(.Rail { ev }) }) { mut v =>
+                ichor.side_tree(mut v, "list", side_items(), d.side, d.branch, { i => .Demo(.Branch { i }) })
+            }
+            ichor.column(mut v, "controls", ichor.Flow { gap: .Lg, pad: .Xl }) { mut v =>
+                ichor.icon_button(mut v, "toggle", if d.rail.shut { "Open the sidebar" } else { "Close the sidebar" }, .Sidebar, ichor.ButtonSpec { kind: .Ghost }, .Demo(.Rail { ev: .Toggle }))
+                ichor.prose(mut v, "hint", "Drag the edge to resize. Press [ to toggle the sidebar.")
+            }
         }
         .Contents => ichor.table_of_contents(mut v, "toc", headings(), d.section, { i => .Demo(.Contents { i }) })
         _ => {
@@ -252,17 +258,22 @@ fn live_agent(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
     }
 }
 
+fn voice_levels(d: Demos) -> Vec<f32> {
+    let bars: Vec<f32> = []
+    if d.dictation is .Listening { for i in 0..LEVELS.len() { bars.push(LEVELS[(i + d.heard) % LEVELS.len()]) } }
+    bars
+}
+
 fn live_composer(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
     match p {
         .RunSettings => ichor.run_settings(mut v, "run", d.start.run, { ev => .Demo(.Start { ev: .Run { ev } }) })
-        .Composer => ichor.input_message(mut v, "say", "Ask for a change", d.say, d.files, mentions(), ["Explain the failing test", "Write the changelog"], ichor.ComposerSpec {}, .Nothing, { i => .Demo(.Unfile { i }) }, { move ev => .Demo(.Say { ev: move ev }) }) { mut v =>
-            ichor.icon_button(mut v, "clip", "Attach a file", .Attach, ichor.ButtonSpec { kind: .Ghost }, .Nothing)
+        .Composer => {
+            ichor.composer(mut v, "say", "Ask for a change", d.say, [], mentions(),
+                ["Explain the failing test", "Write the changelog"], ichor.ComposerSpec { dictation: d.dictation, levels: voice_levels(d) }, .Nothing,
+                { _ => .Nothing }, { move ev => .Demo(.Say { ev: move ev }) },
+                models(), d.controls, { move ev => .Demo(.Compose { ev: move ev }) }, { ev => .Demo(.Dictate { ev }) })
         }
-        .Dictation => {
-            let bars: Vec<f32> = []
-            for i in 0..LEVELS.len() { bars.push(LEVELS[(i + d.heard) % LEVELS.len()]) }
-            ichor.dictation(mut v, "mic", d.dictation, bars, { ev => .Demo(.Dictate { ev }) })
-        }
+        .Dictation => ichor.dictation(mut v, "mic", d.dictation, voice_levels(d), { ev => .Demo(.Dictate { ev }) })
         .Attachment => {
             ichor.attachment(mut v, "f", "quarterly-report.pdf", if d.share >= 1.0 { "PDF, 2.4 MB" } else { "" }, if d.share >= 1.0 { .Done } else { .Uploading { share: d.share } }, .Nothing)
             ichor.button(mut v, "go", "Move it on", .None, ichor.ButtonSpec {}, .Demo(.Advance))

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120">
+<ellipse cx="80" cy="107" rx="46" ry="4" fill="ground"/>
+<g data-move="rise 9 0">
+  <rect x="43" y="18" width="81" height="69" rx="15" fill="body" data-deep="5"/>
+  <path d="M91 83L110 99V82Z" fill="body"/>
+  <rect x="52" y="30" width="49" height="5" rx="2.5" fill="firm"/>
+  <rect x="52" y="43" width="61" height="5" rx="2.5" fill="firm"/>
+</g>
+<g data-move="slide -10 0 .12;pop 57 77 .35 6 .12">
+  <rect x="26" y="56" width="61" height="36" rx="13" fill="blue" data-deep="4"/>
+  <path d="M38 88V102L56 88Z" fill="blue"/>
+</g>
+<g data-move="pop 39 74 .1 0 0.300">
+  <rect x="37.0" y="70.0" width="4" height="8" rx="2.0" fill="white"/>
+  <g data-move="flash 0.00 1.15">
+  <rect x="37.0" y="70.0" width="4" height="8" rx="2.0" fill="white"/>
+</g>
+</g>
+<g data-move="pop 47 74 .1 0 0.365">
+  <rect x="45.0" y="66.5" width="4" height="15" rx="2.0" fill="white"/>
+  <g data-move="flash 0.09 1.15">
+  <rect x="45.0" y="66.5" width="4" height="15" rx="2.0" fill="white"/>
+</g>
+</g>
+<g data-move="pop 55 74 .1 0 0.430">
+  <rect x="53.0" y="62.5" width="4" height="23" rx="2.0" fill="white"/>
+  <g data-move="flash 0.18 1.15">
+  <rect x="53.0" y="62.5" width="4" height="23" rx="2.0" fill="white"/>
+</g>
+</g>
+<g data-move="pop 63 74 .1 0 0.495">
+  <rect x="61.0" y="68.0" width="4" height="12" rx="2.0" fill="white"/>
+  <g data-move="flash 0.27 1.15">
+  <rect x="61.0" y="68.0" width="4" height="12" rx="2.0" fill="white"/>
+</g>
+</g>
+<g data-move="pop 71 74 .1 0 0.560">
+  <rect x="69.0" y="70.5" width="4" height="7" rx="2.0" fill="white"/>
+  <g data-move="flash 0.36 1.15">
+  <rect x="69.0" y="70.5" width="4" height="7" rx="2.0" fill="white"/>
+</g>
+</g>
+<g data-move="rise 5 .55">
+  <rect x="95" y="59" width="5" height="16" rx="2.5" fill="blue"/>
+</g>
+</svg>

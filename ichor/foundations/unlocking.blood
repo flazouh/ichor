@@ -1,0 +1,117 @@
+/// The vault that opens: its wheel turns, a ring closes around it and fills, and a check is drawn in one stroke. What the
+/// hand feels and the ear hears with it is [[Feel.Ready]] and [[Feel.Unlock]], on the same clock.
+namespace ichor
+
+/// `First` is once, for a new vault. `Every` is each time after that, and short.
+@derive(Copy, Eq, Show)
+pub enum Unlocking { First, Every }
+
+fn Unlocking.ix(o: Unlocking) -> u64 { match o { .First => 30, .Every => 31 } }
+/// How long it takes, with a moment to see the check.
+pub fn Unlocking.lasts_ms(o: Unlocking) -> u64 { match o { .First => 2300, .Every => 1050 } }
+pub fn Unlocking.feel(o: Unlocking) -> Feel { match o { .First => .Ready, .Every => .Unlock } }
+
+/// When the ring starts, in seconds.
+fn Unlocking.ring_at(o: Unlocking) -> f32 { match o { .First => 1.18, .Every => 0.16 } }
+/// How far the wheel is turned.
+fn Unlocking.wheel(o: Unlocking, t: f32) -> f32 { match o { .First => -270.0 * eased(t / 1.1), .Every => -60.0 * eased(t / 0.13) } }
+
+/// Where the wheel is in a picture of 160 by 120, and how large.
+priv const WHEEL_X: f32 = 80.0
+priv const WHEEL_Y: f32 = 56.5
+priv const WHEEL_R: f32 = 24.5
+/// In how many pieces a whole turn is drawn.
+priv const TURN_IN: f32 = 72.0
+
+priv fn eased(p: f32) -> f32 { let x = ui.clamp01(p); x * x * (3.0 - 2.0 * x) }
+
+/// What the check is drawn with. `k` is how large one step of the picture is on the page.
+@derive(Copy)
+priv struct Pen { k: f32, size: f32, centered: bool = false }
+
+fn Pen.at(p: Pen, x: f32, y: f32) -> (f32, f32) { if p.centered { return ((80.0 + x * p.size) * p.k, (60.0 + y * p.size) * p.k) }; ((WHEEL_X + (x - WHEEL_X) * p.size) * p.k, (WHEEL_Y + (y - WHEEL_Y) * p.size) * p.k) }
+
+/// One triangle. The sides that meet another one are in `seams`: 1, 2 and 4 for the first, second and third.
+fn Pen.tri<Msg>(p: Pen, mut v: Page<Msg>, a: (f32, f32), b: (f32, f32), c: (f32, f32), ink: ui.Color, seams: u32) {
+    let (l, m, o) = (p.at(a.0, a.1), p.at(b.0, b.1), p.at(c.0, c.1))
+    raw_tri(mut v, ui.engine.tri_solid(l.0, l.1, m.0, m.1, o.0, o.1, ink, 1.0, ui.engine.NO_CLIP, seams << 3u32))
+}
+
+/// The point so far from another, at an angle from the top and with the clock.
+fn Pen.edge(_p: Pen, x: f32, y: f32, far: f32, a: f32) -> (f32, f32) { (x + far * std.f32.sin(a), y - far * std.f32.cos(a)) }
+
+/// A band around a point, from the top and with the clock, over this share of a turn. With no hole it is a disc.
+fn Pen.band<Msg>(p: Pen, mut v: Page<Msg>, x: f32, y: f32, hole: f32, r: f32, share: f32, ink: ui.Color) {
+    let n = std.f32.ceil(TURN_IN * share).to_u64()
+    let step = ui.motion.TAU * share / n.to_f32()
+    for i in 0..n {
+        let (a, b) = (p.edge(x, y, r, step * i.to_f32()), p.edge(x, y, r, step * (i + 1).to_f32()))
+        if hole <= 0.01 { p.tri(mut v, a, b, (x, y), ink, 6u32) }
+        else {
+            let (c, d) = (p.edge(x, y, hole, step * (i + 1).to_f32()), p.edge(x, y, hole, step * i.to_f32()))
+            p.tri(mut v, a, b, c, ink, 6u32)
+            p.tri(mut v, a, c, d, ink, 5u32)
+        }
+    }
+}
+
+/// A line with round ends.
+fn Pen.line<Msg>(p: Pen, mut v: Page<Msg>, a: (f32, f32), b: (f32, f32), wide: f32, ink: ui.Color) {
+    let r = wide * 0.5
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+    let long = std.f32.sqrt(dx * dx + dy * dy)
+    if long > 0.01 {
+        let (nx, ny) = (dy / long * r, -dx / long * r)
+        let (e, f, g, h) = ((a.0 + nx, a.1 + ny), (b.0 + nx, b.1 + ny), (b.0 - nx, b.1 - ny), (a.0 - nx, a.1 - ny))
+        p.tri(mut v, e, f, g, ink, 6u32)
+        p.tri(mut v, e, g, h, ink, 5u32)
+    }
+    p.band(mut v, a.0, a.1, 0.0, r, 1.0, ink)
+    p.band(mut v, b.0, b.1, 0.0, r, 1.0, ink)
+}
+
+priv fn in_mode(dark: bool, d: u32, l: u32) -> ui.Color { rgb(if dark { d } else { l }) }
+priv fn way_to(a: (f32, f32), b: (f32, f32), s: f32) -> (f32, f32) { (a.0 + (b.0 - a.0) * s, a.1 + (b.1 - a.1) * s) }
+
+/// White glyphs on the moving import tiles.
+priv const MARK_WHITE: ui.Color = rgb(0xffffffu32)
+priv fn ring_ink(dark: bool) -> ui.Color { in_mode(dark, 0xffb67cu32, 0x983f12u32) }
+/// How long the ring takes to close on its own, in seconds.
+priv const RING_FOR: f32 = 0.26
+
+/// This share of the ring around the wheel, with round ends while it is open.
+fn Pen.ring<Msg>(p: Pen, mut v: Page<Msg>, share: f32, hole: f32, ink: ui.Color) {
+    p.band(mut v, WHEEL_X, WHEEL_Y + 1.0, hole, WHEEL_R, share, ink)
+    if share >= 1.0 { return }
+    let (mid, a) = ((WHEEL_R + hole) * 0.5, ui.motion.TAU * share)
+    for end in [0.0f32, a] { let to = p.edge(WHEEL_X, WHEEL_Y + 1.0, mid, end); p.band(mut v, to.0, to.1, 0.0, (WHEEL_R - hole) * 0.5, 1.0, ink) }
+}
+
+/// This share of the ring around the wheel, for what is under way.
+priv fn draw_share<Msg>(mut v: Page<Msg>, share: f32, k: f32, dark: bool) { let p = Pen { k, size: 1.0 }; p.ring(mut v, share, WHEEL_R - 4.0, ring_ink(dark)) }
+
+/// The ring, the disc and the check over the wheel, `u` seconds after the ring began to close.
+priv fn draw_opening<Msg>(mut v: Page<Msg>, u: f32, k: f32, dark: bool) {
+    if u <= 0.0 { return }
+    let success = success_disk(dark)
+    let left = 1.0 - ui.clamp01(u / RING_FOR)
+    let (ring, fill, mark) = (1.0 - left * left * left, eased((u - 0.12) / 0.15), eased((u - 0.24) / 0.24))
+    // It lands a little large, and comes to rest.
+    let since = u - 0.27
+    let size = if since <= 0.0 || since > 3.0 { 1.0 } else { 1.0 + 0.14 * std.f32.exp(-9.0 * since) * std.f32.sin(16.0 * since) }
+    let p = Pen { k, size }
+    if fill < 1.0 {
+        p.ring(mut v, ring, (WHEEL_R - 4.0) * (1.0 - fill), success)
+        return
+    }
+    p.band(mut v, WHEEL_X, WHEEL_Y + 4.5, 0.0, WHEEL_R, 1.0, in_mode(dark, 0x322b29u32, 0xc6b6a9u32))
+    p.band(mut v, WHEEL_X, WHEEL_Y + 2.0, 0.0, WHEEL_R, 1.0, success_shadow(dark))
+    p.band(mut v, WHEEL_X, WHEEL_Y, 0.0, WHEEL_R, 1.0, success_highlight(dark))
+    p.band(mut v, WHEEL_X, WHEEL_Y + 1.0, 0.0, WHEEL_R, 1.0, success)
+    if mark <= 0.0 { return }
+    let (from, knee, to) = ((71.0f32, 58.0f32), (78.8f32, 65.8f32), (94.0f32, 50.0f32))
+    let (first, second): (f32, f32) = (11.03, 21.93)
+    let gone = (first + second) * mark
+    p.line(mut v, from, way_to(from, knee, std.num.min<f32>(gone / first, 1.0)), 5.0, SUCCESS_CHECK)
+    if gone > first { p.line(mut v, knee, way_to(knee, to, (gone - first) / second), 5.0, SUCCESS_CHECK) }
+}

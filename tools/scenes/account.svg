@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120">
+<path d="M42 98A30 30 0 0 1 72 68H88A30 30 0 0 1 118 98A8 8 0 0 1 110 106H50A8 8 0 0 1 42 98Z" fill="body" data-deep="4"/>
+<g data-move="drop -8 .08"><circle cx="80" cy="40" r="20" fill="blue" data-deep="3.5"/></g>
+</svg>

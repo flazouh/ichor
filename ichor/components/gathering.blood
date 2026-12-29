@@ -1,0 +1,196 @@
+/// Many things that go into the vault: a tile for each, or for some of them. One turns warm, goes into the wheel, and the
+/// ring around it closes by as much. When the last is in, the ring becomes a check.
+namespace ichor
+
+/// Never ahead of the work: [[Gathering.step]] is told how many are really in. Call it when [[Gathering.wait_ms]] is over,
+/// give what it answers to [[Cmds.feel]], and go on until [[Gathering.is_over]].
+@derive(Copy, Eq, Show)
+pub struct Gathering {
+    priv all: u64
+    priv tiles: u64
+    priv gone: u64 = 0
+    priv over: bool = false
+}
+
+/// The most tiles on show. With more things than that each stands for several.
+priv const TILES_MOST: u64 = 32
+priv const TILES_WIDE: u64 = 8
+priv const TILE_STEP: f32 = 30.0
+priv const TILE_ROW: f32 = 28.0
+/// Half of a tile, and how round it is.
+priv const TILE_HALF: f32 = 12.0
+priv const TILE_ROUND: f32 = 7.0
+priv const TILE_ICONS: [Icon; 4] = [.Key, .Card, .Globe, .Document]
+/// The play of the check, after those of the pictures and of [[Unlocking]].
+priv const SETTLES: u64 = 32
+
+pub fn Gathering.of(all: u64) -> Gathering { Gathering { all, tiles: std.num.min<u64>(all, TILES_MOST) } }
+/// The end of it, with nothing left to move.
+pub fn Gathering.done(all: u64) -> Gathering { let g = Gathering.of(all); Gathering { gone: g.tiles, over: true, ..g } }
+pub fn Gathering.is_over(g: Gathering) -> bool { g.over }
+/// How many of the things went in before the reader's eyes.
+pub fn Gathering.shown(g: Gathering) -> u64 { if g.tiles == 0 { g.all } else { g.all * g.gone / g.tiles } }
+
+/// How long until the next one, in ms: slow at both ends as a wheel that is turned by hand, and a pause before the check.
+pub fn Gathering.wait_ms(g: Gathering) -> u64 {
+    if g.gone >= g.tiles { return 520 }
+    let p = (g.gone.to_f32() + 0.5) / g.tiles.to_f32()
+    (131.0 / (0.35 + 3.9 * p * (1.0 - p))).to_u64()
+}
+
+/// Lets the next one go if it is among the `there` that are in, or ends it when all are. Says what is felt with it.
+pub fn Gathering.step(mut g: Gathering, there: u64) -> Option<Feel> {
+    if g.over { return .None }
+    if g.gone < g.tiles {
+        if there * g.tiles < (g.gone + 1) * g.all { return .None }
+        g.gone += 1
+        return .Some(.Enter)
+    }
+    g.over = true
+    .Some(.Settled)
+}
+
+/// The head of a page while things come in, over `acts`. Where the window is too low for a picture a bar says how far it is.
+pub fn gathering<Msg>(mut v: Page<Msg>, key: str, g: Gathering, title: str, detail: str, acts: |mut Page<Msg>| -> ()) {
+    let look = v.look
+    raw_col(mut v, key, ui.Box { gap: XL, align: .Center }) { mut v =>
+        if !v.short { draw_gathering(mut v, g) }
+        else if !g.over { progress(mut v, "far", "", .Some(g.gone.to_f32() / std.num.max<u64>(g.tiles, 1).to_f32())) }
+        lead_words(mut v, title, detail, look)
+        raw_row(mut v, "acts", ui.Box { w: .Hug, gap: SM }) { mut v => acts(mut v) }
+    }
+}
+
+priv fn draw_gathering<Msg>(mut v: Page<Msg>, g: Gathering) {
+    let dark = v.look.mode is .Dark
+    let (w, wide) = (TILE_STEP * TILES_WIDE.to_f32(), PictureSize.Lg.wide())
+    let (h, k, left) = (wide * 0.75, wide / 160.0, (w - wide) * 0.5)
+    let rows = (g.tiles + TILES_WIDE - 1) / TILES_WIDE
+    // Once all are in, what stood under the vault moves up to it.
+    let room = raw_spring(mut v, "room", if g.over { 0.0 } else { 1.0 }, SLOW)
+    let share = ui.clamp01(raw_spring(mut v, "share", g.gone.to_f32() / std.num.max<u64>(g.tiles, 1).to_f32(), GOING))
+    let since: Option<f32> = if g.over { .Some(raw_played(mut v, SETTLES)) } else { .None }
+    raw_stack(mut v, "picture", ui.Box.fixed(w, h + (LG + TILE_ROW * rows.to_f32()) * std.f32.max(0.0, room))) { mut v =>
+        raw_decorative(mut v)
+        raw_row(mut v, "vault", ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .Center }) { mut v =>
+            draw_dial(mut v, wide, -360.0 * share, share, since, dark)
+        }
+        if g.over { return }
+        raw_stack(mut v, "tiles", ui.Box.fixed(w, h)) { mut v =>
+            let mid = (left + WHEEL_X * k, WHEEL_Y * k)
+            for i in 0..g.tiles {
+                // The next two are sealed already.
+                let warm = raw_spring(mut v, "warm-$i", if i < g.gone + if g.gone > 0 { 2u64 } else { 0 } { 1.0 } else { 0.0 }, MODERATE)
+                let s = raw_spring(mut v, "goes-$i", if i < g.gone { 1.0 } else { 0.0 }, GOING)
+                let row = i / TILES_WIDE
+                let across = std.num.min<u64>(g.tiles - row * TILES_WIDE, TILES_WIDE)
+                let at = (w * 0.5 + ((i % TILES_WIDE).to_f32() - (across - 1).to_f32() * 0.5) * TILE_STEP, h + LG + TILE_ROW * (row.to_f32() + 0.5))
+                draw_tile(mut v, TILE_ICONS[i % 4], at, mid, ui.clamp01(s), ui.clamp01(warm), dark)
+            }
+        }
+    }
+}
+
+/// The vault with its wheel turned, and around it this share of the ring, or the check `since` so many seconds.
+priv fn draw_dial<Msg>(mut v: Page<Msg>, wide: f32, turned: f32, share: f32, since: Option<f32>, dark: bool, bare: bool = false) {
+    raw_stack(mut v, "in", ui.Box.fixed(wide, wide * 0.75)) { mut v =>
+        draw_scene(mut v, .Vault, PLAYED, .Some(turned), wide / 400.0, dark, bare)
+        if since is .Some(t) { draw_opening(mut v, RING_FOR + t + 0.001, wide / 160.0, dark) }
+        else if share > 0.002 { draw_share(mut v, share, wide / 160.0, dark) }
+    }
+}
+
+/// The two plays of [[approval]], so that a second yes begins anew right after the first.
+priv const APPROVES: u64 = 33
+/// When the ring of [[approval]] is closed, and when its card begins to go, in seconds.
+priv const YES_AT: f32 = 0.62
+priv const YES_LEAVES: f32 = 1.5
+/// How long [[approval]] is on the page. Take it off after that.
+pub const APPROVAL_MS: u64 = 1820
+
+/// A yes that was given, as a card in the place of the one that asked: its `icon` turns warm, goes into the wheel, and the
+/// ring becomes a check. Then the card closes. [[Feel.Allow]] keeps the same time. `turn` counts the yeses. It is spoken.
+pub fn approval<Msg>(mut v: Page<Msg>, key: str, turn: u64, icon: Icon, title: str, detail: str) {
+    let still = raw_is_still(v)
+    let played = raw_played(mut v, APPROVES + turn % 2)
+    let t = if still { YES_AT + 0.6 } else { played }
+    // It fades, and then its room closes.
+    let (gone, shut) = (eased((t - YES_LEAVES) / 0.12), eased((t - YES_LEAVES - 0.1) / 0.2))
+    live_region(mut v, "$title. $detail")
+    if gone >= 1.0 {
+        let pad = if v.look.touch { XL } else { XXL }
+        let picture = if v.short { 0.0 } else { PictureSize.Md.wide() * 0.75 + LG }
+        let tall = pad * 2.0 + picture + line_pt(.Display) + SM + prose_height(mut v, detail, .Body, std.num.min<f32>(v.room - (pad + MD) * 2.0, 400.0), v.look)
+        if shut < 1.0 { raw_rect(mut v, key, ui.Box { h: .Fixed(tall * (1.0 - shut)) }) }
+        return
+    }
+    let shown = raw_style(mut v, ui.Style { opacity: 1.0 - gone })
+    raw_col(mut v, key, ui.Box { style: shown }) { mut v => card(mut v, "card", .Lg) { mut v =>
+        let look = v.look
+        let dark = look.mode is .Dark
+        raw_col(mut v, "in", ui.Box { gap: LG, align: .Center }) { mut v =>
+            if !v.short {
+                let (w, wide) = (TILE_STEP * TILES_WIDE.to_f32(), PictureSize.Md.wide())
+                let (h, k) = (wide * 0.75, wide / 160.0)
+                let share = eased((t - 0.18) / (YES_AT - 0.18))
+                let room = 1.0 - eased((t - 0.4) / 0.24)
+                raw_stack(mut v, "picture", ui.Box.fixed(w, h + (SM + TILE_ROW) * room)) { mut v =>
+                    raw_decorative(mut v)
+                    raw_row(mut v, "vault", ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .Center }) { mut v =>
+                        draw_dial(mut v, wide, -180.0 * share, share, if t >= YES_AT { .Some(t - YES_AT) } else { .None }, dark, t >= YES_LEAVES)
+                    }
+                    if t < YES_AT { raw_stack(mut v, "tile", ui.Box.fixed(w, h)) { mut v =>
+                        let s = ui.clamp01((t - 0.1) / 0.5)
+                        draw_tile(mut v, icon, (w * 0.5, h + SM + TILE_ROW * 0.5), ((w - wide) * 0.5 + WHEEL_X * k, WHEEL_Y * k), s, eased(t / 0.14), dark)
+                    } }
+                }
+            }
+            lead_words(mut v, title, detail, look)
+        }
+    } }
+}
+
+/// One of the things, `s` of the way from its place into the wheel.
+priv fn draw_tile<Msg>(mut v: Page<Msg>, icon: Icon, from: (f32, f32), to: (f32, f32), s: f32, warm: f32, dark: bool) {
+    let p = s * s
+    let near = ui.clamp01((p - 0.6) / 0.35)
+    let shown = 1.0 - ui.clamp01((near - 0.5) / 0.5)
+    if shown <= 0.0 { return }
+    // First out to its own side, and then in.
+    let (side, half) = (from.0 + (from.0 - to.0) * 0.5, (from.1 + to.1) * 0.5 - 6.0)
+    let a = 1.0 - p
+    let (x, y) = (a * a * from.0 + 2.0 * a * p * side + p * p * to.0, a * a * from.1 + 2.0 * a * p * half + p * p * to.1)
+    let size = (1.0 + 0.64 * warm * (1.0 - warm)) * (1.0 - 0.75 * near)
+    let (rest, sealed) = (in_mode(dark, 0x645147u32, 0x81685au32), in_mode(dark, 0xaf6138u32, 0x99451fu32))
+    let (under, deep) = (in_mode(dark, 0x352923u32, 0xd8c6b7u32), in_mode(dark, 0x70381fu32, 0x672c15u32))
+    draw_block(mut v, x, y + 1.6 * size, size, mixed_ink(under, deep, warm), shown)
+    draw_block(mut v, x, y, size, mixed_ink(rest, sealed, warm), shown)
+    let n = icon.ix() * 2
+    let (first, edge) = (ICON_STARTS[n].to_u64(), 15.0 * size)
+    let j = edge / 2400.0
+    for t in ICON_STARTS[n + 1].to_u64()..ICON_STARTS[n + 3].to_u64() {
+        let f = ICON_FACES[t]
+        let (b, c, d) = (icon_corner(ICON_CORNERS, first, f & 511u32, j), icon_corner(ICON_CORNERS, first, (f >> 9u32) & 511u32, j), icon_corner(ICON_CORNERS, first, (f >> 18u32) & 511u32, j))
+        let (l, m) = (x - edge * 0.5, y - edge * 0.5)
+        raw_tri(mut v, ui.engine.tri_solid(l + b.x, m + b.y, l + c.x, m + c.y, l + d.x, m + d.y, MARK_WHITE, shown, ui.engine.NO_CLIP, (f >> 27u32) << 3u32))
+    }
+}
+
+/// A square with round corners around a point.
+priv fn draw_block<Msg>(mut v: Page<Msg>, x: f32, y: f32, size: f32, ink: ui.Color, shown: f32) {
+    let steps = 5u64
+    let n = (steps + 1) * 4
+    for i in 0..n {
+        let (a, b) = (block_edge(i, steps), block_edge((i + 1) % n, steps))
+        raw_tri(mut v, ui.engine.tri_solid(x + a.0 * size, y + a.1 * size, x + b.0 * size, y + b.1 * size, x, y, ink, shown, ui.engine.NO_CLIP, 6u32 << 3u32))
+    }
+}
+
+/// Point `i` on the edge of a tile, from the top right corner and with the clock.
+priv fn block_edge(i: u64, steps: u64) -> (f32, f32) {
+    let corner = i / (steps + 1)
+    let a = ui.motion.TAU * 0.25 * (corner.to_f32() + (i % (steps + 1)).to_f32() / steps.to_f32())
+    let c = TILE_HALF - TILE_ROUND
+    let (sx, sy): (f32, f32) = match corner { 0 => (1.0, -1.0), 1 => (1.0, 1.0), 2 => (-1.0, 1.0), _ => (-1.0, -1.0) }
+    (sx * c + TILE_ROUND * std.f32.sin(a), sy * c - TILE_ROUND * std.f32.cos(a))
+}

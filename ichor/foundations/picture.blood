@@ -1,0 +1,125 @@
+namespace ichor
+
+/// How large a picture is: at the head of a step, or where it is what the page shows.
+@derive(Copy, Eq, Show)
+pub enum PictureSize { Md, Lg }
+
+fn PictureSize.wide(s: PictureSize) -> f32 { match s { .Md => 160.0, .Lg => 208.0 } }
+
+/// A picture that puts itself together when it comes on the page, and then rests, so that a page nobody touches costs
+/// nothing. A tap plays it again. With reduced motion it is just there. The words beside it say everything, so a screen
+/// reader skips it. `opens` is for [[Picture.Vault]]: its wheel turns into a check. It starts when that is first said.
+pub fn picture<Msg>(mut v: Page<Msg>, key: str, p: Picture, size: PictureSize = .Md, opens: Option<Unlocking> = .None) {
+    let dark = v.look.mode is .Dark
+    let w = size.wide()
+    let h = w * 0.75
+    let k = w / 400.0
+    // Another picture in the same place is a new one, and comes in as one.
+    raw_stack_at(mut v, key, p.ix(), ui.Box.fixed(w, h)) { mut v =>
+        raw_decorative(mut v)
+        let t = raw_played(mut v, if opens is .Some(o) { o.ix() } else { p.ix() })
+        let wheel: Option<f32> = if opens is .Some(o) { .Some(o.wheel(t)) } else { .None }
+        if !(p is .Vault | .Microphone | .Processor | .Shortcut | .Transcript | .Conversation | .Providers) {
+            sketch(mut v, Pen { k: w / 160.0, size: if size == .Lg { 0.86 } else { 1.0 }, centered: true }, p, t)
+            return
+        }
+        draw_scene(mut v, p, t, wheel, k, dark)
+        if opens is .Some(o) { draw_opening(mut v, t - o.ring_at(), w / 160.0, dark) }
+    }
+    if opens is .None { raw_replays(mut v, p.ix()) }
+}
+
+/// Every part of a picture as it is `t` seconds after it came. `bare` is without what turns, for when that is covered and
+/// would show through as the whole fades.
+priv fn draw_scene<Msg>(mut v: Page<Msg>, p: Picture, t: f32, wheel: Option<f32>, k: f32, dark: bool, bare: bool = false) {
+    for part in SCENE_FIRST[p.ix()].to_u64()..SCENE_FIRST[p.ix() + 1].to_u64() {
+        if bare && part_turns(part) { continue }
+        let at = part_at(part, t, wheel)
+        if at.shown <= 0.0 { continue }
+        for i in SCENE_PARTS[part].to_u64()..SCENE_PARTS[part + 1].to_u64() { picture_layer(mut v, i, k, dark, at) }
+    }
+}
+
+priv fn part_turns(n: u64) -> bool {
+    for i in SCENE_DOES[n].to_u64()..SCENE_DOES[n + 1].to_u64() { if SCENE_MOVES[i * 6].to_u64() == DOES_TURN { return true } }
+    false
+}
+
+/// Where a part of a picture is: what turns and sizes it, where that puts its corner, and how much of it shows.
+@derive(Copy)
+priv struct PartPlace { a: f32 = 1.0, b: f32 = 0.0, c: f32 = 0.0, d: f32 = 1.0, x: f32 = 0.0, y: f32 = 0.0, shown: f32 = 1.0 }
+
+fn PartPlace.of(s: PartPlace, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(s.a * x + s.c * y + s.x, s.b * x + s.d * y + s.y) }
+fn PartPlace.shift(mut s: PartPlace, x: f32, y: f32) { let at = s.of(x, y); s.x = at.x; s.y = at.y }
+/// Turned by `deg` and sized by `wide` and `high`, both about a point that stays.
+fn PartPlace.about(mut s: PartPlace, x: f32, y: f32, deg: f32, wide: f32, high: f32) {
+    let r = deg * ui.motion.TAU / 360.0
+    let (co, si) = (std.f32.cos(r), std.f32.sin(r))
+    s.shift(x, y)
+    let (a, b, c, d) = (s.a, s.b, s.c, s.d)
+    s.a = (a * co + c * si) * wide
+    s.b = (b * co + d * si) * wide
+    s.c = (c * co - a * si) * high
+    s.d = (d * co - b * si) * high
+    s.shift(-x, -y)
+}
+
+/// The spring every move of a picture rides on, `t` seconds after it was let go: a little past its end, and back.
+priv fn bounds(t: f32, pace: f32) -> f32 {
+    if t <= 0.0 { return 0.0 }
+    if t > 6.0 { return 1.0 }
+    let w = ui.motion.TAU * pace
+    let z: f32 = 0.5
+    let turn = w * 0.8660254
+    1.0 - std.f32.exp(-z * w * t) * (std.f32.cos(turn * t) + z * w / turn * std.f32.sin(turn * t))
+}
+
+/// Fades in, so fast that what lies under a part never shows through it. What a picture begins with is there at once: the
+/// page comes in with it, and the system may stop the clock right after the first frame.
+priv fn come_in(t: f32, at: f32) -> f32 { if at <= 0.0 { 1.0 } else { ui.clamp01((t - at) * 16.0) } }
+/// 1 while a picture plays. It dies away before the picture rests, so nothing stops short.
+priv fn liveliness(t: f32) -> f32 { let x = ui.clamp01((PLAYS_FOR - 0.3 - t) / 2.5); x * x * (3.0 - 2.0 * x) }
+/// Where part `n` is, `t` seconds after its picture came. With a `wheel`, what turns is turned by that and nothing else.
+priv fn part_at(n: u64, t: f32, wheel: Option<f32>) -> PartPlace {
+    let s = PartPlace {}
+    let live = liveliness(t)
+    for i in SCENE_DOES[n].to_u64()..SCENE_DOES[n + 1].to_u64() {
+        let m = i * 6
+        let (a, b, c, d, e) = (SCENE_MOVES[m + 1], SCENE_MOVES[m + 2], SCENE_MOVES[m + 3], SCENE_MOVES[m + 4], SCENE_MOVES[m + 5])
+        let kind = SCENE_MOVES[m].to_u64()
+        if kind == DOES_RISE { s.shift(0.0, a * (1.0 - bounds(t - b, 1.7))); s.shown *= come_in(t, b) }
+        else if kind == DOES_POP {
+            let on = bounds(t - e, 1.7)
+            s.shift(0.0, d * (1.0 - on))
+            let size = c + (1.0 - c) * on
+            s.about(a, b, 0.0, size, size)
+            s.shown *= if t > e || e <= 0.0 { 1.0 } else { 0.0 }
+        }
+        else if kind == DOES_DROP { s.shift(0.0, a * (1.0 - bounds(t - b, 2.6))) }
+        else if kind == DOES_SLIDE { let left = 1.0 - bounds(t - c, 1.7); s.shift(a * left, b * left) }
+        else if kind == DOES_TURN { s.about(a, b, if wheel is .Some(deg) { deg } else { c * (1.0 - bounds(t - d, 1.1)) }, 1.0, 1.0) }
+        else if kind == DOES_SHOW { if t < a { s.shown = 0.0 } }
+        else if kind == DOES_FLASH { s.shown *= std.f32.max(0.0, std.f32.sin((t / b - a) * ui.motion.TAU)) * live * come_in(t, 0.6) }
+    }
+    s
+}
+
+/// One layer, in one colour.
+priv fn picture_layer<Msg>(mut v: Page<Msg>, n: u64, k: f32, dark: bool, at: PartPlace) {
+    let from = SCENE_STARTS[n * 2].to_u64()
+    let ink = rgb(SCENE_INKS[n * 2 + if dark { 0u64 } else { 1 }])
+    for t in SCENE_STARTS[n * 2 + 1].to_u64()..SCENE_STARTS[n * 2 + 3].to_u64() {
+        let f = SCENE_FACES[t]
+        let (a, b, c) = (icon_corner(SCENE_CORNERS, from, f & 511u32, 0.01), icon_corner(SCENE_CORNERS, from, (f >> 9u32) & 511u32, 0.01), icon_corner(SCENE_CORNERS, from, (f >> 18u32) & 511u32, 0.01))
+        let (l, m, o) = (at.of(a.x, a.y), at.of(b.x, b.y), at.of(c.x, c.y))
+        raw_tri(mut v, ui.engine.tri_solid(l.x * k, l.y * k, m.x * k, m.y * k, o.x * k, o.y * k, ink, at.shown, ui.engine.NO_CLIP, (f >> 27u32) << 3u32))
+    }
+}
+
+/// The colours of every picture in one theme.
+priv fn picture_colors(mode: Mode) -> Vec<ui.Color> {
+    let out: Vec<ui.Color> = []
+    let at: u64 = if mode is .Dark { 0 } else { 1 }
+    while at < SCENE_INKS.len() { out.push(rgb(SCENE_INKS[at])); at += 2 }
+    out
+}

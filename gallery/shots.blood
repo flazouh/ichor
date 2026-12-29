@@ -6,7 +6,7 @@ namespace gallery
 fn shoot(dir: str, part: Option<u64>) -> str needs { ui.WindowHost } {
     // Taller than the window, so a whole page fits in one picture.
     // The states of these are whole files or texts, one under the other.
-    let tall: f32 = if part is .Some(p) && p > 999 && PARTS[p % 1000] is .Files | .Editor | .Conflicts | .SettingsView | .Diff | .Review | .Formatted | .FirstRun | .SessionView | .FullApp | .SetupWindow { 5200.0 } else { 1500.0 }
+    let tall: f32 = if part is .Some(p) && p > 999 && PARTS[p % 1000] is .Files | .Editor | .Conflicts | .SettingsView | .Diff | .Review | .Formatted | .FirstRun | .SetupWindow | .Overlay { 5200.0 } else { 1500.0 }
     let g = ichor.Studio.new<State, Msg>(State { theme: .Dark }, W, tall, dir)
     if g.failed > 0 { return "no window" }
     // One page alone, light from 1000 and dark from 2000.
@@ -17,6 +17,8 @@ fn shoot(dir: str, part: Option<u64>) -> str needs { ui.WindowHost } {
         g.close()
         return g.missed.clone()
     }
+    if part is .Some(13) { g.close(); return "${opens(dir)}${gathers(dir)}${nods(dir)}" }
+    if part is .Some(12) { leaving(mut g); g.close(); return g.missed.clone() }
     for m in 0..2u64 {
         if part is .Some(p) && p % 2 != m { continue }
         // The pages take the longest, so each theme is four parts of its own: 4 to 11.
@@ -92,6 +94,23 @@ fn bright(mut g: ichor.Studio<State, Msg>) needs { ui.WindowHost } {
     g.click(demo(.Dialog).child("acts").child("delete").child("hit"))
     g.settle()
     g.shot("light-dialog")
+}
+
+/// What a message looks like on its way out.
+fn leaving(mut g: ichor.Studio<State, Msg>) needs { ui.WindowHost } {
+    g.app.state.theme = .Light
+    turn(mut g, .Toast)
+    let push = demo(.Toast).child("acts")
+    g.click(push.child("good").child("hit"))
+    g.settle()
+    g.shot("toast-here")
+    g.click(ichor.toast_id(ichor.root().child("toasts"), 1))
+    for i in 0..4 {
+        for _ in 0..2 { g.frame() }
+        g.shot("toast-going-${i}")
+    }
+    g.settle()
+    g.shot("toast-gone")
 }
 
 fn turn(mut g: ichor.Studio<State, Msg>, p: Part) needs { ui.WindowHost } { g.app.state.go(p); g.redraw(); g.settle() }
@@ -328,13 +347,13 @@ fn popups(mut g: ichor.Studio<State, Msg>, pre: str) needs { ui.WindowHost } {
     g.shot("${pre}inspecting")
     g.app.state.d.small.inspect = false
 
-    turn(mut g, .Sidebar)
+    turn(mut g, .Sheet)
     g.app.state.d.settings = true
     g.redraw()
     g.shot("${pre}settings")
     g.app.state.d.settings = false
+    turn(mut g, .Sidebar)
     g.app.state.d.rail.apply(.Toggle)
-    g.app.state.d.alert = true
     g.redraw()
     g.settle()
     g.point(ichor.rail_id(rail_at()))
@@ -345,7 +364,7 @@ fn popups(mut g: ichor.Studio<State, Msg>, pre: str) needs { ui.WindowHost } {
 /// The parts are numbers, so that several can run at once.
 fn part_of(s: str) -> Option<u64> { for i in 2..3000u64 { if s == "${i}" { return .Some(i) } }; .None }
 
-/// `--shots DIR` renders pictures, and `--shots DIR N` only part N, from 2 to 11, or one page; with no arguments the gallery opens in a window.
+/// `--shots DIR` renders pictures, and `--shots DIR N` only part N, from 2 to 13, or one page; with no arguments the gallery opens in a window.
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
@@ -358,4 +377,110 @@ pub fn main() -> u8 {
         }
     }
     provide { ui.WindowHost, ichor.System } { ichor.run<State, Msg>("Ichor", State {}) }
+}
+
+/// Things that go into the vault, on their own page. News of 0 lets time do it.
+struct Hoard { theme: ichor.Theme = .Dark, into: ichor.Gathering, there: u64 }
+
+impl ichor.App<u8> for Hoard {
+    fn draw(s: Hoard, mut v: ichor.Page<u8>) { ichor.gathering(mut v, "g", s.into, "${s.into.shown()} of ${s.there}", "Each is sealed on this device first.") { mut _v => } }
+    fn theme(s: Hoard) -> ichor.Theme { s.theme }
+    fn on(mut s: Hoard, _msg: u8, mut c: ichor.Cmds<u8>) {
+        if s.into.step(s.there) is .Some(f) { c.feel(f) }
+        if !s.into.is_over() { c.after(std.time.millis(s.into.wait_ms().to_i64()), 0u8) }
+    }
+    fn writings(mut _s: Hoard, _each: |mut ichor.Writing| -> ()) {}
+}
+
+/// Many and few things on their way in, one picture for each moment.
+fn gathers(dir: str) -> str needs { ui.WindowHost } {
+    let missed = ""
+    for dark in [true, false] { for all in [532u64, 11] {
+        let g = ichor.Studio.new<Hoard, u8>(Hoard { theme: if dark { .Dark } else { .Light }, into: ichor.Gathering.of(all), there: all }, 340.0, 440.0, dir)
+        for _ in 0..8 { g.settle() }
+        let (at, next, over) = (0u64, 400u64, 0u64)
+        let name = "gathers-${if dark { "dark" } else { "light" }}-$all"
+        g.shot("$name-0000")
+        while at < 9000 && (over == 0 || at < over + 1000) {
+            if at >= next && over == 0 {
+                let _ = g.app.state.into.step(all)
+                if g.app.state.into.is_over() { over = at }
+                next = at + g.app.state.into.wait_ms()
+                g.draw_once()
+            }
+            g.frame()
+            at += 8
+            if (over == 0 && at % 400 == 0) || (over > 0 && at % 80 == 0 && at < over + 500) { g.shot("$name-${at + 10000}") }
+        }
+        g.shot("$name-99999")
+        missed.push(g.missed)
+        g.close()
+    } }
+    move missed
+}
+
+/// A yes in the place of a question.
+struct Nod { theme: ichor.Theme = .Dark, turn: u64 = 0, on: bool = false }
+
+impl ichor.App<u8> for Nod {
+    fn draw(s: Nod, mut v: ichor.Page<u8>) { ichor.column(mut v, "all", ichor.Flow {}) { mut v =>
+        if s.on { ichor.approval(mut v, "yes", s.turn, .Terminal, "Allowed once", "Use shop/prod/STRIPE_KEY") }
+        ichor.text(mut v, "under", "What stands under it", .Body, .Normal, .Main)
+    } }
+    fn theme(s: Nod) -> ichor.Theme { s.theme }
+    fn on(mut s: Nod, _msg: u8, mut c: ichor.Cmds<u8>) { s.on = true; s.turn += 1; c.feel(.Allow) }
+    fn writings(mut _s: Nod, _each: |mut ichor.Writing| -> ()) {}
+}
+
+fn nods(dir: str) -> str needs { ui.WindowHost } {
+    let missed = ""
+    for dark in [true, false] {
+        let g = ichor.Studio.new<Nod, u8>(Nod { theme: if dark { .Dark } else { .Light } }, 360.0, 330.0, dir)
+        for _ in 0..8 { g.settle() }
+        g.app.state.on = true
+        g.draw_once()
+        let at = 0u64
+        for ms in [16u64, 160, 304, 400, 496, 600, 696, 800, 960, 1480, 1552, 1600, 1640, 1680, 1720, 1760] {
+            while at < ms { g.frame(); at += 8 }
+            g.shot("nods-${if dark { "dark" } else { "light" }}-${ms + 10000}")
+        }
+        missed.push(g.missed)
+        g.close()
+    }
+    move missed
+}
+
+/// A vault alone on a page. Any news opens it: 0 for the first time.
+struct Door { theme: ichor.Theme = .Dark, opens: Option<ichor.Unlocking> = .None }
+
+impl ichor.App<u8> for Door {
+    fn draw(s: Door, mut v: ichor.Page<u8>) { ichor.picture(mut v, "p", .Vault, .Lg, s.opens) }
+    fn theme(s: Door) -> ichor.Theme { s.theme }
+    fn on(mut s: Door, msg: u8, mut c: ichor.Cmds<u8>) {
+        let how: ichor.Unlocking = if msg == 0 { .First } else { .Every }
+        s.opens = .Some(how)
+        c.feel(how.feel())
+    }
+    fn writings(mut _s: Door, _each: |mut ichor.Writing| -> ()) {}
+}
+
+/// The vault as it opens, one picture for each moment.
+fn opens(dir: str) -> str needs { ui.WindowHost } {
+    let missed = ""
+    for dark in [true, false] {
+        for how in [ichor.Unlocking.First, ichor.Unlocking.Every] {
+            let g = ichor.Studio.new<Door, u8>(Door { theme: if dark { .Dark } else { .Light } }, 240.0, 190.0, dir)
+            for _ in 0..8 { g.settle() }
+            g.app.state.opens = .Some(how)
+            g.draw_once()
+            let at = 0u64
+            for ms in if how is .First { [600u64, 1300, 1470, 1600, 1700, 2250] } else { [50u64, 280, 450, 580, 680, 1000] } {
+                while at < ms { g.frame(); at += 8 }
+                g.shot("opens-${if dark { "dark" } else { "light" }}-${how.lasts_ms()}-$ms")
+            }
+            missed.push(g.missed)
+            g.close()
+        }
+    }
+    move missed
 }

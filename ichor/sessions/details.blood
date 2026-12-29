@@ -3,7 +3,10 @@ namespace ichor
 
 /// A thing that is known: what it is and what it says.
 @derive(Eq)
-pub struct Fact { label: str, value: str, icon: Option<Icon> = .None, hue: Option<Hue> = .None }
+pub struct Fact { label: str, value: str, icon: Option<Icon> = .None, hue: Option<Hue> = .None
+    /// A long one wraps, for what a decision rests on. Otherwise it ends in dots.
+    whole: bool = false
+}
 
 /// Things that are known, a line each, with their names in a column of their own.
 pub fn facts<Msg>(mut v: Page<Msg>, key: str, list: [Fact]) {
@@ -15,6 +18,13 @@ pub fn facts<Msg>(mut v: Page<Msg>, key: str, list: [Fact]) {
     raw_col(mut v, key, ui.Box {}) { mut v =>
         for i in 0..list.len() {
             let f: view Fact = list[i]
+            if f.whole {
+                raw_row_ix(mut v, i, ui.Box { pad: ui.Insets.xy(0.0, XXS) }) { mut v =>
+                    raw_row(mut v, "name", ui.Box { w: .Fixed(names) }) { mut v => draw_text(mut v, "t", f.label, .Caption, .Normal, look.muted(), look) }
+                    draw_prose(mut v, "value", f.value, .Caption, look.ink(), look)
+                }
+                continue
+            }
             raw_row_ix(mut v, i, ui.Box { h: .Fixed(20.0), align: .Center }) { mut v =>
                 raw_row(mut v, "name", ui.Box { w: .Fixed(names) }) { mut v => draw_text(mut v, "t", f.label, .Caption, .Normal, look.muted(), look) }
                 raw_row(mut v, "value", ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v =>

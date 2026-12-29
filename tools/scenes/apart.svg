@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120">
+<rect x="52" y="12" width="56" height="96" rx="14" fill="body" data-deep="4"/>
+<rect x="70" y="19" width="20" height="5" rx="2.5" fill="soft"/>
+<rect x="62" y="44" width="36" height="6" rx="3" fill="mid"/>
+<rect x="62" y="57" width="24" height="6" rx="3" fill="mid"/>
+<g data-move="pop 106 92 0 0 0.3"><circle cx="106" cy="92" r="15" fill="blue" data-deep="2" data-cast="1.5 body"/></g><g data-move="pop 106 92 .3 0 0.42"><path d="M100 92H112" stroke="white" stroke-width="3.6" data-cast="1.4 blue"/></g>
+</svg>

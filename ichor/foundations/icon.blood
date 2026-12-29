@@ -37,6 +37,12 @@ priv fn draw_logo<Msg>(mut v: Page<Msg>, key: str, l: Logo, size: f32) {
     }
 }
 
+/// The icon an app on this machine has, by the path of the app, or an empty window for "".
+priv fn draw_app<Msg>(mut v: Page<Msg>, key: str, path: str, size: f32, look: Look) {
+    if path == "" { draw_icon(mut v, key, .Window, size, look.tint(.Bold)); return }
+    raw_app_icon(mut v, key, path, size)
+}
+
 /// The logo of a service by its name, or by what else people call it: "Slack", "jira", "Codex".
 pub fn logo_of(name: str) -> Option<Logo> {
     let word = " ${lower(name).replace(" ", "")} "
@@ -53,7 +59,7 @@ priv fn logo_colors(mode: Mode) -> Vec<ui.Color> {
 }
 
 /// One shape of the tables. `n` counts the shapes in them.
-priv fn icon_shape<Msg>(mut v: Page<Msg>, starts: [u32], corners: [u16], faces: [u32], n: u64, size: f32, ink: ui.Color) {
+priv fn icon_shape<Msg>(mut v: Page<Msg>, starts: [u32], corners: [u16], faces: [u32], n: u64, size: f32, ink: ui.Color, x: f32 = 0.0, y: f32 = 0.0) {
     let at = n * 2
     let from = starts[at].to_u64()
     let k = size / 2400.0
@@ -61,7 +67,7 @@ priv fn icon_shape<Msg>(mut v: Page<Msg>, starts: [u32], corners: [u16], faces: 
         let f = faces[t]
         let (a, b, c) = (icon_corner(corners, from, f & 511u32, k), icon_corner(corners, from, (f >> 9u32) & 511u32, k), icon_corner(corners, from, (f >> 18u32) & 511u32, k))
         // The three bits for the inner sides are the engine's three for a sharp edge, moved up.
-        raw_tri(mut v, ui.engine.tri_solid(a.x, a.y, b.x, b.y, c.x, c.y, ink, 1.0, ui.engine.NO_CLIP, (f >> 27u32) << 3u32))
+        raw_tri(mut v, ui.engine.tri_solid(x+a.x, y+a.y, x+b.x, y+b.y, x+c.x, y+c.y, ink, 1.0, ui.engine.NO_CLIP, (f >> 27u32) << 3u32))
     }
 }
 

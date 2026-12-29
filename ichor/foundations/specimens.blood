@@ -92,17 +92,22 @@ pub fn surface_specimen<Msg>(mut v: Page<Msg>, key: str) {
     }
 }
 
-/// The sky in both themes. It is here to be seen; the parts it belongs to draw it themselves.
+/// The two appearances of Copper.
 pub fn sky_specimen<Msg>(mut v: Page<Msg>, key: str) {
     let look = v.look
-    let w = (v.room - LG) * 0.5
+    let w = (v.room - LG) / 2.0
     let round = raw_style(mut v, ui.Style { radius: R_MD, clip_children: true })
     raw_row(mut v, key, ui.Box { gap: LG }) { mut v =>
         for i in 0..2u64 {
-            let mode: Mode = if i == 0 { .Dark } else { .Light }
+            let mode: Mode = if i == 1 { .Light } else { .Dark }
             raw_col_ix(mut v, i, ui.Box { w: .Fixed(w), gap: MD }) { mut v =>
-                raw_stack(mut v, "art", ui.Box { h: .Fixed(Span.Sm.pt()), style: round }) { mut v => raw_with(mut v, Look.new(mode)) { mut v => draw_sky(mut v, "sky", w, Span.Sm.pt()) } }
-                draw_text(mut v, "n", step_name("${mode}"), .Caption, .Normal, look.muted(), look)
+                raw_stack(mut v, "art", ui.Box { h: .Fixed(Span.Sm.pt()), style: round }) { mut v =>
+                    raw_with(mut v, Look.new(mode)) { mut v =>
+                        draw_sky(mut v, "sky", w, Span.Sm.pt())
+                    }
+                }
+                let name = if i == 0 { "Copper Dark" } else { "Copper Light" }
+                draw_text(mut v, "n", name, .Caption, .Normal, look.muted(), look)
             }
         }
     }
@@ -209,6 +214,24 @@ pub fn icon_specimen<Msg>(mut v: Page<Msg>, key: str) {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Every picture with its name.
+pub fn picture_specimen<Msg>(mut v: Page<Msg>, key: str) {
+    let look = v.look
+    let cols = std.num.max<u64>(1, (v.room / 168.0).to_u64())
+    raw_col(mut v, key, ui.Box { gap: XL }) { mut v =>
+        for at in 0..(PICTURES.len() + cols - 1) / cols {
+            raw_row_at(mut v, "row", at, ui.Box {}) { mut v => for i in at * cols..(at + 1) * cols {
+                raw_col_at(mut v, "one", i, ui.Box { gap: MD, align: .Center }) { mut v =>
+                    if i < PICTURES.len() {
+                        picture(mut v, "p", PICTURES[i])
+                        draw_text(mut v, "name", step_name("${PICTURES[i]}"), .Caption, .Normal, look.muted(), look)
+                    }
+                }
+            } }
         }
     }
 }
