@@ -6,6 +6,9 @@ namespace ichor
 @derive(Eq)
 pub struct Model {
     name: str
+    /// The maker identifies the model. The provider identifies the account that runs it.
+    maker: Option<Logo> = .None
+    provider: Option<Logo> = .None
     /// What it stands out in, in a word: "Smart", "Fast". Or why to wait: "Busy".
     word: str = ""
     icon: Icon = .Magic
@@ -23,6 +26,20 @@ pub struct Model {
     runs: str = ""
 }
 
+fn Model.mark(it: Model) -> Option<Logo> {
+    if it.maker is .Some(_) { return it.maker }
+    logo_of(it.name)
+}
+
+fn Model.account_mark(it: Model) -> Option<Logo> {
+    if it.provider is .Some(_) { return it.provider }
+    logo_of(it.runs)
+}
+
+fn Model.tile(it: Model) -> Option<Project> {
+    if it.mark() is .Some(l) { .Some(Project { name: it.name.clone(), logo: .Some(l) }) } else { .None }
+}
+
 priv const ABOUT_W: f32 = 240.0
 
 /// A button with the model in use that opens the models: a search, the recent ones, then all of
@@ -37,14 +54,14 @@ pub fn model_picker<Msg>(mut v: Page<Msg>, key: str, models: [Model], chosen: u6
     // Every model twice: once under all of them, and once more for the recent ones.
     for k in 0..n * 2 {
         let it: view Model = models[k % n]
-        items.push(MenuItem { label: it.name.clone(), icon: .Some(it.icon), hue: it.hue, word: it.word.clone(), disabled: it.disabled, group: if k < n { "All models" } else { "Recent" } })
+        items.push(MenuItem { label: it.name.clone(), mark: it.tile(), icon: .Some(it.icon), hue: it.hue, word: it.word.clone(), disabled: it.disabled, group: if k < n { "All models" } else { "Recent" } })
     }
     let rows: Vec<u64> = []
     if p.query.trim() == "" { for i in 0..n { if models[i].recent { rows.push(i + n) } } }
     for i in 0..n { if matches(models[i].name, p.query) || matches(models[i].word, p.query) { rows.push(i) } }
     let wide: f32 = 264.0
     raw_stack(mut v, key, ui.Box { w: .Hug, h: .Fixed(m.control) }) { mut v =>
-        menu_button(mut v, "button", models[chosen].name, .Some(models[chosen].icon), p.open, look, change(.Toggle))
+        menu_button(mut v, "button", models[chosen].name, .Some(models[chosen].icon), p.open, look, change(.Toggle), models[chosen].mark())
         let grow = opening(mut v, "grow", p.open)
         if p.open {
             let up = look.float()
@@ -82,7 +99,10 @@ pub fn model_about(picker: Id) -> Id { picker.child("drop").child("float").child
 
 priv fn model_face<Msg>(mut v: Page<Msg>, it: Model, up: Look) {
     raw_col(mut v, "head", ui.Box { gap: XXS }) { mut v =>
-        draw_text(mut v, "name", it.name, .Body, .Semibold, up.ink(), up)
+        raw_row(mut v, "model", ui.Box { gap: SM, align: .Center }) { mut v =>
+            if it.mark() is .Some(l) { draw_logo(mut v, "maker", l, ICON_MD) }
+            draw_text(mut v, "name", it.name, .Body, .Semibold, up.ink(), up)
+        }
         if it.about != "" { draw_prose(mut v, "about", it.about, .Caption, up.muted(), up) }
     }
     let names = ["Smart", "Fast", "Costly"]
@@ -106,9 +126,10 @@ priv fn model_face<Msg>(mut v: Page<Msg>, it: Model, up: Look) {
         }
     }
     if it.runs != "" {
-        raw_row(mut v, "runs", ui.Box { align: .Center }) { mut v =>
+        raw_row(mut v, "runs", ui.Box { gap: SM, align: .Center }) { mut v =>
             draw_text(mut v, "t", "Runs on", .Caption, .Normal, up.muted(), up)
             raw_space(mut v)
+            if it.account_mark() is .Some(l) { draw_logo(mut v, "provider", l, ICON_MD) }
             draw_text(mut v, "at", it.runs, .Caption, .Normal, up.ink(), up)
         }
     }

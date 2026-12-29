@@ -8,6 +8,7 @@ pub struct MenuItem {
     icon: Option<Icon> = .None
     /// A project or a service it stands for, in place of the icon.
     mark: Option<Project> = .None
+    effort: Option<Effort> = .None
     /// The colour of the icon. A row that is off or that warns keeps its own ink.
     hue: Option<Hue> = .None
     /// Colours it stands for, side by side in place of the icon.
@@ -229,6 +230,7 @@ priv fn menu_rows<Msg>(
                         raw_decorative(mut v)
                         if it.strip.len() > 0 { draw_strip(mut v, "strip", it.strip) }
                         if it.mark is .Some(p) { draw_project(mut v, "mark", p, .Md, look) } else if it.icon is .Some(mark) { draw_icon(mut v, "icon", mark, m.icon, if it.disabled || it.danger { ink } else { look.hued(it.hue, ink) }) }
+                        if it.effort is .Some(level) { effort_bars(mut v, level, look) }
                         matched(mut v, it.label, strong, ink, look)
                         raw_space(mut v)
                         if it.word != "" { draw_text(mut v, "word", it.word, .Caption, .Normal, look.muted(), look) }
@@ -404,14 +406,22 @@ priv fn drop_list<Msg>(
     let m = look.metrics()
     raw_stack(mut v, key, ui.Box { w: .Hug, h: .Fixed(m.control) }) { mut v =>
         menu_button(mut v, "button", label, icon, p.open, look, send(.Popup { ev: .Toggle }))
-        let grow = opening(mut v, "grow", p.open)
-        if p.open {
-            let up = look.float()
-            let rows = found(items, "")
-            panel(mut v, spec.side, m.control, spec.rows_w(), grow, arriving(grow), up) { mut v =>
-                raw_key(mut v, .Escape, ui.Mods {}, send(.Popup { ev: .Close }))
-                menu_rows(mut v, "menu", items, rows, p, ListLook { width: spec.rows_w(), eager: false }, "", up, checked, send)
-            }
+        choice_panel(mut v, items, p, spec, look, checked, send)
+    }
+}
+
+priv fn choice_panel<Msg>(
+    mut v: Page<Msg>, items: [MenuItem], p: Popup, spec: MenuSpec, look: Look,
+    checked: |u64| -> bool, send: |move RowEvent| -> Msg,
+) {
+    let m = look.metrics()
+    let grow = opening(mut v, "grow", p.open)
+    if p.open {
+        let up = look.float()
+        let rows = found(items, "")
+        panel(mut v, spec.side, m.control, spec.rows_w(), grow, arriving(grow), up) { mut v =>
+            raw_key(mut v, .Escape, ui.Mods {}, send(.Popup { ev: .Close }))
+            menu_rows(mut v, "menu", items, rows, p, ListLook { width: spec.rows_w(), eager: false }, "", up, checked, send)
         }
     }
 }
@@ -430,7 +440,7 @@ priv fn menu_width(label_w: f32, icon: Option<Icon>, m: Metrics) -> f32 {
 }
 
 /// A secondary button with a chevron that says it opens something. It stays pressed while open.
-priv fn menu_button<Msg>(mut v: Page<Msg>, key: str, label: str, icon: Option<Icon>, open: bool, look: Look, move msg: Msg) {
+priv fn menu_button<Msg>(mut v: Page<Msg>, key: str, label: str, icon: Option<Icon>, open: bool, look: Look, move msg: Msg, logo: Option<Logo> = .None) {
     let m = look.metrics()
     let font = look.font(.Body, .Semibold)
     let label_w = std.f32.ceil(raw_measure_text(mut v, label, font)) + 1.0
@@ -443,7 +453,7 @@ priv fn menu_button<Msg>(mut v: Page<Msg>, key: str, label: str, icon: Option<Ic
         raw_describe(mut v, if open { ui.EXPANDED } else { 0 }, "")
         raw_row(mut v, "face", ui.Box { h: .Fill, gap: m.gap, align: .Center, justify: .Center }) { mut v =>
             raw_decorative(mut v)
-            if icon is .Some(mark) { draw_icon(mut v, "icon", mark, m.icon, look.ink()) }
+            if logo is .Some(l) { draw_logo(mut v, "maker", l, m.icon) } else if icon is .Some(mark) { draw_icon(mut v, "icon", mark, m.icon, look.ink()) }
             let ink = raw_style(mut v, ui.Style { font, color: .Some(look.ink()) })
             raw_text_box(mut v, "label", label, .Fixed(label_w), .Hug, ink)
             draw_icon(mut v, "chevron", .ChevronDown, ICON_SM, look.muted())

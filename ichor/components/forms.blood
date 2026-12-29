@@ -494,7 +494,7 @@ priv fn dock_rows<Msg>(mut v: Page<Msg>, key: str, list: [Mention], rows: [u64],
     }
 }
 
-/// Model, reasoning, microphone and Send at the end of the draft. The controls move below
+/// Microphone, model, reasoning and Send at the end of the draft. The controls move below
 /// the draft when it needs the space. Enter and Send both emit `.Submit`. Shift and
 /// Enter breaks the line. `stop` ends a reply that is coming in.
 /// An `@` or a `/` lists the `mentions` that match over the text; Up and Down move, Tab or Enter
@@ -509,19 +509,77 @@ pub fn composer<Msg: std.Clone>(
     }
 }
 
-priv fn composer_pickers<Msg>(mut v: Page<Msg>, name: str, list: [MenuItem], controls: ComposerControls, change: |move ComposerEvent| -> Msg) {
+/// The model name and its maker share one surface with a separate effort target.
+priv struct ComposerLabel { full: str, text: str, maker: Option<Logo>, width: f32 }
+
+priv fn effort_bars<Msg>(mut v: Page<Msg>, level: Effort, look: Look) {
+    let count = EFFORTS.len()
+    let each = ICON_MD / (count * 2 - 1).to_f32()
+    raw_row(mut v, "bars", ui.Box { justify: .SpaceBetween, align: .End, ..ui.Box.fixed(ICON_MD, ICON_MD) }) { mut v =>
+        for i in 0..count {
+            let fill = ui.clamp01(raw_spring(mut v, "level-${i}", if i <= level.ix() { 1.0 } else { 0.0 }, FAST))
+            let st = raw_style(mut v, ui.Style { bg: .Some(look.ink()), opacity: 0.2 + 0.8 * fill, radius: each * 0.5 })
+            raw_rect(mut v, "bar-${i}", ui.Box { style: st, ..ui.Box.fixed(each, ICON_MD * (i + 1).to_f32() / count.to_f32()) })
+        }
+    }
+}
+
+priv fn composer_pickers<Msg>(mut v: Page<Msg>, label: ComposerLabel, list: [MenuItem], controls: ComposerControls, change: |move ComposerEvent| -> Msg) {
+    let look = v.look
+    let m = look.metrics()
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Fill)), radius: m.radius })
+    raw_row(mut v, "group", ui.Box { w: .Hug, style: st, align: .Center }) { mut v =>
+        composer_segment(mut v, label, list, controls, change, false)
+        composer_segment(mut v, label, list, controls, change, true)
+    }
+}
+
+priv fn composer_segment<Msg>(mut v: Page<Msg>, label: ComposerLabel, list: [MenuItem], controls: ComposerControls, change: |move ComposerEvent| -> Msg, reasoning: bool) {
     let closed = Popup {}
     let look = v.look
-    drop_list(mut v, "model", name, .None, list, if controls.reasoning { closed } else { controls.menu }, MenuSpec { w: .Xs, side: .Top }, look,
-        { i => i == controls.model }, { move e => match e {
-            .Popup { ev } => change(.Menu { reasoning: false, ev: move ev })
-            .Pick { i } => change(.Model { i })
-        } })
-    drop_list(mut v, "reasoning", EFFORTS[controls.effort.ix()], .None, list, if controls.reasoning { controls.menu } else { closed }, MenuSpec { w: .Xxs, side: .Top }, look,
-        { i => i == controls.effort.ix() }, { move e => match e {
-            .Popup { ev } => change(.Menu { reasoning: true, ev: move ev })
-            .Pick { i } => change(.Effort { to: effort_at(i) })
-        } })
+    let m = look.metrics()
+    let level = controls.effort
+    let tip = "Reasoning: ${EFFORTS[level.ix()]}"
+    let pop = if controls.reasoning == reasoning { controls.menu } else { closed }
+    let w = if reasoning { m.control + XS } else { label.width }
+    if reasoning {
+        let rule = raw_style(mut v, ui.Style { bg: .Some(look.field()) })
+        raw_rect(mut v, "divider", ui.Box { style: rule, ..ui.Box.fixed(HAIR, m.control) })
+    }
+    raw_stack(mut v, if reasoning { "reasoning" } else { "model" }, ui.Box.fixed(w, m.control)) { mut v =>
+        raw_stack(mut v, "button", ui.Box.fixed(w, m.control)) { mut v =>
+            let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
+            surface(mut v, w, m.control, m.radius, if pop.open || warm { look.tint(.Hover) } else { ui.Color.clear() }, look.tint(.Press))
+            hit(mut v, if reasoning { tip } else { label.full }, m.radius, change(.Menu { reasoning, ev: .Toggle }))
+            raw_describe(mut v, if pop.open { ui.EXPANDED } else { 0 }, "")
+            raw_row(mut v, "face", ui.Box { h: .Fill, gap: SM, align: .Center, justify: .Center }) { mut v =>
+                raw_decorative(mut v)
+                if reasoning { effort_bars(mut v, level, look) }
+                else {
+                    if label.maker is .Some(l) { draw_logo(mut v, "maker", l, ICON_MD) }
+                    draw_text(mut v, "name", label.text, .Body, .Semibold, look.ink(), look)
+                }
+            }
+            if reasoning {
+                let show = !pop.open && resting(mut v, "tip", warm)
+                let grow = opening(mut v, "tip-grow", show)
+                if show { bubble(mut v, tip, "", .Top, m.control, grow, look.float()) }
+            }
+        }
+        if reasoning {
+            choice_panel(mut v, list, pop, MenuSpec { w: .Xs, side: .Top }, look,
+                { i => i == controls.effort.ix() }, { move e => match e {
+                    .Popup { ev } => change(.Menu { reasoning: true, ev: move ev })
+                    .Pick { i } => change(.Effort { to: effort_at(i) })
+                } })
+        } else {
+            choice_panel(mut v, list, pop, MenuSpec { w: .Sm, side: .Top }, look,
+                { i => i == controls.model }, { move e => match e {
+                    .Popup { ev } => change(.Menu { reasoning: false, ev: move ev })
+                    .Pick { i } => change(.Model { i })
+                } })
+        }
+    }
 }
 
 /// A [[composer]] with a separate row for caller-supplied controls.
@@ -533,17 +591,19 @@ pub fn input_message<Msg: std.Clone>(
 
 priv fn draw_composer<Msg: std.Clone>(
     mut v: Page<Msg>, key: str, example: str, w: Writing, files: [str], mentions: [Mention], ideas: [str], spec: ComposerSpec, move stop: Msg, remove: |u64| -> Msg, send: |move Stroke| -> Msg,
-    models: [Model], controls: ComposerControls, move dictate: Option<Msg>, tools: |mut Page<Msg>, move str, move Vec<MenuItem>, move ComposerControls| -> (),
+    models: [Model], controls: ComposerControls, move dictate: Option<Msg>, tools: |mut Page<Msg>, move ComposerLabel, move Vec<MenuItem>, move ComposerControls| -> (),
 ) {
     let look = v.look
     let m = look.metrics()
     let font = look.font(.Body, .Semibold)
-    let effort = EFFORTS[controls.effort.ix()]
-    let effort_w = menu_width(text_w(mut v, effort, font), .None, m)
+    let effort_w = m.control + XS + HAIR
+    let maker: Option<Logo> = if controls.model < models.len() { models[controls.model].mark() } else { .None }
     let label = if controls.model < models.len() { models[controls.model].name.clone() } else { "Model" }
-    let available = v.room - SM * 2.0 - effort_w - XS - menu_width(0.0, .None, m)
+    let inset = MD * 2.0 + if maker is .Some(_) { ICON_MD + SM } else { 0.0 }
+    let available = v.room - SM * 2.0 - effort_w - inset
     let name = cut_to(mut v, label, font, std.num.min<f32>(available, Span.Xs.pt()))
-    let picks = menu_width(text_w(mut v, name, font), .None, m) + XS + effort_w
+    let model_w = text_w(mut v, name, font) + inset
+    let picks = model_w + effort_w
     let width = v.room
     let empty = w.text.trim() == ""
     let st = raw_style(mut v, ui.Style { bg: .Some(look.field()), radius: R_XL })
@@ -585,20 +645,21 @@ priv fn draw_composer<Msg: std.Clone>(
         let split = dictate is .Some(_) && strip > full
         let bar = if split { raw_open_col(mut v, "bar", ui.Box { gap: XS, align: .End }) }
             else { raw_open_row(mut v, "bar", ui.Box { w: if inline { .Hug } else { .Fill }, gap: XS, justify: .End, align: .Center }) }
+        if !split && dictate is .Some(msg) { icon_button(mut v, "mic", "Dictate", .Mic, ButtonSpec { kind: .Ghost }, msg.clone()) }
         raw_row(mut v, "tools", ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v =>
             // The closed controls only need their labels. Avoid copying a model catalogue on every keystroke.
             let choices: Vec<MenuItem> = []
             if controls.menu.open {
                 if controls.reasoning {
-                    for level in EFFORTS { choices.push(MenuItem { label: level.clone(), group: "Reasoning" }) }
+                    for i in 0..EFFORTS.len() { choices.push(MenuItem { label: EFFORTS[i].clone(), effort: .Some(effort_at(i)), group: "Reasoning" }) }
                 } else {
-                    for model in models { choices.push(MenuItem { label: model.name.clone(), disabled: model.disabled, group: "Model" }) }
+                    for model in models { choices.push(MenuItem { label: model.name.clone(), mark: model.tile(), disabled: model.disabled, group: "Model" }) }
                 }
             }
-            tools(mut v, name.clone(), move choices, controls.clone())
+            tools(mut v, ComposerLabel { full: label.clone(), text: name.clone(), maker, width: model_w }, move choices, controls.clone())
         }
         raw_row(mut v, "actions", ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v =>
-            if dictate is .Some(msg) { icon_button(mut v, "mic", "Dictate", .Mic, ButtonSpec { kind: .Ghost }, msg.clone()) }
+            if split && dictate is .Some(msg) { icon_button(mut v, "mic", "Dictate", .Mic, ButtonSpec { kind: .Ghost }, msg.clone()) }
             button(
                 mut v, "send", action, .None,
                 ButtonSpec { kind: if halt { .Secondary } else { .Primary }, disabled: empty && !halt }, if halt { move stop } else { send(.Submit) },

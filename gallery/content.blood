@@ -65,10 +65,10 @@ fn steps() -> Vec<ichor.Step> {
 
 fn models() -> Vec<ichor.Model> {
     [
-        ichor.Model { name: "Large", word: "Smart", hue: .Some(.Purple), recent: true, about: "For work with many steps.", smart: 5, quick: 2, cost: 5, runs: "Your plan" }
-        ichor.Model { name: "Middle", word: "Balanced", hue: .Some(.Blue), recent: true, about: "For most of the day.", smart: 4, quick: 3, cost: 3, runs: "Your plan" }
-        ichor.Model { name: "Small", word: "Fast", hue: .Some(.Green), about: "For short questions.", smart: 2, quick: 5, cost: 1, runs: "This Mac" }
-        ichor.Model { name: "Harbour", word: "Busy", hue: .Some(.Amber), disabled: true, about: "Too many people use it now." }
+        ichor.Model { name: "Sonnet", maker: .Some(.Anthropic), provider: .Some(.OpenRouter), word: "Smart", hue: .Some(.Purple), recent: true, about: "For work with many steps.", smart: 5, quick: 2, cost: 5, runs: "OpenRouter" }
+        ichor.Model { name: "GPT", maker: .Some(.OpenAi), provider: .Some(.OpenAi), word: "Balanced", hue: .Some(.Blue), recent: true, about: "For most of the day.", smart: 4, quick: 3, cost: 3, runs: "ChatGPT" }
+        ichor.Model { name: "Gemini", maker: .Some(.Gemini), provider: .Some(.Google), word: "Fast", hue: .Some(.Green), about: "For short questions.", smart: 2, quick: 5, cost: 1, runs: "Google" }
+        ichor.Model { name: "Grok", maker: .Some(.Grok), provider: .Some(.Grok), word: "Busy", hue: .Some(.Amber), disabled: true, about: "Too many people use it now." }
     ]
 }
 

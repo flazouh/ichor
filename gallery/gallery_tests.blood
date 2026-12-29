@@ -609,7 +609,7 @@ test "the composer starts compact and previews dictation" {
     let id = say_id()
     let bar = id.child("entry").child("bar")
     assert h.spot(id).h == 40.0
-    h.click(bar.child("actions").child("mic").child("hit"))
+    h.click(bar.child("mic").child("hit"))
     assert h.app.state.d.dictation is .Listening
 }
 

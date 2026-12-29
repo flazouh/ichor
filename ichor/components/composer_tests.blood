@@ -15,7 +15,7 @@ impl App<ComposeEvent> for ComposerCase {
     fn draw(s: ComposerCase, mut v: Page<ComposeEvent>) {
         composer(mut v, "say", "Message", s.draft, s.files, [], [], ComposerSpec { state: s.at },
             .Stop, { i => .Remove { i } }, { move ev => .Write { ev: move ev } },
-            [Model { name: "Sonnet" }, Model { name: "Opus" }], s.controls, { move ev => .Choose { ev: move ev } }, .Dictate)
+            [Model { name: "Sonnet", maker: .Some(.Anthropic), provider: .Some(.OpenRouter) }, Model { name: "GPT", maker: .Some(.OpenAi) }], s.controls, { move ev => .Choose { ev: move ev } }, .Dictate)
     }
     fn on(mut s: ComposerCase, e: ComposeEvent, mut _c: Cmds<ComposeEvent>) {
         match e {
@@ -91,7 +91,7 @@ test "composer keeps files removable and tools usable in a narrow touch layout" 
 test "composer changes model and reasoning without replacing the draft" {
     let h = Rig.new<ComposerCase, ComposeEvent>(ComposerCase {}, 560.0, 400.0)
     let entry = root().child("say").child("entry")
-    let tools = entry.child("bar").child("tools")
+    let tools = entry.child("bar").child("tools").child("group")
     let model = tools.child("model")
     let reasoning = tools.child("reasoning")
     h.click(entry.child("text").child("area"))
@@ -99,15 +99,48 @@ test "composer changes model and reasoning without replacing the draft" {
     h.click(model.child("button").child("hit"))
     h.settle()
     assert h.app.state.controls.menu.open
+    assert h.has(model.child("drop").child("float").child("panel").child("menu").child("rows").index(1).child("face").child("mark"))
     h.click(row_id(model.child("drop").child("float").child("panel").child("menu"), 1))
     h.settle()
     assert h.app.state.controls.model == 1 && !h.app.state.controls.menu.open
     h.click(reasoning.child("button").child("hit"))
     h.settle()
+    assert h.has(reasoning.child("drop").child("float").child("panel").child("menu").child("rows").index(2).child("face").child("bars"))
     h.click(row_id(reasoning.child("drop").child("float").child("panel").child("menu"), 2))
     h.settle()
     assert h.app.state.controls.effort == .High && !h.app.state.controls.menu.open
     assert h.app.state.draft.text == "Keep this draft"
     h.click(entry.child("bar").child("actions").child("send").child("hit"))
     assert h.app.state.last == "Keep this draft"
+}
+
+test "composer joins the maker and model to a separate reasoning meter after the microphone" {
+    let h = Rig.new<ComposerCase, ComposeEvent>(ComposerCase {}, 560.0, 400.0)
+    let bar = root().child("say").child("entry").child("bar")
+    let group = bar.child("tools").child("group")
+    let model = group.child("model")
+    let reasoning = group.child("reasoning")
+    let mic = h.spot(bar.child("mic"))
+    let left = h.spot(model)
+    let right = h.spot(reasoning)
+    assert mic.x + mic.w <= left.x && left.x + left.w + HAIR == right.x
+    assert left.y == right.y && left.h == right.h && right.x + right.w <= h.spot(bar.child("actions")).x
+    assert h.has(model.child("button").child("face").child("maker"))
+    let meter = reasoning.child("button").child("face").child("bars")
+    assert h.spot(meter.child("bar-0")).h < h.spot(meter.child("bar-1")).h
+    assert h.spot(meter.child("bar-1")).h < h.spot(meter.child("bar-2")).h
+    h.point(reasoning.child("button").child("hit"))
+    h.settle()
+    assert h.has(reasoning.child("button").child("drop").child("bubble"))
+    h.click(bar.child("mic").child("hit"))
+    assert h.app.state.last == "dictate"
+}
+
+test "composer keeps the maker independent of the subscription" {
+    let hosted = Model { name: "Sonnet", maker: .Some(.Anthropic), runs: "OpenRouter" }
+    assert hosted.mark() == .Some(.Anthropic) && hosted.account_mark() == .Some(.OpenRouter)
+    let personal = Model { name: "Sonnet", maker: .Some(.Anthropic), runs: "Personal", provider: .Some(.Cursor) }
+    assert personal.mark() == hosted.mark() && personal.account_mark() == .Some(.Cursor)
+    let unknown = Model { name: "Custom", runs: "OpenRouter" }
+    assert unknown.mark() is .None && unknown.account_mark() == .Some(.OpenRouter)
 }
