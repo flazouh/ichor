@@ -180,3 +180,22 @@ test "composer highlights only the open trigger and keeps the inner corners squa
         }
     }
 }
+
+test "composer menus near the top edge open below their triggers" {
+    let h = Rig.new<ComposerCase, ComposeEvent>(ComposerCase {}, 560.0, 400.0)
+    let group = root().child("say").child("entry").child("bar").child("tools").child("group")
+    for name in ["model", "reasoning"] {
+        let control = group.child(name)
+        let button = control.child("button")
+        h.click(button.child("hit"))
+        h.settle()
+        let panel = control.child("drop").child("float")
+        assert h.has(panel)
+        let box = h.spot(panel)
+        assert box.y >= h.spot(button).y + h.spot(button).h
+        assert box.x >= 0.0 && box.x + box.w <= 560.0 && box.y + box.h <= 400.0
+        h.press("esc")
+        h.settle()
+        assert !h.has(panel)
+    }
+}
