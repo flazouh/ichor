@@ -610,7 +610,7 @@ priv fn draw_composer<Msg: std.Clone>(
     let picks = model_w + effort_w
     let width = v.room
     let empty = w.text.trim() == ""
-    let st = raw_style(mut v, ui.Style { bg: .Some(look.field()), radius: R_XL })
+    let st = raw_style(mut v, ui.Style { bg: .Some(look.field()), radius: R_LG })
     let dock = Docked {}
     let rows: Vec<u64> = []
     let asks = asked_for(w)
