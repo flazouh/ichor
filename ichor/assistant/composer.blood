@@ -171,17 +171,33 @@ fn Dictation.acts(d: Dictation) -> Option<(str, Icon, DictationEvent)> {
 
 fn Dictation.place(d: Dictation) -> u64 { match d { .Ready => 0, .Preparing { .. } => 1, .Listening => 2, .Transcribing => 3, .Failed => 4, .Blocked => 5, .Inserted => 6 } }
 
+priv fn dictation_message<Msg>(at: Dictation, act: |DictationEvent| -> Msg) -> Option<Msg> {
+    if at.acts() is .Some(action) { .Some(act(action.2)) } else { .None }
+}
+
+priv fn dictation_width<Msg>(mut v: Page<Msg>, at: Dictation) -> f32 {
+    let look = v.look
+    let h: f32 = 28.0
+    let said = at.said()
+    let words = if said == "" { 0.0 } else { text_w(mut v, said, look.font(.Caption, .Normal)) }
+    match at { .Ready => h, .Listening => MD + WAVE_W + XS + h, _ => MD + ICON_MD + SM + words + if at.acts() is .Some(_) { XS + h } else { LG } }
+}
+
 /// Speaking in place of typing. One control that widens to say where it is: a microphone, a ring
 /// while the model loads, a line that sways with the voice, and what came of it. `levels` are the last
 /// loudnesses from 0 to 1, oldest first; send yourself one about every 50 ms. After `.Inserted`
 /// go back to `.Ready` in a second or so.
-pub fn dictation<Msg>(mut v: Page<Msg>, key: str, at: Dictation, levels: [f32], act: |DictationEvent| -> Msg) {
+pub fn dictation<Msg: std.Clone>(mut v: Page<Msg>, key: str, at: Dictation, levels: [f32], act: |DictationEvent| -> Msg) {
+    let msg = dictation_message(at, act)
+    draw_dictation(mut v, key, at, levels, msg)
+}
+
+priv fn draw_dictation<Msg: std.Clone>(mut v: Page<Msg>, key: str, at: Dictation, levels: [f32], msg: Option<Msg>) {
     let look = v.look
     let said = at.said()
     let end = at.acts()
     let h: f32 = 28.0
-    let words = if said == "" { 0.0 } else { text_w(mut v, said, look.font(.Caption, .Normal)) }
-    let w = match at { .Ready => h, .Listening => MD + WAVE_W + XS + h, _ => MD + ICON_MD + SM + words + if end is .Some(_) { XS + h } else { LG } }
+    let w = dictation_width(mut v, at)
     let now = raw_spring(mut v, "${key}-w", w, MODERATE)
     let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Fill)), radius: R_SM, clip_children: true })
     raw_stack(mut v, key, ui.Box { style: st, ..ui.Box.fixed(std.num.max<f32>(now, h), h) }) { mut v =>
@@ -198,9 +214,9 @@ pub fn dictation<Msg>(mut v: Page<Msg>, key: str, at: Dictation, levels: [f32], 
             }
             if said != "" { draw_text(mut v, "said", said, .Caption, .Normal, look.muted(), look) }
         }
-        if end is .Some(e) {
+        if end is .Some(e) && msg is .Some(action) {
             raw_row(mut v, "end", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets.xy(XXS, 0.0) }) { mut v =>
-                tap(mut v, "act", e.0, e.1, if e.2 is .Stop { look.danger_text() } else { look.ink() }, act(e.2))
+                tap(mut v, "act", e.0, e.1, if e.2 is .Stop { look.danger_text() } else { look.ink() }, action.clone())
             }
         }
     }

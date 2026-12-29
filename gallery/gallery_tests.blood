@@ -604,13 +604,29 @@ test "a filter shows as a chip that takes it off" {
 
 fn say_id() -> ichor.Id { demo(.Composer).child("say") }
 
+test "the gallery offers only the two Copper appearances" {
+    let themes = theme_list()
+    assert themes.len() == 2
+    assert themes[0].name == "Copper Dark" && themes[0].dark
+    assert themes[1].name == "Copper Light" && !themes[1].dark
+}
+
 test "the composer starts compact and previews dictation" {
     let h = stage(.Composer)
     let id = say_id()
     let bar = id.child("entry").child("bar")
     assert h.spot(id).h == 40.0
+    h.click(id.child("entry").child("text").child("area"))
+    h.type_text("Test")
     h.click(bar.child("mic").child("hit"))
+    h.settle()
     assert h.app.state.d.dictation is .Listening
+    assert !h.has(demo(.Composer).child("mic"))
+    let stop = ichor.dictation_id(bar.child("mic"))
+    assert h.spot(stop).y >= h.spot(id).y && h.spot(stop).y + h.spot(stop).h <= h.spot(id).y + h.spot(id).h
+    h.click(stop)
+    assert h.app.state.d.dictation is .Transcribing
+    assert h.app.state.d.say.text == "Test"
 }
 
 test "an at sign lists people, and the pick is one piece" {

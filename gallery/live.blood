@@ -258,10 +258,10 @@ fn live_agent(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
     }
 }
 
-fn demo_dictation(d: Demos, mut v: ichor.Page<Msg>) {
+fn voice_levels(d: Demos) -> Vec<f32> {
     let bars: Vec<f32> = []
-    for i in 0..LEVELS.len() { bars.push(LEVELS[(i + d.heard) % LEVELS.len()]) }
-    ichor.dictation(mut v, "mic", d.dictation, bars, { ev => .Demo(.Dictate { ev }) })
+    if d.dictation is .Listening { for i in 0..LEVELS.len() { bars.push(LEVELS[(i + d.heard) % LEVELS.len()]) } }
+    bars
 }
 
 fn live_composer(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
@@ -269,12 +269,11 @@ fn live_composer(d: Demos, p: Part, mut v: ichor.Page<Msg>) {
         .RunSettings => ichor.run_settings(mut v, "run", d.start.run, { ev => .Demo(.Start { ev: .Run { ev } }) })
         .Composer => {
             ichor.composer(mut v, "say", "Ask for a change", d.say, [], mentions(),
-                ["Explain the failing test", "Write the changelog"], ichor.ComposerSpec {}, .Nothing,
+                ["Explain the failing test", "Write the changelog"], ichor.ComposerSpec { dictation: d.dictation, levels: voice_levels(d) }, .Nothing,
                 { _ => .Nothing }, { move ev => .Demo(.Say { ev: move ev }) },
-                models(), d.controls, { move ev => .Demo(.Compose { ev: move ev }) }, .Demo(.Dictate { ev: .Start }))
-            if !(d.dictation is .Ready) { demo_dictation(d, mut v) }
+                models(), d.controls, { move ev => .Demo(.Compose { ev: move ev }) }, { ev => .Demo(.Dictate { ev }) })
         }
-        .Dictation => demo_dictation(d, mut v)
+        .Dictation => ichor.dictation(mut v, "mic", d.dictation, voice_levels(d), { ev => .Demo(.Dictate { ev }) })
         .Attachment => {
             ichor.attachment(mut v, "f", "quarterly-report.pdf", if d.share >= 1.0 { "PDF, 2.4 MB" } else { "" }, if d.share >= 1.0 { .Done } else { .Uploading { share: d.share } }, .Nothing)
             ichor.button(mut v, "go", "Move it on", .None, ichor.ButtonSpec {}, .Demo(.Advance))

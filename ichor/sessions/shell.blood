@@ -25,7 +25,7 @@ pub fn app_rail<Msg>(mut v: Page<Msg>, key: str, apps: [RailApp], chosen: u64, p
         if v.frame_top > 0.0 {
             let light = v.look.mode is .Light
             let height = raw_height(mut v) / v.scale
-            paint_sky(mut v, RAIL_W, height, light, .Some((if light { 0.40 } else { 0.32 }, false)), v.frame_top)
+            paint_sky(mut v, RAIL_W, height, light, if light { 0.40 } else { 0.32 }, v.frame_top)
         }
         let list = raw_scope_id(v)
         raw_scroll(mut v, "apps", ui.Box { h: .Fill }) { mut v =>

@@ -51,7 +51,7 @@ lets go of a photo that the app no longer hands over.
 - What is lit is what a click hits. Hit areas meet, with no dead gap between rows.
 - Selecting never moves a neighbour. Labels reserve the width of their bold form.
 - For Ace windows with glass, choose `Sky.Whole` behind navigation or `Sky.Dawn` for focused setup.
-  Windows and sidebars use copper. Tips, news and the changelog use Coast in both themes.
+  Windows, sidebars, tips, news and the changelog use Copper Dark or Copper Light to match the current appearance.
   Regenerate both backgrounds with `python3 tools/sky.py`.
 - Use `SideItem` without a hue for cream and copper navigation. Supply a hue only when it carries meaning.
   Use `page_card` or `page_split` beside it. Both draw an opaque edge-to-edge surface without a rim.

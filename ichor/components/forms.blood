@@ -404,8 +404,8 @@ pub enum SendState {
     Streaming
 }
 
-@derive(Copy, Eq)
-pub struct ComposerSpec { state: SendState = .Ready }
+@derive(Eq)
+pub struct ComposerSpec { state: SendState = .Ready, dictation: Dictation = .Ready, levels: Vec<f32> = [] }
 
 /// The next message's model and reasoning level. Only one picker can be open.
 @derive(Eq)
@@ -497,14 +497,16 @@ priv fn dock_rows<Msg>(mut v: Page<Msg>, key: str, list: [Mention], rows: [u64],
 /// Microphone, model, reasoning and Send at the end of the draft. The controls move below
 /// the draft when it needs the space. Enter and Send both emit `.Submit`. Shift and
 /// Enter breaks the line. `stop` ends a reply that is coming in.
+/// Set `spec.dictation` and pass the latest `spec.levels` to replace the microphone in place.
 /// An `@` or a `/` lists the `mentions` that match over the text; Up and Down move, Tab or Enter
 /// picks, and the pick stands in the text as one piece. `ideas` stand under an empty field, for
 /// Down and Enter. Up in an empty field brings back what was sent before.
 pub fn composer<Msg: std.Clone>(
     mut v: Page<Msg>, key: str, example: str, w: Writing, files: [str], mentions: [Mention], ideas: [str], spec: ComposerSpec, move stop: Msg, remove: |u64| -> Msg, send: |move Stroke| -> Msg,
-    models: [Model], controls: ComposerControls, change: |move ComposerEvent| -> Msg, move dictate: Msg,
+    models: [Model], controls: ComposerControls, change: |move ComposerEvent| -> Msg, dictate: |DictationEvent| -> Msg,
 ) {
-    draw_composer(mut v, key, example, w, files, mentions, ideas, spec, move stop, remove, send, models, controls, .Some(move dictate)) { mut v, move name, move choices, move state =>
+    let mic = dictation_message(spec.dictation, dictate)
+    draw_composer(mut v, key, example, w, files, mentions, ideas, spec, move stop, remove, send, models, controls, move mic) { mut v, move name, move choices, move state =>
         composer_pickers(mut v, name, choices, state, change)
     }
 }
@@ -582,12 +584,18 @@ priv fn composer_segment<Msg>(mut v: Page<Msg>, label: ComposerLabel, list: [Men
 pub fn input_message<Msg: std.Clone>(
     mut v: Page<Msg>, key: str, example: str, w: Writing, files: [str], mentions: [Mention], ideas: [str], spec: ComposerSpec, move stop: Msg, remove: |u64| -> Msg, send: |move Stroke| -> Msg, tools: |mut Page<Msg>| -> (),
 ) {
-    draw_composer(mut v, key, example, w, files, mentions, ideas, spec, move stop, remove, send, [], ComposerControls {}, .None) { mut v, move _name, move _choices, move _state => tools(mut v) }
+    draw_composer(mut v, key, example, w, files, mentions, ideas, ComposerSpec { state: spec.state }, move stop, remove, send, [], ComposerControls {}, .None) { mut v, move _name, move _choices, move _state => tools(mut v) }
+}
+
+priv fn composer_voice<Msg: std.Clone>(mut v: Page<Msg>, spec: ComposerSpec, mic: Option<Msg>) {
+    if spec.dictation is .Ready {
+        if mic is .Some(msg) { icon_button(mut v, "mic", "Dictate", .Mic, ButtonSpec { kind: .Ghost }, msg.clone()) }
+    } else { draw_dictation(mut v, "mic", spec.dictation, spec.levels, mic) }
 }
 
 priv fn draw_composer<Msg: std.Clone>(
     mut v: Page<Msg>, key: str, example: str, w: Writing, files: [str], mentions: [Mention], ideas: [str], spec: ComposerSpec, move stop: Msg, remove: |u64| -> Msg, send: |move Stroke| -> Msg,
-    models: [Model], controls: ComposerControls, move dictate: Option<Msg>, tools: |mut Page<Msg>, move ComposerLabel, move Vec<MenuItem>, move ComposerControls| -> (),
+    models: [Model], controls: ComposerControls, move mic: Option<Msg>, tools: |mut Page<Msg>, move ComposerLabel, move Vec<MenuItem>, move ComposerControls| -> (),
 ) {
     let look = v.look
     let m = look.metrics()
@@ -626,9 +634,10 @@ priv fn draw_composer<Msg: std.Clone>(
         let halt = spec.state is .Streaming && empty
         let action = if halt { "Stop" } else if spec.state is .Streaming { "Queue" } else { "Send" }
         let action_w = button_w(mut v, ItemAct { label: action.clone() }, look)
-        let strip = action_w + XS + look.metrics().control + XS + picks
+        let voice_w = if !(spec.dictation is .Ready) { dictation_width(mut v, spec.dictation) } else if mic is .Some(_) { m.control } else { 0.0 }
+        let strip = action_w + XS + voice_w + XS + picks
         let beside = full - SM - MD - strip
-        let inline = dictate is .Some(_) && beside >= Span.Xxs.pt()
+        let inline = voice_w > 0.0 && beside >= Span.Xxs.pt()
             && w.pending == "" && !w.text.contains("\n")
             && raw_measure_text(mut v, if w.text == "" { example } else { w.text }, look.font(.Body, .Normal)) <= beside - MD
         let entry = if inline { raw_open_row(mut v, "entry", ui.Box { gap: MD, align: .Center }) }
@@ -638,10 +647,11 @@ priv fn draw_composer<Msg: std.Clone>(
             let area = AreaSpec { min_lines: 1, max_lines: 8, enter_sends: true, bare: true }
             raw_within(mut v, field) { mut v => let _ = docked_area(mut v, "area", "Message", example, w, area, dock, send) }
         }
-        let split = dictate is .Some(_) && strip > full
+        let split = voice_w > 0.0 && strip > full
         let bar = if split { raw_open_col(mut v, "bar", ui.Box { gap: XS, align: .End }) }
             else { raw_open_row(mut v, "bar", ui.Box { w: if inline { .Hug } else { .Fill }, gap: XS, justify: .End, align: .Center }) }
-        if !split && dictate is .Some(msg) { icon_button(mut v, "mic", "Dictate", .Mic, ButtonSpec { kind: .Ghost }, msg.clone()) }
+        let voice_beside_send = split && voice_w + XS + action_w <= full
+        if !voice_beside_send { composer_voice(mut v, spec, mic) }
         raw_row(mut v, "tools", ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v =>
             // The closed controls only need their labels. Avoid copying a model catalogue on every keystroke.
             let choices: Vec<MenuItem> = []
@@ -655,7 +665,7 @@ priv fn draw_composer<Msg: std.Clone>(
             tools(mut v, ComposerLabel { full: label.clone(), text: name.clone(), maker, width: model_w }, move choices, controls.clone())
         }
         raw_row(mut v, "actions", ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v =>
-            if split && dictate is .Some(msg) { icon_button(mut v, "mic", "Dictate", .Mic, ButtonSpec { kind: .Ghost }, msg.clone()) }
+            if voice_beside_send { composer_voice(mut v, spec, mic) }
             button(
                 mut v, "send", action, .None,
                 ButtonSpec { kind: if halt { .Secondary } else { .Primary }, disabled: empty && !halt }, if halt { move stop } else { send(.Submit) },

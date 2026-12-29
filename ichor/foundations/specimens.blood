@@ -92,22 +92,21 @@ pub fn surface_specimen<Msg>(mut v: Page<Msg>, key: str) {
     }
 }
 
-/// Coast illustrations and the two appearances of a copper window.
+/// The two appearances of Copper.
 pub fn sky_specimen<Msg>(mut v: Page<Msg>, key: str) {
     let look = v.look
-    let w = (v.room - LG * 2.0) / 3.0
+    let w = (v.room - LG) / 2.0
     let round = raw_style(mut v, ui.Style { radius: R_MD, clip_children: true })
     raw_row(mut v, key, ui.Box { gap: LG }) { mut v =>
-        for i in 0..3u64 {
-            let mode: Mode = if i == 2 { .Light } else { .Dark }
+        for i in 0..2u64 {
+            let mode: Mode = if i == 1 { .Light } else { .Dark }
             raw_col_ix(mut v, i, ui.Box { w: .Fixed(w), gap: MD }) { mut v =>
                 raw_stack(mut v, "art", ui.Box { h: .Fixed(Span.Sm.pt()), style: round }) { mut v =>
                     raw_with(mut v, Look.new(mode)) { mut v =>
-                        if i == 0 { draw_sky(mut v, "sky", w, Span.Sm.pt()) }
-                        else { draw_window_sky(mut v, "sky", .Whole, w, Span.Sm.pt(), 0.0) }
+                        draw_sky(mut v, "sky", w, Span.Sm.pt())
                     }
                 }
-                let name = if i == 0 { "Coast" } else if i == 1 { "Copper dark" } else { "Copper light" }
+                let name = if i == 0 { "Copper Dark" } else { "Copper Light" }
                 draw_text(mut v, "n", name, .Caption, .Normal, look.muted(), look)
             }
         }

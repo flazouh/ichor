@@ -5,17 +5,18 @@ struct ComposerCase {
     files: Vec<str> = []
     at: SendState = .Ready
     last: str = ""
+    speech: Dictation = .Ready
     controls: ComposerControls = ComposerControls {}
 }
 
 @derive(Eq)
-enum ComposeEvent { Write { ev: Stroke }, Stop, Remove { i: u64 }, Choose { ev: ComposerEvent }, Dictate }
+enum ComposeEvent { Write { ev: Stroke }, Stop, Remove { i: u64 }, Choose { ev: ComposerEvent }, Dictate { ev: DictationEvent } }
 
 impl App<ComposeEvent> for ComposerCase {
     fn draw(s: ComposerCase, mut v: Page<ComposeEvent>) {
-        composer(mut v, "say", "Message", s.draft, s.files, [], [], ComposerSpec { state: s.at },
+        composer(mut v, "say", "Message", s.draft, s.files, [], [], ComposerSpec { state: s.at, dictation: s.speech },
             .Stop, { i => .Remove { i } }, { move ev => .Write { ev: move ev } },
-            [Model { name: "Sonnet", maker: .Some(.Anthropic), provider: .Some(.OpenRouter) }, Model { name: "GPT", maker: .Some(.OpenAi) }], s.controls, { move ev => .Choose { ev: move ev } }, .Dictate)
+            [Model { name: "Sonnet", maker: .Some(.Anthropic), provider: .Some(.OpenRouter) }, Model { name: "GPT", maker: .Some(.OpenAi) }], s.controls, { move ev => .Choose { ev: move ev } }, { ev => .Dictate { ev } })
     }
     fn on(mut s: ComposerCase, e: ComposeEvent, mut _c: Cmds<ComposeEvent>) {
         match e {
@@ -23,7 +24,7 @@ impl App<ComposeEvent> for ComposerCase {
             .Stop => s.at = .Ready
             .Remove { i } => s.last = s.files[i].clone()
             .Choose { ev } => s.controls.apply(ev)
-            .Dictate => s.last = "dictate"
+            .Dictate { ev } => s.last = match ev { .Start => "dictate", .Stop => "stop", .Cancel => "cancel", .Retry => "retry", .Settings => "settings" }
         }
     }
     fn writings(mut s: ComposerCase, each: |mut Writing| -> ()) { each(mut s.draft) }
@@ -198,4 +199,20 @@ test "composer menus near the top edge open below their triggers" {
         h.settle()
         assert !h.has(panel)
     }
+}
+
+test "composer keeps narrow dictation inside and routes its stop separately" {
+    let h = Rig.phone<ComposerCase, ComposeEvent>(ComposerCase { at: .Streaming, speech: .Listening }, 200.0, 350.0)
+    let id = root().child("say")
+    let bar = id.child("entry").child("bar")
+    let actions = bar.child("actions")
+    let mic = if h.has(bar.child("mic")) { bar.child("mic") } else { actions.child("mic") }
+    let voice = h.spot(mic)
+    let send = h.spot(actions.child("send"))
+    assert voice.x >= h.spot(id).x && voice.x + voice.w <= h.spot(id).x + h.spot(id).w
+    assert voice.x + voice.w <= send.x || voice.y + voice.h <= send.y
+    h.click(dictation_id(mic))
+    assert h.app.state.last == "stop" && h.app.state.at == .Streaming
+    h.click(actions.child("send").child("hit"))
+    assert h.app.state.at == .Ready
 }
