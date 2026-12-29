@@ -12,7 +12,11 @@ pub struct Page<Msg> {
     priv scale: f32 = 1.0
     /// What is drawn here still touches the edges of the window, so it keeps clear of them itself.
     priv edge: Edge = .Open
-    /// Space above navigation reserved for the native window controls.
+    /// The page supplies the action after the sidebar has already been drawn.
+    priv side_width: f32 = 0.0
+    priv side_return: Option<Msg> = .None
+    /// What a way back in the corner takes over what a page starts with. See [[page_card]].
+    priv way_back: f32 = 0.0
     priv frame_top: f32 = 0.0
     priv notes: Vec<Memo> = []
     priv pose: Option<Pose> = .None
