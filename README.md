@@ -1,8 +1,7 @@
 # Ichor
 
-A design system for native desktop apps written in [Blood](https://blood-lang.org/). It has 229 parts,
-from a button to a whole app, one look in dark and light, and a public surface that an app cannot
-drift from: a colour, a size or a spring of your own does not compile.
+A design system for native desktop apps written in [Blood](https://blood-lang.org/). Its components share
+one look in dark and light. The public API keeps colours, sizes and springs within the system.
 
 ![A review of a change, with a comment under a line](docs/images/review.png)
 
@@ -104,7 +103,7 @@ It sends you an event, and you hand that to the value's `apply`.
 | Code review | file tree, diff, review thread, pull request, checks, merge box, conflicts |
 | Settings | settings view, accounts, passkeys, connectors, machines, themes, shortcuts, licence |
 | Dictation | overlay, player, transcript, meetings, words, first run |
-| Whole views | setup window, first run, recent projects, open a project, session view, full app |
+| Setup and projects | setup window, first run, recent projects, open a project |
 
 [docs/architecture.md](docs/architecture.md) says where each one lives.
 

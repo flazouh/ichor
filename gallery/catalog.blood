@@ -30,11 +30,11 @@ pub enum Part {
     Player, Transcript, Dictations, MeetingRecorder, MeetingView, MeetingLibrary
     Licence, LockedFeature, About, ProblemReport, QuitConfirm
     TitleBar, StatusBar, Panes, Dock, WindowBorder, LiveRegion, Inspector
-    SetupWindow, FirstRun, RecentProjects, OpenProject, SessionView, FullApp
+    SetupWindow, FirstRun, RecentProjects, OpenProject
     SetupPage, ThingHead, GroupHead, ValueRow, Exact, PassingCode, KeyParts, FootTabs
 }
 
-pub const PARTS: [Part; 239] = [
+pub const PARTS: [Part; 237] = [
     .Overview
     .Colour, .Spacing, .Corners, .Surfaces, .Type, .Motion, .Icons, .Pictures, .Sky
     .Button, .IconButton, .SplitButton, .Toolbar, .ButtonGroup, .Toggle, .Link, .StatusControl
@@ -61,7 +61,7 @@ pub const PARTS: [Part; 239] = [
     .Player, .Transcript, .Dictations, .MeetingRecorder, .MeetingView, .MeetingLibrary
     .Licence, .LockedFeature, .About, .ProblemReport, .QuitConfirm
     .TitleBar, .StatusBar, .Panes, .Dock, .WindowBorder, .LiveRegion, .Inspector
-    .SetupWindow, .FirstRun, .RecentProjects, .OpenProject, .SessionView, .FullApp
+    .SetupWindow, .FirstRun, .RecentProjects, .OpenProject
     .SetupPage, .ThingHead, .GroupHead, .ValueRow, .Exact, .PassingCode, .KeyParts, .FootTabs
 ]
 
@@ -93,7 +93,7 @@ const FAMILIES: [Family; 26] = [
     Family { name: "Recordings", icon: .Waves, hue: .Pink, first: .Player, section: "Patterns" }
     Family { name: "About the app", icon: .Info, hue: .Gray, first: .Licence, section: "Patterns" }
     Family { name: "Windows", icon: .Window, hue: .Cyan, first: .TitleBar, section: "Components" }
-    Family { name: "Whole views", icon: .Desktop, hue: .Blue, first: .SetupWindow, section: "Patterns" }
+    Family { name: "Setup and projects", icon: .Desktop, hue: .Blue, first: .SetupWindow, section: "Patterns" }
     Family { name: "Pages of an app", icon: .Phone, hue: .Green, first: .SetupPage, section: "Patterns" }
 ]
 
@@ -155,7 +155,7 @@ fn Part.icon(p: Part) -> ichor.Icon {
         .LineChart => .Commit, .AreaChart => .Waves, .Spark => .ArrowUp, .BarList => .Sort, .DonutChart => .Gauge, .RadarChart => .Dashboard, .CandleChart => .Split, .FlowChart => .Merge
         .Feedback => .ThumbUp, .Shimmer => .Magic, .Rolling => .Gauge
         .TitleBar => .Window, .StatusBar => .Info, .Panes => .Split, .Dock => .Dashboard
-        .SetupWindow => .Download, .FirstRun => .Flag, .RecentProjects => .Clock, .OpenProject => .Folder, .SessionView => .Message, .FullApp => .Window
+        .SetupWindow => .Download, .FirstRun => .Flag, .RecentProjects => .Clock, .OpenProject => .Folder
         .RunSettings => .Gauge
         .TouchArea => .Grip
         .WindowBorder => .Expand, .LiveRegion => .Speaker, .Inspector => .Search
@@ -288,7 +288,7 @@ fn Part.info(p: Part) -> Info {
         .ThinkingSteps => Info { name: "Thinking steps", about: "What an assistant did, step by step, with where it looked.", states: ["Working", "Working, folded", "A step failed", "Done", "Folded"], cols: 2, h: .Sm, w: .Fill, good: ["Word a step as something done: “Read the test”."], bad: ["Every line of a log."], keys: [Press { combo: "Space", does: "Opens it or folds it" }], code: "ichor.thinking_steps(mut v, \"steps\", \"Looking into it\", \"4 steps\", steps, s.open, true, .Fold)" }
         .Pointer => Info { name: "Agent pointer", about: "Where an assistant acts while someone watches it try an app.", states: ["Moving", "Pressing", "Typing", "Not found", "Done"], h: .Xs, w: .Fill, good: ["Name the part it acts on."], bad: ["The reader’s own pointer."], code: "ichor.agent_pointer(mut v, \"ace\", \"Ace\", .Pressing, \"Add\", 0.4, 0.5, .Sm)" }
 
-        .Composer => Info { name: "Composer", about: "Where someone writes to an assistant, with files, names and commands.", states: ["Empty", "Typing", "With a file", "While it answers"], cols: 2, h: .Xs, open: ["Names people"], tall: .Md, w: .Fill, good: ["Keep what was typed when something fails.", "One button: it sends, or it stops."], bad: ["A second button to stop."], keys: [Press { combo: "enter", does: "Sends" }, Press { combo: "shift+enter", does: "Breaks the line" }, Press { combo: "@", does: "Names a person or a file" }, Press { combo: "/", does: "Lists the commands" }, Press { combo: "up", does: "Brings back what was sent" }], code: "ichor.input_message(\n    mut v, \"say\", \"Ask for a change\", s.say, files, mentions, ideas, ichor.ComposerSpec {},\n    .Stop, { i => .Unfile(i) }, { move ev => .Say(ev) },\n) { mut v => ... }" }
+        .Composer => Info { name: "Composer", about: "Short drafts sit beside the controls. Longer drafts get the full width.", states: ["Empty", "Typing", "Queue", "While it answers", "Multiline", "Wrapped"], cols: 2, h: .Xs, open: ["Names people"], tall: .Md, w: .Fill, good: ["Keep what was typed when something fails.", "One button: it sends, or it stops."], bad: ["A second button to stop."], keys: [Press { combo: "enter", does: "Sends" }, Press { combo: "shift+enter", does: "Breaks the line" }, Press { combo: "@", does: "Names a person or a file" }, Press { combo: "/", does: "Lists the commands" }, Press { combo: "up", does: "Brings back what was sent" }], code: "ichor.composer(\n    mut v, \"say\", \"Ask for a change\", s.say, files, mentions, ideas, ichor.ComposerSpec {},\n    .Stop, { i => .Unfile(i) }, { move ev => .Say(ev) },\n    models, s.controls, { move ev => .Compose(ev) }, .Dictate,\n)" }
         .Dictation => Info { name: "Dictation", about: "Speaking a message instead of typing it.", states: ["Ready", "Preparing", "Listening", "Transcribing", "Nothing heard", "Mic blocked", "Inserted"], w: .Hug, good: ["Show the sound while it listens.", "Offer one way out of each state."], bad: ["Sending what was heard before it was read."], code: "ichor.dictation(mut v, \"mic\", s.dictation, s.levels, { ev => .Dictate(ev) })" }
         .Attachment => Info { name: "Attachment", about: "A file on its way into a message.", states: ["Ready", "Uploading", "Reading", "Failed", "Refused", "Done"], w: .Fill, good: ["Say why it was refused."], bad: ["A file that is only spoken of: use a chip."], code: "ichor.attachment(mut v, \"f\", \"report.pdf\", \"\", .Uploading { share: 0.4 }, .Again)" }
         .Models => Info { name: "Model picker", about: "Which model answers, with what each is good at beside its row.", states: ["Rest", "Hover"], cols: 2, open: ["Open", "With its details", "Searching"], tall: .Lg, good: ["Lead with the ones used lately.", "Say why a model cannot be picked."], bad: ["A table of figures."], keys: [Press { combo: "down", does: "Goes to the next model" }, Press { combo: "enter", does: "Picks it" }], code: "ichor.model_picker(\n    mut v, \"model\", models, s.model, s.popup, .Top, { move ev => .Models(ev) },\n    { i => .Model(i) },\n)" }
@@ -440,8 +440,6 @@ fn Part.info(p: Part) -> Info {
         .FirstRun => Info { name: "First run", about: "The first minutes with the app, one small card at a time on the sky.", states: ["Welcome", "Sign in", "Waiting for the browser", "Could not sign in", "Signed in", "Crash reports"], cols: 1, h: .Lg, w: .Fill, good: ["Ask for one thing on each card."], bad: ["A tour of everything the app can do."], code: "ichor.first_run(mut v, \"first\", s.first, .Lg, { ev => .First(ev) })" }
         .RecentProjects => Info { name: "Recent projects", about: "What someone sees with no session open: the projects they had, the last one first.", states: ["Some", "None yet"], cols: 1, h: .Sm, w: .Fill, good: ["Open a project with one press."], bad: ["Numbers about how much was done."], code: "ichor.recent_projects(mut v, \"home\", s.recent, { ev => .Home(ev) })" }
         .OpenProject => Info { name: "Open a project", about: "Finds a folder from the keyboard and opens it.", states: ["Folders", "Nothing found", "Gone"], cols: 1, h: .Sm, w: .Fill, good: ["Say which key goes in and which opens."], bad: ["Hiding a folder because it is no project."], keys: [Press { combo: "up+down", does: "Move through the folders" }, Press { combo: "tab", does: "Goes inside" }, Press { combo: "enter", does: "Opens the project" }, Press { combo: "esc", does: "Goes up, then closes" }], code: "ichor.open_project(mut v, \"open\", s.opening, folders, { ev => .Open(ev) })" }
-        .SessionView => Info { name: "Session view", about: "An open session: its head, what was said and done, and where to write.", states: ["Empty", "Sending", "Working between steps", "One waits", "Idle"], cols: 1, h: .Lg, w: .Fill, good: ["Keep the composer in one place."], bad: ["A second column inside the conversation."], code: "ichor.session_view(mut v, \"session\", s.session, .Fill, { ev => .Bar(ev) }, { mut v => said(s, mut v) }) { mut v => write(s, mut v) }" }
-        .FullApp => Info { name: "Full app", about: "Every part in one window: the apps, the sessions and the one that is open.", states: ["Working", "Sidebar shut"], cols: 1, h: .Xl, w: .Fill, good: ["Let the open session have the most room."], bad: ["A third column nobody asked for."], code: "ichor.frame(mut v, \"app\", .Xl) { mut v => rail(s, mut v); sidebar(s, mut v); session(s, mut v) }" }
         .RunSettings => Info { name: "Run settings", about: "How the next turn runs: how long it thinks, what it may do without asking, and how fast.", states: ["Closed", "Thinks longer, faster"], cols: 2, h: .Xxs, open: ["Open"], tall: .Md, good: ["Say the choice on the button."], bad: ["A change to the turn under way."], keys: [Press { combo: "esc", does: "Closes it" }], code: "ichor.run_settings(mut v, \"run\", s.run, { ev => .Run(ev) })" }
         .TouchArea => Info { name: "Touch selection", about: "A text area for fingers. What is selected gets two ends to drag, and what can be done with it stands over it.", states: ["Nothing selected", "A few words", "Several lines", "Hidden text"], cols: 2, h: .Sm, w: .Md, good: ["Use it where people touch the screen."], bad: ["A mouse and a keyboard, which have the text area."], code: "ichor.touch_area(mut v, \"bio\", \"About\", \"Say something\", s.bio, ichor.AreaSpec {}, { move ev => .Bio(ev) })" }
         .WindowBorder => Info { name: "Window border", about: "A window an app draws inside its page: its corners, its shadow, a strip to move it by and edges to size it by.", states: ["In use", "Not in use", "Fills its place"], cols: 2, h: .Md, w: .Fill, good: ["Let two presses on the strip fill the room."], bad: ["The app's own window, which the system draws."], code: "ichor.window_border(mut v, \"win\", \"Notes\", s.win, .Lg, { ev => .Win(ev) }) { mut v => notes(mut v) }" }

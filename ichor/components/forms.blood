@@ -407,6 +407,33 @@ pub enum SendState {
 @derive(Copy, Eq)
 pub struct ComposerSpec { state: SendState = .Ready }
 
+/// The next message's model and reasoning level. Only one picker can be open.
+@derive(Eq)
+pub struct ComposerControls {
+    model: u64 = 0
+    effort: Effort = .Medium
+    menu: Popup = Popup {}
+    reasoning: bool = false
+}
+
+@derive(Eq)
+pub enum ComposerEvent {
+    Menu { reasoning: bool, ev: PopupEvent }
+    Model { i: u64 }
+    Effort { to: Effort }
+}
+
+pub fn ComposerControls.apply(mut c: ComposerControls, e: ComposerEvent) {
+    match e {
+        .Menu { reasoning, ev } => {
+            if reasoning != c.reasoning { c.menu = Popup {}; c.reasoning = reasoning }
+            c.menu.apply(ev)
+        }
+        .Model { i } => { c.model = i; c.menu.apply(.Close) }
+        .Effort { to } => { c.effort = to; c.menu.apply(.Close) }
+    }
+}
+
 /// Something a message can name. `@` lists people and files, `/` lists commands.
 @derive(Eq)
 pub struct Mention { label: str, detail: str = "", icon: Icon = .User, hue: Option<Hue> = .None, group: str = "", command: bool = false }
@@ -467,17 +494,56 @@ priv fn dock_rows<Msg>(mut v: Page<Msg>, key: str, list: [Mention], rows: [u64],
     }
 }
 
-/// Where a message is written: the text on top, then attachments you can remove, then your own
-/// controls on the left and the send button on the right. Enter sends, Shift and Enter breaks
-/// the line. `send` gets `.Submit` for both; `stop` ends a reply that is coming in.
+/// Model, reasoning, microphone and Send at the end of the draft. The controls move below
+/// the draft when it needs the space. Enter and Send both emit `.Submit`. Shift and
+/// Enter breaks the line. `stop` ends a reply that is coming in.
 /// An `@` or a `/` lists the `mentions` that match over the text; Up and Down move, Tab or Enter
 /// picks, and the pick stands in the text as one piece. `ideas` stand under an empty field, for
 /// Down and Enter. Up in an empty field brings back what was sent before.
-/// Give `tools` a call to a function of yours: it cannot hold blocks of its own.
+pub fn composer<Msg: std.Clone>(
+    mut v: Page<Msg>, key: str, example: str, w: Writing, files: [str], mentions: [Mention], ideas: [str], spec: ComposerSpec, move stop: Msg, remove: |u64| -> Msg, send: |move Stroke| -> Msg,
+    models: [Model], controls: ComposerControls, change: |move ComposerEvent| -> Msg, move dictate: Msg,
+) {
+    draw_composer(mut v, key, example, w, files, mentions, ideas, spec, move stop, remove, send, models, controls, .Some(move dictate)) { mut v, move name, move choices, move state =>
+        composer_pickers(mut v, name, choices, state, change)
+    }
+}
+
+priv fn composer_pickers<Msg>(mut v: Page<Msg>, name: str, list: [MenuItem], controls: ComposerControls, change: |move ComposerEvent| -> Msg) {
+    let closed = Popup {}
+    let look = v.look
+    drop_list(mut v, "model", name, .None, list, if controls.reasoning { closed } else { controls.menu }, MenuSpec { w: .Xs, side: .Top }, look,
+        { i => i == controls.model }, { move e => match e {
+            .Popup { ev } => change(.Menu { reasoning: false, ev: move ev })
+            .Pick { i } => change(.Model { i })
+        } })
+    drop_list(mut v, "reasoning", EFFORTS[controls.effort.ix()], .None, list, if controls.reasoning { controls.menu } else { closed }, MenuSpec { w: .Xxs, side: .Top }, look,
+        { i => i == controls.effort.ix() }, { move e => match e {
+            .Popup { ev } => change(.Menu { reasoning: true, ev: move ev })
+            .Pick { i } => change(.Effort { to: effort_at(i) })
+        } })
+}
+
+/// A [[composer]] with a separate row for caller-supplied controls.
 pub fn input_message<Msg: std.Clone>(
     mut v: Page<Msg>, key: str, example: str, w: Writing, files: [str], mentions: [Mention], ideas: [str], spec: ComposerSpec, move stop: Msg, remove: |u64| -> Msg, send: |move Stroke| -> Msg, tools: |mut Page<Msg>| -> (),
 ) {
+    draw_composer(mut v, key, example, w, files, mentions, ideas, spec, move stop, remove, send, [], ComposerControls {}, .None) { mut v, move _name, move _choices, move _state => tools(mut v) }
+}
+
+priv fn draw_composer<Msg: std.Clone>(
+    mut v: Page<Msg>, key: str, example: str, w: Writing, files: [str], mentions: [Mention], ideas: [str], spec: ComposerSpec, move stop: Msg, remove: |u64| -> Msg, send: |move Stroke| -> Msg,
+    models: [Model], controls: ComposerControls, move dictate: Option<Msg>, tools: |mut Page<Msg>, move str, move Vec<MenuItem>, move ComposerControls| -> (),
+) {
     let look = v.look
+    let m = look.metrics()
+    let font = look.font(.Body, .Semibold)
+    let effort = EFFORTS[controls.effort.ix()]
+    let effort_w = menu_width(text_w(mut v, effort, font), .None, m)
+    let label = if controls.model < models.len() { models[controls.model].name.clone() } else { "Model" }
+    let available = v.room - SM * 2.0 - effort_w - XS - menu_width(0.0, .None, m)
+    let name = cut_to(mut v, label, font, std.num.min<f32>(available, Span.Xs.pt()))
+    let picks = menu_width(text_w(mut v, name, font), .None, m) + XS + effort_w
     let width = v.room
     let empty = w.text.trim() == ""
     let st = raw_style(mut v, ui.Style { bg: .Some(look.field()), radius: R_XL })
@@ -495,45 +561,85 @@ pub fn input_message<Msg: std.Clone>(
         for t in ideas { dock.words.push(t.clone()) }
         dock.lit = w.lit
     }
-    raw_col(mut v, key, ui.Box { w: .Fill, gap: MD, style: st, pad: ui.Insets.all(MD) }) { mut v =>
+    raw_col(mut v, key, ui.Box { w: .Fill, gap: SM, style: st, pad: ui.Insets.all(SM) }) { mut v =>
         if rows.len() > 0 { dock_rows(mut v, "mentions", mentions, rows, dock, w.caret, look, send) }
-        if files.len() > 0 {
-            raw_row(mut v, "files", ui.Box { gap: SM }) { mut v =>
-                for i in 0..files.len() { raw_row_ix(mut v, i, ui.Box { w: .Hug }) { mut v => file_chip(mut v, files[i], look, remove(i)) } }
+        let full = width - SM * 2.0
+        if files.len() > 0 { composer_files(mut v, files, full, look, remove) }
+        // Always compare against the compact width. Measuring the expanded field
+        // instead would make a borderline draft alternate between the two layouts.
+        let halt = spec.state is .Streaming && empty
+        let action = if halt { "Stop" } else if spec.state is .Streaming { "Queue" } else { "Send" }
+        let action_w = button_w(mut v, ItemAct { label: action.clone() }, look)
+        let strip = action_w + XS + look.metrics().control + XS + picks
+        let beside = full - SM - MD - strip
+        let inline = dictate is .Some(_) && beside >= Span.Xxs.pt()
+            && w.pending == "" && !w.text.contains("\n")
+            && raw_measure_text(mut v, if w.text == "" { example } else { w.text }, look.font(.Body, .Normal)) <= beside - MD
+        let entry = if inline { raw_open_row(mut v, "entry", ui.Box { gap: MD, align: .Center }) }
+            else { raw_open_col(mut v, "entry", ui.Box { gap: XS }) }
+        let field = if inline { beside } else { full - SM * 2.0 }
+        raw_col(mut v, "text", ui.Box { pad: ui.Insets { left: SM, top: if inline { 0.0 } else { SM }, ..ui.Insets.zero() } }) { mut v =>
+            let area = AreaSpec { min_lines: 1, max_lines: 8, enter_sends: true, bare: true }
+            raw_within(mut v, field) { mut v => let _ = docked_area(mut v, "area", "Message", example, w, area, dock, send) }
+        }
+        let split = dictate is .Some(_) && strip > full
+        let bar = if split { raw_open_col(mut v, "bar", ui.Box { gap: XS, align: .End }) }
+            else { raw_open_row(mut v, "bar", ui.Box { w: if inline { .Hug } else { .Fill }, gap: XS, justify: .End, align: .Center }) }
+        raw_row(mut v, "tools", ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v =>
+            // The closed controls only need their labels. Avoid copying a model catalogue on every keystroke.
+            let choices: Vec<MenuItem> = []
+            if controls.menu.open {
+                if controls.reasoning {
+                    for level in EFFORTS { choices.push(MenuItem { label: level.clone(), group: "Reasoning" }) }
+                } else {
+                    for model in models { choices.push(MenuItem { label: model.name.clone(), disabled: model.disabled, group: "Model" }) }
+                }
             }
+            tools(mut v, name.clone(), move choices, controls.clone())
         }
-        raw_col(mut v, "text", ui.Box { pad: ui.Insets.xy(MD, SM) }) { mut v =>
-            let area = AreaSpec { min_lines: 2, max_lines: 8, enter_sends: true, bare: true }
-            raw_within(mut v, width - XXXL) { mut v => let _ = docked_area(mut v, "area", "Message", example, w, area, dock, send) }
+        raw_row(mut v, "actions", ui.Box { w: .Hug, gap: XS, align: .Center }) { mut v =>
+            if dictate is .Some(msg) { icon_button(mut v, "mic", "Dictate", .Mic, ButtonSpec { kind: .Ghost }, msg.clone()) }
+            button(
+                mut v, "send", action, .None,
+                ButtonSpec { kind: if halt { .Secondary } else { .Primary }, disabled: empty && !halt }, if halt { move stop } else { send(.Submit) },
+            )
         }
+        raw_end(mut v, move bar)
+        raw_end(mut v, move entry)
         if asks is .None && dock.words.len() > 0 && w.focused {
             let list: Vec<Mention> = []
             let each: Vec<u64> = []
             for i in 0..ideas.len() { list.push(Mention { label: ideas[i].clone(), icon: .Magic }); each.push(i) }
             dock_rows(mut v, "ideas", list, each, dock, 0, look, send)
         }
-        raw_row(mut v, "bar", ui.Box { gap: XS, align: .Center }) { mut v =>
-            raw_row(mut v, "tools", ui.Box { gap: XS, align: .Center }) { mut v => tools(mut v) }
-            let halt = spec.state is .Streaming && empty
-            icon_button(
-                mut v, "send", if halt { "Stop" } else if spec.state is .Streaming { "Add to queue" } else { "Send" },
-                if halt { .Stop } else { .ArrowUp },
-                ButtonSpec { kind: if halt { .Secondary } else { .Primary }, disabled: empty && !halt }, if halt { move stop } else { send(.Submit) },
-            )
-        }
     }
 }
 
-/// A file going with a message, with a way to take it off.
-priv fn file_chip<Msg>(mut v: Page<Msg>, name: str, look: Look, move msg: Msg) {
+/// Wrap files before the remove button would leave the composer. Only the visible
+/// label is shortened. The action still names the original file.
+priv fn composer_files<Msg>(mut v: Page<Msg>, files: [str], width: f32, look: Look, remove: |u64| -> Msg) {
+    let font = look.font(.Caption, .Normal)
+    let chrome = MD + ICON_MD + SM * 2.0 + 20.0 + XS
     let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Fill)), radius: R_MD })
-    let w = std.f32.ceil(raw_measure_text(mut v, name, look.font(.Caption, .Normal))) + 1.0
-    raw_row(mut v, "chip", ui.Box { w: .Hug, h: .Fixed(28.0), gap: SM, align: .Center, style: st, pad: ui.Insets { left: MD, top: 0.0, right: XS, bottom: 0.0 } }) { mut v =>
-        draw_icon(mut v, "icon", .File, ICON_MD, look.muted())
-        let ink = raw_style(mut v, ui.Style { font: look.font(.Caption, .Normal), color: .Some(look.ink()) })
-        raw_text_box(mut v, "name", name, .Fixed(w), .Hug, ink)
-        draw_cross(mut v, "off", "Remove ${name}", 20.0, move msg)
+    let ink = raw_style(mut v, ui.Style { font, color: .Some(look.ink()) })
+    let row = raw_open_row(mut v, "files-0", ui.Box { gap: SM })
+    let x: f32 = 0.0
+    for i in 0..files.len() {
+        let name = cut_to(mut v, files[i], font, width - chrome)
+        let w = text_w(mut v, name, font)
+        if x > 0.0 && x + w + chrome > width {
+            raw_end(mut v, move row)
+            row = raw_open_row(mut v, "files-${i}", ui.Box { gap: SM })
+            x = 0.0
+        }
+        raw_row_ix(mut v, i, ui.Box { w: .Hug, h: .Fixed(28.0), gap: SM, align: .Center, style: st, pad: ui.Insets { left: MD, right: XS, ..ui.Insets.zero() } }) { mut v =>
+            draw_icon(mut v, "icon", .File, ICON_MD, look.muted())
+            raw_text_box(mut v, "name", name, .Fixed(w), .Hug, ink)
+            draw_cross(mut v, "off", "Remove ${files[i]}", 20.0, remove(i))
+        }
+        x += w + chrome + SM
     }
+    raw_end(mut v, move row)
 }
 
 /// The small x that takes something away.

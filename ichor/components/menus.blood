@@ -424,13 +424,17 @@ priv fn search_line<Msg>(mut v: Page<Msg>, example: str, query: str, look: Look,
     raw_spacer(mut v, "gap", .Fill, .Fixed(4.0))
 }
 
+priv fn menu_width(label_w: f32, icon: Option<Icon>, m: Metrics) -> f32 {
+    let icon_w: f32 = if icon is .None { 0.0 } else { m.icon + m.gap }
+    m.pad_x * 2.0 - XS + icon_w + label_w + m.gap + ICON_SM
+}
+
 /// A secondary button with a chevron that says it opens something. It stays pressed while open.
 priv fn menu_button<Msg>(mut v: Page<Msg>, key: str, label: str, icon: Option<Icon>, open: bool, look: Look, move msg: Msg) {
     let m = look.metrics()
     let font = look.font(.Body, .Semibold)
     let label_w = std.f32.ceil(raw_measure_text(mut v, label, font)) + 1.0
-    let icon_w: f32 = if icon is .None { 0.0 } else { m.icon + m.gap }
-    let w = m.pad_x * 2.0 - 4.0 + icon_w + label_w + m.gap + 12.0
+    let w = menu_width(label_w, icon, m)
     raw_stack(mut v, key, ui.Box.fixed(w, m.control)) { mut v =>
         let held = look.tint(.Press)
         let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))

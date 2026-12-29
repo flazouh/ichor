@@ -269,15 +269,6 @@ test "a scroller opens at its end, follows what is added, and leaves a reader wh
     assert std.f32.abs(left_below(h, s)) < 1.0
 }
 
-test "a session shows the newest message without being scrolled" {
-    let h = stage(.SessionView)
-    let s = demo(.SessionView).child("window").child("view").child("said")
-    for i in 0..12u64 { h.app.state.d.start.said.push(ichor.Said { body: "Line ${i}", time: "10:07" }) }
-    h.redraw()
-    h.settle()
-    assert h.spot(ichor.scroller_body(s)).h > h.spot(s).h && std.f32.abs(left_below(h, s)) < 1.0
-}
-
 struct Alone {}
 
 impl ichor.App<u8> for Alone {

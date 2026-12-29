@@ -102,7 +102,7 @@ The parts of any app.
 | `list.blood` | `radio_group`, `checkbox_group`, `nav` |
 | `button.blood` | `button`, `icon_button` |
 | `controls.blood` | `switch`, `tabs`, `slider`, `range`, `input`, `field`, `select`, `setting_row`, `dismiss_layer` |
-| `forms.blood` | `checkbox`, `input_group`, `input_copy`, `number_field`, `input_message` |
+| `forms.blood` | `checkbox`, `input_group`, `input_copy`, `number_field`, `composer`, `input_message` |
 | `writing.blood` | `text_area`, `selectable_text`, and `Writing`, the text they hold, with its undo |
 | `touch.blood` | `touch_area`: the ends of a selection for a finger, and `touch_bar` |
 | `menus.blood` | `dropdown`, `context_area`, `combobox`, `autocomplete`, `command_menu`, `command_dialog` |
@@ -178,7 +178,7 @@ An app that runs assistants, from its first minute to its whole window.
 |---|---|
 | `start.blood` | `setup_window`, `first_run`, `recent_projects`, `open_project` |
 | `session.blood` | `session_head`, `session_list`, `session_card` |
-| `view.blood` | `session_view`: the head, what was said and where to write; `working_row` |
+| `view.blood` | `working_row` |
 | `shell.blood` | `app_rail`, `session_bar`, `agent_rows`, `app_update` |
 | `details.blood` | `details_panel`, `facts` |
 | `tasks.blood` | `task_board`, `task_card`, `task_row`, `task_page`, `stage_mark` |

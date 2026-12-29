@@ -6,7 +6,7 @@ namespace gallery
 fn shoot(dir: str, part: Option<u64>) -> str needs { ui.WindowHost } {
     // Taller than the window, so a whole page fits in one picture.
     // The states of these are whole files or texts, one under the other.
-    let tall: f32 = if part is .Some(p) && p > 999 && PARTS[p % 1000] is .Files | .Editor | .Conflicts | .SettingsView | .Diff | .Review | .Formatted | .FirstRun | .SessionView | .FullApp | .SetupWindow | .Overlay { 5200.0 } else { 1500.0 }
+    let tall: f32 = if part is .Some(p) && p > 999 && PARTS[p % 1000] is .Files | .Editor | .Conflicts | .SettingsView | .Diff | .Review | .Formatted | .FirstRun | .SetupWindow | .Overlay { 5200.0 } else { 1500.0 }
     let g = ichor.Studio.new<State, Msg>(State { theme: .Dark }, W, tall, dir)
     if g.failed > 0 { return "no window" }
     // One page alone, light from 1000 and dark from 2000.
@@ -347,13 +347,13 @@ fn popups(mut g: ichor.Studio<State, Msg>, pre: str) needs { ui.WindowHost } {
     g.shot("${pre}inspecting")
     g.app.state.d.small.inspect = false
 
-    turn(mut g, .Sidebar)
+    turn(mut g, .Sheet)
     g.app.state.d.settings = true
     g.redraw()
     g.shot("${pre}settings")
     g.app.state.d.settings = false
+    turn(mut g, .Sidebar)
     g.app.state.d.rail.apply(.Toggle)
-    g.app.state.d.alert = true
     g.redraw()
     g.settle()
     g.point(ichor.rail_id(rail_at()))

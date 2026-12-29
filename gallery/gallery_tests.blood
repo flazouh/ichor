@@ -315,7 +315,7 @@ test "queued messages open under the pointer, trade places and go away" {
 
 test "a text area takes typing, moves by word and replaces a selection" {
     let h = stage(.Composer)
-    let area = h.spot(demo(.Composer).child("say").child("text").child("area"))
+    let area = h.spot(say_id().child("entry").child("text").child("area"))
     assert area.w > 0.0
     h.move_to(area.x + 20.0, area.y + 10.0)
     h.press_at(area.x + 20.0, area.y + 10.0)
@@ -604,10 +604,19 @@ test "a filter shows as a chip that takes it off" {
 
 fn say_id() -> ichor.Id { demo(.Composer).child("say") }
 
+test "the composer starts compact and previews dictation" {
+    let h = stage(.Composer)
+    let id = say_id()
+    let bar = id.child("entry").child("bar")
+    assert h.spot(id).h == 40.0
+    h.click(bar.child("actions").child("mic").child("hit"))
+    assert h.app.state.d.dictation is .Listening
+}
+
 test "an at sign lists people, and the pick is one piece" {
     let h = stage(.Composer)
     h.app.state.d.say.focused = true
-    h.click(say_id().child("text").child("area"))
+    h.click(say_id().child("entry").child("text").child("area"))
     h.type_text("Ask @b")
     h.settle()
     assert h.has(say_id().child("mentions").child("rows").index(0))
@@ -620,7 +629,7 @@ test "an at sign lists people, and the pick is one piece" {
 
 test "Up brings back what was sent and Down clears it" {
     let h = stage(.Composer)
-    h.click(say_id().child("text").child("area"))
+    h.click(say_id().child("entry").child("text").child("area"))
     h.type_text("First")
     h.press("enter")
     h.type_text("Second")
