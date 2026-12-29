@@ -525,10 +525,7 @@ priv fn effort_bars<Msg>(mut v: Page<Msg>, level: Effort, look: Look) {
 }
 
 priv fn composer_pickers<Msg>(mut v: Page<Msg>, label: ComposerLabel, list: [MenuItem], controls: ComposerControls, change: |move ComposerEvent| -> Msg) {
-    let look = v.look
-    let m = look.metrics()
-    let st = raw_style(mut v, ui.Style { bg: .Some(look.tint(.Fill)), radius: m.radius })
-    raw_row(mut v, "group", ui.Box { w: .Hug, style: st, align: .Center }) { mut v =>
+    raw_row(mut v, "group", ui.Box { w: .Hug, gap: HAIR, align: .Center }) { mut v =>
         composer_segment(mut v, label, list, controls, change, false)
         composer_segment(mut v, label, list, controls, change, true)
     }
@@ -542,14 +539,13 @@ priv fn composer_segment<Msg>(mut v: Page<Msg>, label: ComposerLabel, list: [Men
     let tip = "Reasoning: ${EFFORTS[level.ix()]}"
     let pop = if controls.reasoning == reasoning { controls.menu } else { closed }
     let w = if reasoning { m.control + XS } else { label.width }
-    if reasoning {
-        let rule = raw_style(mut v, ui.Style { bg: .Some(look.field()) })
-        raw_rect(mut v, "divider", ui.Box { style: rule, ..ui.Box.fixed(HAIR, m.control) })
-    }
+    let paint = paint_of(.Secondary, look)
+    let corners = split_corners(m.radius, reasoning)
     raw_stack(mut v, if reasoning { "reasoning" } else { "model" }, ui.Box.fixed(w, m.control)) { mut v =>
         raw_stack(mut v, "button", ui.Box.fixed(w, m.control)) { mut v =>
             let warm = raw_is_hovered(mut v, raw_scope_id(v).child("hit"))
-            surface(mut v, w, m.control, m.radius, if pop.open || warm { look.tint(.Hover) } else { ui.Color.clear() }, look.tint(.Press))
+            let fill = if pop.open { paint.press } else if warm { paint.hover } else { paint.rest }
+            surface(mut v, w, m.control, 0.0, fill, paint.press, .Some(corners))
             hit(mut v, if reasoning { tip } else { label.full }, m.radius, change(.Menu { reasoning, ev: .Toggle }))
             raw_describe(mut v, if pop.open { ui.EXPANDED } else { 0 }, "")
             raw_row(mut v, "face", ui.Box { h: .Fill, gap: SM, align: .Center, justify: .Center }) { mut v =>

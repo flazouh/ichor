@@ -197,16 +197,16 @@ priv fn run_part<Msg>(mut v: Page<Msg>, ix: u64, y: f32, h: f32, top: f32, foot:
 /// The surface of a button under its [[hit]]. Pressed, it gives up exactly one point a side at any
 /// width, where a scale would warp a wide one. Call it in the stack that holds the hit area, which is
 /// the one it answers to.
-priv fn surface<Msg>(mut v: Page<Msg>, w: f32, h: f32, radius: f32, rest: ui.Color, press: ui.Color) {
+priv fn surface<Msg>(mut v: Page<Msg>, w: f32, h: f32, radius: f32, rest: ui.Color, press: ui.Color, radii: Option<ui.CornerRadii> = .None) {
     if v.pose == .Some(.Press) {
-        let st = raw_style(mut v, ui.Style { bg: .Some(press), radius })
+        let st = raw_style(mut v, ui.Style { bg: .Some(press), radius, radii })
         raw_col(mut v, "full", ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(w, h) }) { mut v => raw_decorative(mut v); raw_rect(mut v, "r", ui.Box { style: st, ..ui.Box.fixed(w - 2.0, h - 2.0) }) }
         return
     }
     let down = raw_is_pressed(v, raw_scope_id(v).child("hit"))
-    let full = raw_style(mut v, ui.Style { bg: .Some(rest), radius, opacity: if down { 0.0 } else { 1.0 }, transition: .Curve(FAST.enter) })
+    let full = raw_style(mut v, ui.Style { bg: .Some(rest), radius, radii, opacity: if down { 0.0 } else { 1.0 }, transition: .Curve(FAST.enter) })
     let held = raw_style(mut v, ui.Style { opacity: if down { 1.0 } else { 0.0 }, transition: .Curve(FAST.enter) })
-    let small = raw_style(mut v, ui.Style { bg: .Some(press), radius })
+    let small = raw_style(mut v, ui.Style { bg: .Some(press), radius, radii })
     raw_rect(mut v, "full", ui.Box { w: .Fixed(w), h: .Fixed(h), style: full })
     raw_decorative(mut v)
     // A stack puts what is smaller than itself in its top left corner, so the point is given here.

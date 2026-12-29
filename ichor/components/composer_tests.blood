@@ -144,3 +144,39 @@ test "composer keeps the maker independent of the subscription" {
     let unknown = Model { name: "Custom", runs: "OpenRouter" }
     assert unknown.mark() is .None && unknown.account_mark() == .Some(.OpenRouter)
 }
+
+priv fn check_segment(h: Rig<ComposerCase, ComposeEvent>, id: Id, right: bool, fill: ui.Color) {
+    let d: view ui.engine.Decl = h.w.slab.v.decl
+    for i in 0..d.len() {
+        if d.id[i] == id.raw {
+            let style: view ui.Style = d.styles[d.style[i].to_u64()]
+            assert style.bg == .Some(fill)
+            assert style.radii is .Some(_)
+            if style.radii is .Some(c) {
+                assert c.tl == c.bl && c.tr == c.br
+                if right { assert c.tl == 0.0 && c.tr > 0.0 }
+                else { assert c.tl > 0.0 && c.tr == 0.0 }
+            }
+            return
+        }
+    }
+    assert false
+}
+
+test "composer highlights only the open trigger and keeps the inner corners square" {
+    let h = Rig.new<ComposerCase, ComposeEvent>(ComposerCase {}, 560.0, 400.0)
+    let group = root().child("say").child("entry").child("bar").child("tools").child("group")
+    let left = group.child("model").child("button")
+    let right = group.child("reasoning").child("button")
+    for mode in [Mode.Light, Mode.Dark] {
+        h.set_system(mode)
+        let look = h.app.look<ComposerCase, ComposeEvent>()
+        for side in [false, true] {
+            h.app.state.controls = ComposerControls { reasoning: side, menu: Popup { open: true } }
+            h.redraw()
+            h.settle()
+            check_segment(h, left.child("full"), false, if side { look.tint(.Fill) } else { look.tint(.Press) })
+            check_segment(h, right.child("full"), true, if side { look.tint(.Press) } else { look.tint(.Fill) })
+        }
+    }
+}

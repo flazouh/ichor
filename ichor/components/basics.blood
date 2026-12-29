@@ -1,6 +1,13 @@
 /// Small parts most apps need: a button with a second choice, what stands where nothing is yet.
 namespace ichor
 
+/// The two halves meet at a straight seam, including while either half is pressed.
+priv fn split_corners(radius: f32, right: bool) -> ui.CornerRadii {
+    let a = if right { 0.0 } else { radius }
+    let b = if right { radius } else { 0.0 }
+    ui.CornerRadii { tl: a, tr: b, br: b, bl: a }
+}
+
 /// A button that does one of several things: its label is the one chosen, and the arrow at its end
 /// opens the others. Picking another only changes the label, so nothing happens by accident.
 pub fn split_button<Msg>(mut v: Page<Msg>, key: str, items: [MenuItem], chosen: u64, p: Popup, kind: ButtonKind, send: |move RowEvent| -> Msg, move act: Msg) {
@@ -17,8 +24,8 @@ pub fn split_button<Msg>(mut v: Page<Msg>, key: str, items: [MenuItem], chosen: 
         let on_main = raw_is_hovered(mut v, main)
         let on_more = raw_is_hovered(mut v, more) || p.open
         let ink = raw_style(mut v, ui.Style { font, color: .Some(paint.ink) })
-        let left = raw_style(mut v, ui.Style { bg: .Some(if on_main { paint.hover } else { paint.rest }), radii: .Some(ui.CornerRadii { tl: m.radius, tr: 0.0, br: 0.0, bl: m.radius }), transition: .Curve(FAST.enter) })
-        let right = raw_style(mut v, ui.Style { bg: .Some(if on_more { paint.hover } else { paint.rest }), radii: .Some(ui.CornerRadii { tl: 0.0, tr: m.radius, br: m.radius, bl: 0.0 }), transition: .Curve(FAST.enter) })
+        let left = raw_style(mut v, ui.Style { bg: .Some(if on_main { paint.hover } else { paint.rest }), radii: .Some(split_corners(m.radius, false)), transition: .Curve(FAST.enter) })
+        let right = raw_style(mut v, ui.Style { bg: .Some(if on_more { paint.hover } else { paint.rest }), radii: .Some(split_corners(m.radius, true)), transition: .Curve(FAST.enter) })
         raw_row(mut v, "back", ui.Box { h: .Fill, gap: HAIR }) { mut v =>
             raw_decorative(mut v)
             raw_rect(mut v, "l", ui.Box { style: left, ..ui.Box.fixed(face - HAIR, m.control) })
