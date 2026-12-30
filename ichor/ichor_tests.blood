@@ -841,3 +841,46 @@ test "the dictation overlay retires its own animations without restarting setup"
     let _ = play_on(mut notes, mut previous, r.w, false)
     assert holds_play(notes, mic)
 }
+
+struct SideDetail { wide: bool, detail: bool = true, custom: bool = false }
+impl App<TrayMsg> for SideDetail {
+    fn desktop_back(s: SideDetail, _key: u64) -> Option<TrayMsg> { if s.custom && s.detail { .Some(.Shut) } else { .None } }
+    fn draw(s: SideDetail, mut v: Page<TrayMsg>) {
+        row(mut v, "window", Flow { h: .Fill }) { mut v =>
+            if s.wide { side_wide(mut v, "side", .Md) { mut _v => } }
+            else { side(mut v, "side", .Md) { mut _v => } }
+            if s.custom { scroll(mut v, "custom") { mut _v => } }
+            else {
+                let action: Option<TrayMsg> = if s.detail { .Some(.Shut) } else { .None }
+                page_card(mut v, "page", .Wide, action) { mut v => page_title(mut v, "title", "Details", "") }
+            }
+        }
+    }
+    fn writings(mut _s: SideDetail, _each: |mut Writing| -> ()) {}
+    fn on(mut s: SideDetail, msg: TrayMsg, mut _cmds: Cmds<TrayMsg>) { if msg is .Shut { s.detail = false } }
+}
+
+test "desktop detail pages put Back at the right edge of either sidebar without moving content" {
+    let win = root().child("window")
+    let page = win.child("page")
+    for wide in [false, true] {
+        let r = Rig.new<SideDetail, TrayMsg>(SideDetail { wide }, 960.0, 620.0)
+        let side = r.spot(win.child("side"))
+        let arrow = r.spot(side_back_id())
+        let title = page_card_body(page).child("title")
+        let top = r.spot(title).y
+        assert arrow.w > 0.0 && arrow.x + arrow.w == side.x + side.w - LG
+        assert arrow.y + arrow.h * 0.5 == 26.0
+        assert !r.has(page.child("card").child("corner"))
+        r.point(side_back_id())
+        r.click(side_back_id())
+        r.settle()
+        assert !r.app.state.detail && !r.has(side_back_id()) && r.spot(title).y == top
+    }
+    let custom = Rig.new<SideDetail, TrayMsg>(SideDetail { wide: false, custom: true }, 960.0, 620.0)
+    custom.click(side_back_id())
+    custom.settle()
+    assert !custom.app.state.detail && !custom.has(side_back_id())
+    let phone = Rig.phone<SideDetail, TrayMsg>(SideDetail { wide: false }, 430.0, 820.0)
+    assert !phone.has(side_back_id())
+}

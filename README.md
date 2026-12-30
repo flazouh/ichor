@@ -40,7 +40,7 @@ Let your app use the engine that Ichor draws with, in its `package.blood`:
 Then add the package:
 
 ```bash
-blood pkg add github:flazouh/ichor@v0.4.0 --path ichor --allow-ffi
+blood pkg add github:flazouh/ichor@v0.5.0 --path ichor --allow-ffi
 ```
 
 An app holds its state, says how each page looks and answers messages. This is all of
@@ -84,6 +84,12 @@ It is dark or light with the system. To let someone choose, keep an `ichor.Theme
 A part with state of its own keeps it in a value you own, such as `Popup`, `Cal`, `Grid` or `Writing`.
 It sends you an event, and you hand that to the value's `apply`.
 [gallery/demos.blood](gallery/demos.blood) shows every one wired up.
+
+## Desktop navigation
+
+In a window row with `ichor.side` or `ichor.side_wide`, pass `.Some(.Back)` as the fourth argument to `ichor.page_card` on detail pages. Ichor places the arrow at the top right of the sidebar and keeps it visible as the page scrolls. A standalone card keeps the arrow in its own corner.
+
+For a custom sidebar layout, implement `App.desktop_back(state, windowKey)` and return the message that opens the parent. Return `.None` on root pages and when the parent list is already visible. The page’s explicit action takes precedence.
 
 ## What is in it
 

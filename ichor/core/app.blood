@@ -11,6 +11,9 @@ pub trait App<Msg> {
     /// Draws window `key`, for an app with more than one. Parts are told apart by where they are, so
     /// the outermost parts of two windows need keys that differ.
     fn draw_window(s: Self, _key: u64, mut v: Page<Msg>) { App.draw(s, mut v) }
+    /// For a custom desktop detail view beside a sidebar, return the parent navigation
+    /// action for this window. A page_card can supply it directly through its back argument.
+    fn desktop_back(_s: Self, _key: u64) -> Option<Msg> { .None }
     /// The reader closes window `key`. Leave it out of [[App.windows]] from then on. Without an answer
     /// it closes by itself.
     fn closed(_s: Self, _key: u64) -> Option<Msg> { .None }
@@ -181,6 +184,7 @@ priv fn paint<S: App<Msg>, Msg: std.Storable>(h: Held<S>, key: u64, mut v: ui.Vi
             p.turns = h.turns
             if over { App.draw_window(h.state, key, mut p) } else {
                 draw_window_sky(mut p, "ichor-sky", h.sky(key), p.room * p.scale, high, h.bar_h)
+                if !h.touch { p.side_return = App.desktop_back(h.state, key) }
                 App.draw_window(h.state, key, mut p)
                 zoom_keys(mut p)
                 zoom_pill(mut p, h.zoom)

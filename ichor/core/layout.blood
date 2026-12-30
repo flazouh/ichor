@@ -27,6 +27,15 @@ fn Flow.room(f: Flow, around: f32) -> f32 { (if f.w is .Fill | .Hug { around } e
 pub fn row<Msg>(mut v: Page<Msg>, key: str, flow: Flow, body: |mut Page<Msg>| -> ()) {
     let room = flow.room(v.room)
     raw_row(mut v, key, flow.box()) { mut v => raw_within(mut v, room) { mut v => body(mut v) } }
+    // Finish the window row before drawing its fixed navigation, below any later dialogs.
+    if v.side_width > 0.0 && raw_scope_id(v) == root().raw {
+        let width = v.side_width
+        v.side_width = 0.0
+        v.edge = .Open
+        let action = move v.side_return
+        v.side_return = .None
+        if move action is .Some(msg) { side_return(mut v, width, move msg) }
+    }
 }
 
 /// Things one under the other.
@@ -115,8 +124,20 @@ priv fn page_face(look: Look, beside: bool, sheer: bool) -> ui.Style {
 /// Beside a [[side]] it takes all that is left, and on glass it runs to the edges there. On its own it starts under
 /// the window's own buttons. It is the one box: put rows straight on it, not in a [[card]].
 /// An iPhone is the frame of its own pages, so there it draws none.
+/// Supply `back` only when there is a parent page. In a desktop window row it sits at the
+/// right edge of the sidebar title bar. A standalone card keeps it in its own corner.
 @inline
-pub fn page_card<Msg>(mut v: Page<Msg>, key: str, measure: Measure, body: |mut Page<Msg>| -> ()) {
+pub fn page_card<Msg: std.Clone>(mut v: Page<Msg>, key: str, measure: Measure, back: Option<Msg> = .None, body: |mut Page<Msg>| -> ()) {
+    let beside = v.edge is .Beside && !v.look.touch && v.side_width > 0.0
+    let corner: Option<Msg> = if beside { .None } else { back.clone() }
+    let previous = v.way_back
+    card_with_corner(mut v, key, measure, corner) { mut v => body(mut v) }
+    v.way_back = previous
+    if beside && back is .Some(_) { v.side_return = back.clone() }
+}
+
+@inline
+priv fn card_with_corner<Msg: std.Clone>(mut v: Page<Msg>, key: str, measure: Measure, back: Option<Msg>, body: |mut Page<Msg>| -> ()) {
     let hand = v.look.touch
     let bare = measure is .Bare || hand
     let sheer = v.ground is .Sheer
@@ -130,12 +151,20 @@ pub fn page_card<Msg>(mut v: Page<Msg>, key: str, measure: Measure, body: |mut P
     let w = if hand { room - v.look.margin() * 2.0 } else if !beside && measure is .Narrow { std.num.min<f32>(room - XXL * 2.0, Span.Xl.pt() + MD * 2.0) } else { room - XXL * 2.0 }
     // What stands alone in a small window has all of it to fill.
     let least = if measure is .Bare { raw_height(mut v) / v.scale - top - rim } else { 0.0 }
+    // As much under the page as over it, so that what stands in the middle stays there.
+    v.way_back = if back is .Some(_) { SM * 2.0 + v.look.metrics().control - XXL } else { 0.0 }
+    let inset = if hand { v.look.margin() } else { XXL + v.way_back }
     let st = raw_style(mut v, ui.Style { clip_children: true, ..face })
     raw_col(mut v, key, ui.Box { h: .Fill, pad: ui.Insets { left: if beside || hand { 0.0 } else { XS }, top, right: rim, bottom: rim } }) { mut v =>
-        raw_col(mut v, "card", ui.Box { h: .Fill, style: st }) { mut v =>
+        raw_stack(mut v, "card", ui.Box { h: .Fill, style: st }) { mut v =>
             raw_scroll(mut v, "view", ui.Box { h: .Fill }) { mut v =>
                 raw_col(mut v, "middle", ui.Box { align: .Center }) { mut v =>
-                    raw_col(mut v, "body", ui.Box { w: .Fixed(w), gap: if beside { LG } else { XL }, pad: ui.Insets.xy(0.0, if hand { v.look.margin() } else { XXL }) }.with_min(0.0, least)) { mut v => raw_standing(mut v, up, w) { mut v => body(mut v) } }
+                    raw_col(mut v, "body", ui.Box { w: .Fixed(w), gap: if beside { LG } else { XL }, pad: ui.Insets.xy(0.0, inset) }.with_min(0.0, least)) { mut v => raw_standing(mut v, up, w) { mut v => body(mut v) } }
+                }
+            }
+            if back is .Some(msg) {
+                raw_col(mut v, "corner", ui.Box { w: .Hug, pad: ui.Insets { left: SM, top: SM, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    raw_standing(mut v, up, XXL) { mut v => icon_button(mut v, "back", "Back", .ArrowLeft, ButtonSpec { kind: .Ghost }, msg.clone()) }
                 }
             }
         }
@@ -277,7 +306,7 @@ priv fn side_of<Msg>(mut v: Page<Msg>, key: str, gap: Space, w: f32, body: |mut 
         }
     }
     v.room -= w
-    if window { v.edge = .Beside }
+    if window { v.edge = .Beside; v.side_width = w }
 }
 
 /// What a [[side]] holds, to point at a part of it. `id` is the side's own.
@@ -338,3 +367,25 @@ pub fn icon<Msg>(mut v: Page<Msg>, key: str, icon: Icon, ink: Ink = .Main) {
     let look = v.look
     draw_icon(mut v, key, icon, look.metrics().icon, look.text_ink(ink))
 }
+
+/// Back in the sidebar title bar. The native controls stay at the same height when zoomed.
+priv fn side_return<Msg>(mut v: Page<Msg>, width: f32, move msg: Msg) {
+    if v.look.touch { return }
+    let look = v.look
+    let size = std.num.min<f32>(look.metrics().control, 44.0 / v.scale)
+    let top = 26.0 / v.scale - size * 0.5
+    raw_row(mut v, "ichor-side-back", ui.Box { w: .Fixed(width), justify: .End, pad: ui.Insets { top, right: LG, ..ui.Insets.zero() } }) { mut v =>
+        raw_stack(mut v, "back", ui.Box.fixed(size, size)) { mut v =>
+            let id = raw_scope_id(v).child("hit")
+            let ink = if raw_is_pressed(v, id) { look.accent_ink() } else if raw_is_hovered(mut v, id) { look.ink() } else { look.muted() }
+            hit(mut v, "Back", R_SM, move msg)
+            raw_row(mut v, "face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                raw_decorative(mut v)
+                draw_icon(mut v, "arrow", .ArrowLeft, look.metrics().icon, ink)
+            }
+        }
+    }
+}
+
+/// The Back button provided by a desktop page beside a sidebar.
+pub fn side_back_id() -> Id { root().child("ichor-side-back").child("back").child("hit") }

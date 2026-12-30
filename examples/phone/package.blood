@@ -1,6 +1,6 @@
 Package {
     name: "phone"
-    version: "0.4.0"
+    version: "0.5.0"
     ffi: Ffi { symbols: ["ichor_phone_*"] }
     deps: [
         Dep { name: "ichor", allow_ffi: true },
