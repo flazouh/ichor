@@ -120,7 +120,7 @@ For a custom sidebar layout, implement `App.desktop_back(state, windowKey)` and 
 2. **It is scanned.** Blood lets a package name what its dependencies use, so an app can still spell
    the engine's own names. Run `python3 tools/drift.py app path/to/app` in its CI.
 3. **It is measured.** `Rig.strays` reads a page as drawn and lists every gap, corner, type size and
-   colour that is not a token. The gallery's tests run it on every page, in both themes.
+   colour that is not a token.
 
 What stays open: what an app says, which part it picks for a job, and how it orders them.
 

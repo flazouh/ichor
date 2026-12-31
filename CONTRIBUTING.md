@@ -6,13 +6,12 @@ Open an issue before a large change, so the direction is agreed before the work 
 
 Install [Blood](https://blood-lang.org/) 0.0.19. The tools need Python 3 and nothing else.
 
+Run the following command before merging. It performs type checking, linting, drift scans and dependency lock verification and runs the example and theme tests.
+All checks must pass.
+
 ```bash
 sh tools/check.sh
 ```
-
-runs every check: the types, lint, the drift scans, the lock and the tests. It takes about two minutes
-and has to pass before a change is merged. The tests have a limit of 30 seconds each, so give them the
-machine to themselves.
 
 ## Add a part
 
@@ -20,10 +19,8 @@ machine to themselves.
    one highlight, one sign for loading.
 2. Mark every helper `priv`. Blood 0.0.19 treats an unmarked function as public.
 3. Name its states first, then give it a page: add it to `Part` in `gallery/catalog.blood` with its icon,
-   states and advice, draw it in `gallery/live.blood`, and draw each state in `gallery/states.blood`. A
-   test fails while a page misses one of these.
-4. Test what a reader sees through `Rig`, in `gallery/gallery_tests.blood`.
-5. Look at it, dark and light: `./ichor-gallery --shots DIR` writes every page as a PNG into a folder
+   states and advice, draw it in `gallery/live.blood`, and draw each state in `gallery/states.blood`.
+4. Look at it, dark and light: `./ichor-gallery --shots DIR` writes every page as a PNG into a folder
    that exists, without opening a window.
 
 ## Rules that hold
